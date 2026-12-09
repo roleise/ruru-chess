@@ -27,6 +27,7 @@ import { decodePng } from './imgdecode.ts';
 import { pageDiagrams, warmReader } from './pagediagrams.ts';
 import { pdfjsDir, readPdfBook, readPdfClips, type PdfBook, type PdfClip } from './pdf.ts';
 import { parseWithBoards } from './pieces.ts';
+import { mergeStudyGames, studyStats, representedPositions } from './studymerge.ts';
 import { findPpocr } from './ppocr.ts';
 import { ocrRuntimeAvailable } from './ocr.ts';
 import { resolveStartParse, snipDpi, snipPdf, stoppedEarly, type StartMode } from './snip.ts';
@@ -115,7 +116,7 @@ export function diagramPositions(paragraphs: BookParagraph[], title: string): Pa
     } catch {
       continue;
     }
-    const name = [d.label, d.caption].map((s) => s?.trim()).filter(Boolean).join(' · ');
+    const name = [d.label ?? d.displayLabel, d.caption].map((s) => s?.trim()).filter(Boolean).join(' · ');
     g.headers.Event = name || title;
     out.push({ title: name, white: '', black: '', moves: 0, pgn: writeGame(g), page: p.page });
   }
@@ -462,6 +463,8 @@ export function registerBooks(r: Router, lib: Library): void {
       const onPage = (p: number) => emit('reading', p - from + 1, n);
       const book = await readPdfBook(pdf, {
         range: [from, to],
+        // Preserve the digital reading independently of image classification.
+        images: false,
         signal: abort.signal,
         onPage,
         onOcr: (done, total) => emit('ocr', done, total),
@@ -474,34 +477,40 @@ export function registerBooks(r: Router, lib: Library): void {
       res.warnings.push(...(book.warnings ?? []));
       if (res.diagrams) Object.assign(res.stats, { diagrams: res.diagrams, verified: res.verified });
       if (book.ocrPages) res.stats.ocrPages = book.ocrPages;
-      let games = pageGames(res.games, title, movesOnly);
-      // οι σελίδες που διαβάστηκαν (το «Έως» μπορεί να είναι μετά το τέλος του PDF)
       const read = Math.max(0, Math.min(to, book.pages) - from + 1);
-      let verdict = games.length ? bookVerdict(res.stats, read, res.warnings, scan) : undefined;
+      // Η αρχική εφεδρεία ενεργοποιούνταν όταν δεν έμπαιναν κινήσεις:
       // καμία κίνηση στο 1ο πέρασμα (π.χ. παράδειγμα από διάγραμμα-εικόνα ή σελίδες ασκήσεων): 2ο πέρασμα με
       // `pictures: true` (ώστε κανονικές παρτίδες από κίνηση 1 με ενδιάμεσα διαγράμματα να μη σπάνε στο 1ο πέρασμα).
       // Αν το 2ο πέρασμα βγάλει παρτίδες με κινήσεις, κρατάμε εκείνες· αλλιώς τις θέσεις των διαγραμμάτων.
-      if (!games.some((g) => g.moves > 0)) {
-        let positions = diagramPositions(book.paragraphs, title);
-        if (!positions.length && !book.ocrPages) {
-          const again = await readPdfBook(pdf, { range: [from, to], signal: abort.signal, onPage, pictures: true });
-          if (abort.signal.aborted) return { cancelled: true, games: [] };
-          const againRes = parseWithBoards(again.paragraphs, again.boards, { title, author: book.author, shapes: false });
-          if (againRes.diagrams) Object.assign(againRes.stats, { diagrams: againRes.diagrams, verified: againRes.verified });
-          const againGames = pageGames(againRes.games, title, movesOnly);
-          if (againGames.some((g) => g.moves > 0)) {
-            res = againRes;
-            games = againGames;
-            verdict = bookVerdict(res.stats, read, res.warnings, scan);
-          } else {
-            positions = diagramPositions(again.paragraphs, title);
-            if (positions.length) games = positions;
-          }
-        } else if (positions.length) {
-          games = positions;
-        }
+      // Πλέον ο έλεγχος γίνεται πάντα και τα ανεξάρτητα αποσπάσματα συγχωνεύονται χωρίς να χάνεται η ψηφιακή παρτίδα.
+      const again = await readPdfBook(pdf, { range:[from,to],signal:abort.signal,onPage,pictures:true,captionOcr:true,onOcr:(done,total)=>emit('ocr',done,total) });
+      if(abort.signal.aborted)return {cancelled:true,games:[]};
+      const recovered = parseWithBoards(again.paragraphs,again.boards,{title,author:book.author,shapes:false});
+      const merged = mergeStudyGames(res.games,recovered.games);
+      const uniqueWarnings = new Map([...res.warnings,...recovered.warnings,...(again.warnings??[])].map(w=>[w.page+'\0'+w.text,w]));
+      res = {...recovered,games:merged.games,warnings:[...uniqueWarnings.values()],stats:studyStats(merged.games,recovered.stats)};
+      if(recovered.diagrams)Object.assign(res.stats,{diagrams:recovered.diagrams,verified:recovered.verified});
+      if(again.ocrPages)res.stats.ocrPages=again.ocrPages;
+      let games=pageGames(res.games,title,movesOnly);
+      const represented=representedPositions(res.games);
+      const knownPlacements=new Set([...represented].map(k=>k.split(' ')[0]));
+      for(const position of diagramPositions(again.paragraphs,title)){
+        const fen=/\[FEN "([^"]+)"\]/.exec(position.pgn)?.[1];const placement=fen?.split(' ')[0];const positionKey=fen?.split(' ').slice(0,2).join(' ');
+        const sourceDiagram=again.paragraphs.find(p=>p.page===position.page&&p.diagram?.placement===placement)?.diagram;
+        const already=sourceDiagram?.turn ? represented.has(positionKey??'') : knownPlacements.has(placement??'');
+        if(placement&&positionKey&&!already&&!merged.coveredPlacements.has(placement)){games.push(position);represented.add(positionKey);knownPlacements.add(placement);}
       }
-      return { games, pages: read, stats: res.stats, verdict };
+      let verdict: BookVerdict | undefined;
+      res.stats.games = games.length;
+      res.stats.unplaced = res.warnings.length;
+      verdict = bookVerdict(res.stats, read, res.warnings, scan);
+      const recognition = {
+        empty: games.length === 0,
+        unplaced: res.warnings.length,
+        readErrors: (book.warnings?.length ?? 0) + (again.warnings?.length ?? 0),
+        unverifiedDiagrams: Math.max(0, (res.diagrams ?? 0) - (res.verified ?? 0)),
+      };
+      return { games, pages: read, stats: res.stats, verdict, recognition };
     } catch (e) {
       if (abort.signal.aborted) return { cancelled: true, games: [] };
       throw new HttpError(400, (e as Error).message);

@@ -41,3 +41,21 @@ The German PDF notation regression is covered by synthetic native/OCR and Englis
 Numbered German short/long moves and Unicode capture signs below diagrams are kept as move text rather than consumed as image captions. German game headings, including marked endgame fragments and `Nr.` forms, are separate boundaries; boxed player headers support site/year beside White and a Black name on the next line/page. Repeated German diagram headings now trigger the existing automatic book image pass.
 
 Complete local 419-page PDF validation: 16,011 move nodes, 1,223 variations, 261 warnings, 369 diagrams / 346 text-corroborated; all 109 numbered game boundaries recognized. All 15 previously swallowed move-line locations are preserved. No illegal exported move, SAN/FEN inconsistency or exported-PGN reparse error was found. The 137 exported records include analysis fragments. Eight diagrams remain missing versus the EPUB reference; the remaining warnings are not suppressed.
+
+## Study a book robustness
+
+The page importer preserves the digital reading and always checks independent
+image-diagram fragments, even when another game was recognized in the range.
+Native scan OCR renders the visible CropBox and searches a second raster scale.
+Legal numbered opening rows survive false OCR headings; known figurines,
+German piece notation and malformed move ellipses are normalized conservatively.
+Weak scan classifications can use near-identical, confidently recognized pawn
+glyphs from at least three other boards. This does not mark a diagram as
+confirmed by printed moves. Empty results, unplaced text and uncorroborated
+diagrams are shown explicitly in the bilingual import result.
+
+Regression checks use the same 14 ranges (54 rendered PDF pages) from seven
+local books, including Daniel King scans, plus synthetic positive/negative tests.
+These checks validate selected source anchors and legal PGN replay; they are
+not a guarantee that every printed variation or every uncorroborated piece is
+correct. Original book contents and private lesson data are not test fixtures.

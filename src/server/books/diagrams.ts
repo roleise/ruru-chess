@@ -180,9 +180,11 @@ export function annotateDiagrams(diagrams: Item[], items: Item[], used = new Set
     // a page-wide median size then cannot distinguish the exercise numbers.
     // Accept large OCR digits above the board using the square size instead.
     const over = d.diagram?.id !== undefined ? near.filter((it) => !used.has(it) && it.font.startsWith('ocr') && /^\d{1,4}$/.test(it.str.trim()) && it.size >= cell * 0.4 && it.y >= top - cell * 0.25 && it.y <= top + cell * 1.2 && it.x >= left && it.x + it.w <= right && !near.some((other) => other !== it && Math.abs(other.y - it.y) < cell * 0.4 && other.x >= left && other.x < right && /(?:[KQRBN]?[a-h]?x?[a-h][1-8]|O-O)/.test(other.str))).sort(dist)[0] : undefined;
-    const label = (beside.length ? beside : above).sort(dist)[0] ?? big ?? over;
+    const digitalNumber = d.diagram?.id !== undefined ? near.find((it) => !used.has(it) && /^\d{2,4}$/.test(it.str.trim()) && (it.size >= textSize * 1.25 || it.str.trim().length >= 3) && it.size >= cell * 0.35 && it.y >= top-cell*1.6 && it.y <= top+cell*.8 && ((it.x+it.w<=left+cell*.3 && it.x>=left-cell*4)||(it.x>=right-cell*.3&&it.x<=right+cell*3))) : undefined;
+    const label = (beside.length ? beside : above).sort(dist)[0] ?? big ?? over ?? digitalNumber;
     if (!label) continue;
     used.add(label);
+    if (label === digitalNumber) d.diagram!.labelExplicit = true;
     d.diagram!.label = label.str.replace(/\D/g, '');
     const cap = near
       .filter((it) => !used.has(it) && it.y > top - cell * 0.2 && it.y <= top + cell * (d.diagram?.id !== undefined ? 1.2 : 2.2) && it.x + it.w > left - cell * 3 && it.x < right + cell * 1.5)

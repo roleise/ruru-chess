@@ -52,7 +52,7 @@ func recognize(_ image: CGImage, languages: [String]) throws -> [[[Any]]] {
 }
 
 func render(_ page: PDFPage, width requestedWidth: Int) throws -> CGImage {
-    let bounds = page.bounds(for: .mediaBox)
+    let bounds = page.bounds(for: .cropBox)
     let width = max(4, requestedWidth / 4 * 4)
     let height = max(1, Int((CGFloat(width) * bounds.height / bounds.width).rounded()))
     let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -65,8 +65,8 @@ func render(_ page: PDFPage, width requestedWidth: Int) throws -> CGImage {
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     context.saveGState()
     context.scaleBy(x: CGFloat(width) / bounds.width, y: CGFloat(height) / bounds.height)
-    context.translateBy(x: -bounds.minX, y: -bounds.minY)
-    page.draw(with: .mediaBox, to: context)
+    // PDFKit draw(cropBox:) already applies the non-zero crop origin.
+    page.draw(with: .cropBox, to: context)
     context.restoreGState()
     guard let image = context.makeImage() else {
         throw NSError(domain: "RuruOCR", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not render the PDF page"])

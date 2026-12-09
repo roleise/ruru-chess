@@ -425,3 +425,21 @@ function centered(a: Float32Array): Float32Array {
     }
   return out;
 }
+
+/** A borderless embedded diagram can have disconnected dark squares, so the
+ * component detector finds no box. Require a near-square image and a strong
+ * independently sampled 8x8 checker pattern; never use this for full pages. */
+export function borderlessBoard(img:Gray):BoardBox|null {
+  const side=Math.min(img.w,img.h);
+  if(side<64||Math.max(img.w,img.h)>side*1.12)return null;
+  const dk=integral(img,0,0,img.w,img.h);
+  let best:{b:BoardBox;score:number}|null=null;
+  for(const fraction of [1,.975,.95,.925,.9,.875,.85,.825,.8])for(const dx of [0,.5,1])for(const dy of [0,.5,1]){
+    const b={x:(img.w-side*fraction)*dx,y:(img.h-side*fraction)*dy,side:side*fraction};
+    const s=checkerScore(dk,b);const score=s.ok+Math.max(0,s.dark-s.light)*.05;
+    if(!best||score>best.score)best={b,score};
+  }
+  if(!best)return null;
+  const fitted=align(dk,best.b,true);
+  return fitted.s.ok>=.94&&fitted.s.dark-fitted.s.light>=.08?fitted.b:null;
+}

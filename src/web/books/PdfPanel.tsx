@@ -61,7 +61,7 @@ interface PageGame {
   page?: number;
 }
 type StartMode = 'auto' | 'board' | 'start';
-type PagesResult = { games: PageGame[]; cancelled?: boolean; usedBoard?: boolean };
+type PagesResult = { games: PageGame[]; cancelled?: boolean; usedBoard?: boolean; recognition?: {empty: boolean; unplaced: number; readErrors: number; unverifiedDiagrams: number} };
 /** η πρόοδος (γεγονός `bookPages` του server)· `upload`: το PDF ανεβαίνει */
 type Progress = { status: 'upload' | 'reading' | 'ocr' | 'parsing'; page: number; pages: number };
 
@@ -611,7 +611,7 @@ export function PdfPanel({
    * Οι παρτίδες της «Εισαγωγής σελίδων» ή του «Αποκόμματος»: μία ανοίγει στη σκακιέρα, περισσότερες μένουν σε λίστα. Το
    * μήνυμα για τον χρήστη (`none`: όταν δεν βρέθηκε τίποτα).
    */
-  const showGames = (res: PagesResult | null, from: 'pages' | 'snip', none: string): string => {
+  const showGamesBase = (res: PagesResult | null, from: 'pages' | 'snip', none: string): string => {
     if (!res || res.cancelled) return L('Η ανάγνωση ακυρώθηκε.', 'Reading cancelled.');
     if (!res.games.length) return none;
     if (res.games.length === 1) {
@@ -624,6 +624,18 @@ export function PdfPanel({
     return res.games.some((g) => g.moves)
       ? L(`Βρέθηκαν ${n} παρτίδες: διάλεξε ποια θα ανοίξει στη σκακιέρα.`, `${n} games found: choose which one opens on the board.`)
       : L(`Χωρίς κινήσεις· βρέθηκαν ${n} θέσεις διαγραμμάτων: διάλεξε ποια θα ανοίξει στη σκακιέρα.`, `No moves; ${n} diagram positions found: choose which one opens on the board.`);
+  };
+
+  const showGames = (res: PagesResult | null, from: 'pages' | 'snip', none: string): string => {
+    const message = showGamesBase(res, from, none);
+    const quality = res?.recognition;
+    if (!quality || res?.cancelled) return message;
+    const notes: string[] = [];
+    if (quality.empty) notes.push(L('Η αναγνώριση δεν έδωσε θέσεις ή κινήσεις· έλεγξε τις αρχικές σελίδες.', 'Recognition returned no positions or moves; check the original pages.'));
+    if (quality.unplaced) notes.push(L(`${quality.unplaced} σημεία δεν τοποθετήθηκαν με βεβαιότητα.`, `${quality.unplaced} passages could not be placed confidently.`));
+    if (quality.readErrors) notes.push(L(`${quality.readErrors} σφάλματα ανάγνωσης.`, `${quality.readErrors} reading errors.`));
+    if (quality.unverifiedDiagrams) notes.push(L(`${quality.unverifiedDiagrams} διαγράμματα δεν επιβεβαιώθηκαν από κινήσεις· έλεγξε τα κομμάτια.`, `${quality.unverifiedDiagrams} diagrams were not corroborated by moves; check the pieces.`));
+    return [message, ...notes].filter(Boolean).join(' ');
   };
 
   /** «Εισαγωγή σελίδων»: οι σελίδες «Από» – «Έως» διαβάζονται στον server και οι παρτίδες τους πάνε στη σκακιέρα. */

@@ -363,7 +363,7 @@ describe('Εισαγωγή σελίδων: συνεδρία PDF της προβ�
     } finally {
       hold.book = null;
     }
-    expect(reads).toEqual([false]);
+    expect(reads).toEqual([false, true]);
     expect(res.games).toHaveLength(1);
     expect(res.games[0].moves).toBe(7);
     const pgn = res.games[0].pgn.replace(/\s+/g, ' ');

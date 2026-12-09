@@ -35,6 +35,10 @@ export interface BookDiagram {
   turn: 'w' | 'b' | null;
   /** ο αριθμός της άσκησης δίπλα στο διάγραμμα */
   label: string | null;
+  /** Large isolated digital exercise number next to the board. */
+  labelExplicit?: boolean;
+  /** Image-only display number; does not imply a numbered exercise. */
+  displayLabel?: string;
   /** η επικεφαλίδα πάνω από το διάγραμμα (π.χ. «Capablanca – Mieses, Bad Kissingen 1928») */
   caption: string;
   /** η θέση του στη σελίδα (αριστερά, πάνω), για τη σειρά ανάγνωσης */
@@ -379,6 +383,11 @@ function ocrRepair(s: string): string {
   let last = 0;
   return s
     .replace(/[•·]/g, '.')
+    .replace(/([a-h][1-8][+#])(?=\p{Ll}{3,}\b)/gu, '$1 ')
+    // Native OCR may count an ellipsis as four dots or mix dots and “…”.
+    // Restrict repair to a numbered move prefix, never decimal/prose punctuation.
+    .replace(/(^|[\s(])\.?(\d{1,3})\s*([.…](?:\s*[.…])*)\s*,?(?=\s*(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8]|[0O]-[0O]))/g,
+      (_m, pre: string, num: string, dots: string) => pre + num + (dots.includes('…') || dots.replace(/\s/g, '').length > 1 ? '...' : '.'))
     // Scanned SAN: Cyrillic б resembles 6; an ampersand can be a damaged 8.
     // Restrict repairs to complete piece moves, never ordinary prose.
     .replace(/(^|[\s(.…])([KQRBN][a-h]?[1-8]?x?[a-h])([б&])(?=[+#!?]*(?:$|[\s,;:.)\]]))/g, (_m, pre: string, mv: string, rank: string) => pre + mv + (rank === 'б' ? '6' : '8'))
@@ -823,6 +832,9 @@ const GREEK_PROMO_RE = /([a-h][18])=([ΒΠΑΙ])/g;
  * και αριθμοί κινήσεων που το PDF έσπασε στο στενό «1» («1 2 Nf3» → «12 Nf3»).
  */
 export function normalizeBookText(s: string, scanned = ocrText): string {
+  // PDF figurine fonts often leave a typographic gap inside a complete move,
+  // including unnumbered replies. A known figurine is not an unknown OCR glyph.
+  s = s.replace(/([♔♚♕♛♖♜♗♝♘♞♙♟])\s+(?=[a-h]?[1-8]?[x×:]?[a-h][1-8])/g, '$1');
   // ελληνικά γράμματα κομματιών («2.Ιf3 Αc5 3.Πe1», «e8=Β»), όπως η ελληνική σημειογραφία της εφαρμογής
   s = s.replace(GREEK_PIECE_RE, (_m, pre: string, g: string) => pre + GREEK_PIECES[g]).replace(GREEK_PROMO_RE, (_m, sq: string, g: string) => `${sq}=${GREEK_PIECES[g]}`);
   // «l»/«I» αντί για «1» σε κινήσεις με γράμμα κομματιού, αιχμαλωσία ή αριθμό («6.Rel», «38.xcl», «22.al=Q»)· ποτέ σε «Tal»/«Cal»/«al»/«el»
@@ -1012,6 +1024,9 @@ export function tokenize(runs: BookRun[], bare = false): Token[] {
     };
     let i = 0;
     while (i < s.length) {
+      // Explicit prose routes describe a plan, not two alternating SAN moves.
+      const route = (i===0 || /\s/.test(s[i-1])) ? /^(?:von|from)\s+[a-h][1-8]\s+(?:nach|to)\s+[a-h][1-8]\b/i.exec(s.slice(i)) : null;
+      if(route){out.push({k:'text',raw:route[0],main:run.main});i+=route[0].length;continue;}
       const ch = s[i];
       if ('"\'“‘„‚«‹'.includes(ch)) {
         out.push({ k: 'text', raw: ch, main: run.main });
@@ -3402,7 +3417,7 @@ const REFERENCE_SEQ_RE = /(?:\btranspos\w*\s+(?:back\s+)?(?:in)?to|\b(?:arising|
 /** Λέξη μετά από κίνηση που είναι μόνο αναφορά («the 9.d4 line», «το σύστημα με 3.Bc4»). */
 const MENTION_NEXT = /^\s*(?:line|lines|variation|system|move order|branch|γραμμή|βαριάντα|σύστημα)(?!\p{L})/iu;
 /** Conditional prose explicitly presents a move, even before a delayed continuation. */
-const VARIATION_INTRO = /(?:\b(?:aber|doch|sondern)\s+mit|\b(?:besser|stärker|genauer|möglich)\s+(?:war|wäre|ist)(?:\s+auch\s+die\s+(?:Fortsetzung|Spielweise|Variante))?|\bin\s+Betracht\s+(?:kam|käme)|\bden\s+Vorzug\s+verdiente|\b(?:better|stronger)\s+(?:was|is|would\s+be))\s*$/iu;
+const VARIATION_INTRO = /(?:\b(?:aber|doch|sondern)\s+mit|\b(?:besser|stärker|genauer|möglich)\s+(?:war|wäre|ist)(?:\s+auch\s+die\s+(?:Fortsetzung|Spielweise|Variante))?|\bin\s+Betracht\s+(?:kam|käme)|\bden\s+Vorzug\s+verdiente|\b(?:better|stronger)\s+(?:was|is|would\s+be)|\b(?:right|correct|best)\s+(?:reply|move)\s+(?:was|is))\s*$/iu;
 const VARIATION_AFTER = /^\s*(?:(?:wäre|würde|könnte|hätte|would|could)\b|\(?\s*(?:statt|instead\s+of)\b)/iu;
 /** Ανάμεσα σε δύο αναφορές μιας λίστας («6...d6 or 6...Nf6», «9.Qe2, 9.Qf3 and 9.h3»). */
 const LIST_GAP = /^\s*(?:,|or|and|ή|και|oder|und|,\s*(?:or|and))\s*$/i;

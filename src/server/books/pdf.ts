@@ -1,3 +1,4 @@
+import {corroborateScanPawns} from './scanconsensus.ts';
 /**
  * Κείμενο από PDF σκακιστικού βιβλίου (pdf.js της Mozilla, Apache-2.0): γραμμές και παράγραφοι με τη
  * γραμματοσειρά κάθε κομματιού, ώστε να ξεχωρίζουν η κύρια γραμμή (συνήθως έντονα), τα σχόλια και οι
@@ -11,11 +12,12 @@
  * οι συντεταγμένες είναι της σελίδας όπως φαίνεται (με την περιστροφή της), με το y προς τα πάνω.
  */
 import fs from 'node:fs';
+import { Position, START_FEN } from '../../core/chess.ts';
 import { germanPieceLetters, hasGermanPieceNotation } from '../../core/booknotation.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { DIGITAL_FIG_BASE, parseBook, type BookDiagram, type BookWarning } from '../../core/bookparse.ts';
+import { DIGITAL_FIG_BASE, parseBook, tokenize, type BookDiagram, type BookWarning } from '../../core/bookparse.ts';
 import { moveTokens, textWarning, type TextScan } from '../../core/bookquality.ts';
 import { annotateDiagrams, findDiagrams, turnOf, type Item } from './diagrams.ts';
 import { decideFigurines, figChar, lineWords, type Cand, type PLine, type PWord } from './figurines.ts';
@@ -26,7 +28,7 @@ import { retext } from './retext.ts';
 import { findVlm, VlmOcr, type VlmPack } from './vlm.ts';
 import { placements, readBoards, type BookBoards } from './pieces.ts';
 import { symbolOf } from './symbols.ts';
-import { boardCells, findBoards, readBmp, resize, writeBmp, type BoardBox, type Cell, type Gray } from './vision.ts';
+import { boardCells, findBoards, borderlessBoard, readBmp, resize, writeBmp, type BoardBox, type Cell, type Gray } from './vision.ts';
 
 /** 'top': η κύρια γραμμή του κεφαλαίου, όταν το βιβλίο έχει και δεύτερη (των ενοτήτων) σε άλλη γραμματοσειρά */
 export type FontRole = 'prose' | 'main' | 'top' | 'piece' | 'caption' | 'other';
@@ -105,6 +107,8 @@ export interface ReadOptions {
    * move», συντεταγμένες): η «Εισαγωγή σελίδων» σε λίγες σελίδες ασκήσεων, όπου οι ενδείξεις είναι λίγες ή χαλασμένες.
    */
   pictures?: boolean;
+  /** Read image-only diagram labels in Study mode without replacing digital text. */
+  captionOcr?: boolean;
   /** μοντέλο ανάγνωσης για τις σκαναρισμένες σελίδες (`vlm.ts`): προεπιλογή όποιο είναι εγκατεστημένο, `null` κανένα */
   vlm?: VlmPack | null;
   /** ο αναγνώστης σελίδων από την εικόνα τους (`ppocr.ts`): προεπιλογή όποιος είναι εγκατεστημένος, `null` κανένας */
@@ -406,6 +410,20 @@ async function gapWords(ocr: SystemOcr, page: number, img: Gray, lines: OcrWord[
 }
 
 /** Λέξεις του OCR σε κομμάτια κειμένου: μία γραμμή κοινή βάση, μέγεθος από το ύψος των λέξεων της. */
+/** Remove coordinate labels by their grid location, not by their text alone. */
+export function isBoardCoordinate(word: Item, boards: Item[]): boolean {
+  const text=word.str.trim(),x=word.x+word.w/2,y=word.y+word.size*.35;
+  for(const b of boards){
+    const cell=b.size,top=b.y,bottom=top-8*cell;
+    if(/^[1-8]$/.test(text)&&((x>b.x-cell*1.2&&x<b.x)||(x>b.x+b.w&&x<b.x+b.w+cell*1.2))){
+      const row=(top-y)/cell-.5;
+      if(row>=-.25&&row<=7.25&&Math.abs(row-Math.round(row))<.3)return true;
+    }
+    if(/^(?:[a-h]\s*){1,8}$/i.test(text)&&x>b.x-cell*.2&&x<b.x+b.w+cell*.2&&y<bottom&&y>bottom-cell*1.3)return true;
+  }
+  return false;
+}
+
 export function ocrItems(o: OcrPage, fr: Frame, pageH: number, skip: (x: number, y: number) => boolean): Item[] {
   const sx = fr.w / o.w;
   const sy = fr.h / o.h;
@@ -718,7 +736,20 @@ function imageBoards(
   const areas: Array<[number, number, number, number]> = [];
   const weak: BoardBox[] = [];
   const inArea = (list: Array<[number, number, number, number]>, cx: number, cy: number) => list.some(([x0, y0, x1, y1]) => cx > x0 && cx < x1 && cy > y0 && cy < y1);
-  for (const b of findBoards(img, Math.max(48, Math.min(img.w, img.h) * 0.08), soft ? weak : undefined)) {
+  const detected = findBoards(img, Math.max(48, Math.min(img.w, img.h) * 0.08), soft ? weak : undefined);
+  if (!detected.length && soft) {const b=borderlessBoard(img);if(b)detected.push(b);}
+  // Thin scanned borders can fuse with text at one raster resolution. Accept
+  // independently checker-validated boxes from a second scale, without duplicates.
+  if (!soft && Math.max(img.w,img.h)>1800) {
+    const scale=1400/Math.max(img.w,img.h);
+    const smaller=resize(img,Math.round(img.w*scale),Math.round(img.h*scale));
+    const extras=findBoards(smaller,Math.max(48,Math.min(smaller.w,smaller.h)*.08));
+    for(const box of extras){
+      const b={x:box.x/scale,y:box.y/scale,side:box.side/scale,...(box.h?{h:box.h/scale}:{})};
+      if(!detected.some(d=>Math.abs((d.x+d.side/2)-(b.x+b.side/2))<Math.max(d.side,b.side)*.3&&Math.abs((d.y+(d.h??d.side)/2)-(b.y+(b.h??b.side)/2))<Math.max(d.side,b.side)*.3))detected.push(b);
+    }
+  }
+  for (const b of detected) {
     const x = fr.x0 + b.x * sx;
     const top = fr.y0 + b.y * sy;
     const side = b.side * sx;
@@ -753,7 +784,7 @@ function imageBoards(
  * κάθε σελίδα με όποια σειρά). Σε βιβλίο παρτίδων, ό,τι μοιάζει με αριθμό δίπλα στο διάγραμμα είναι αριθμός κίνησης.
  */
 export function dropStrayLabels(diagrams: BookDiagram[], scanned = false): void {
-  const labelled = diagrams.filter((d) => d.label);
+  const labelled = diagrams.filter((d) => d.label && !d.labelExplicit);
   if (!labelled.length) return;
   const nums = labelled.map((d) => Number(d.label));
   const sorted = [...nums].sort((a, b) => a - b);
@@ -866,6 +897,7 @@ async function finishBoards(
     });
     boards.fixed = new Map(read.flatMap((r, i) => (r ? [[i, r.placement] as [number, string]] : [])));
     boards.candidates = new Map(read.flatMap((r, i) => r?.candidates ? [[i, r.candidates] as const] : []));
+    if (ocrPageSet?.size) corroborateScanPawns(cells,boards.fixed,boards.candidates);
   }
   const pl = placements(boards);
   for (const l of lines) if (l.diagram?.id !== undefined) l.diagram.placement = pl[l.diagram.id];
@@ -1191,8 +1223,9 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       // παράλληλα OCR (ως 3 διεργασίες, ανάλογα με τους πυρήνες): κάθε διεργασία του OCR των Windows δουλεύει σε έναν πυρήνα
       const workers = Math.max(1, Math.min(3, Math.floor(os.cpus().length / 2), Math.ceil(ocrJobs.length / 4)));
       // (με το PDF μόνο όταν τα Windows πρέπει να ζωγραφίσουν σελίδες: ένα PDF που δεν ανοίγουν δεν σταματά τις σκαναρισμένες)
-      const withPdf = ocrJobs.some((j) => !j.scanned);
-      const pool = Array.from({ length: workers }, () => new SystemOcr(withPdf ? path.resolve(file) : null));
+      const nativePdf = process.platform === 'darwin';
+      const withPdf = nativePdf || ocrJobs.some((j) => !j.scanned);
+      const pool = Array.from({ length: workers }, () => new SystemOcr(withPdf ? path.resolve(file) : null, nativePdf ? 'de-DE,en-US' : 'en-US'));
       // το μοντέλο ανάγνωσης (αν υπάρχει): διαβάζει κάθε σκαναρισμένη σελίδα παράλληλα με το OCR των Windows
       const vpack = opts.vlm === undefined ? findVlm() : opts.vlm;
       const vlm = vpack && ocrJobs.some((j) => j.scanned) ? new VlmOcr(vpack, path.join(vpack.dir, 'cache')) : null;
@@ -1214,7 +1247,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             const job = ocrJobs[next++];
             if (signal?.aborted) throw new Error('aborted');
             const bmp = path.join(tmp, `p${job.page}.bmp`);
-            let frame = job.scanned ? await scanFrame(job.page) : null;
+            let frame = job.scanned && !nativePdf ? await scanFrame(job.page) : null;
             // (σκαναρισμένη σελίδα με εικόνα που δεν διαβάστηκε, χωρίς το PDF στα Windows: μένει έξω)
             if (!frame && !withPdf) {
               onOcr?.(++done, ocrJobs.length);
@@ -1248,13 +1281,20 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
               }
             } else {
               // κείμενο-«σκουπίδια»: η σελίδα όπως τη ζωγραφίζουν τα Windows
-              const width = Math.min(3400, Math.max(1700, Math.round((job.pw / Math.max(1, Math.min(job.pw, job.ph))) * 1700)));
+              const width = Math.min(3400, Math.max(nativePdf ? 2400 : 1700, Math.round((job.pw / Math.max(1, Math.min(job.pw, job.ph))) * 1700)));
               res = await ocr.render(job.page, width, bmp, true);
               frame = { img: fs.existsSync(bmp) ? readBmp(fs.readFileSync(bmp)) : { w: 1, h: 1, px: new Uint8Array(1) }, x0: 0, y0: 0, w: job.pw, h: job.ph };
             }
             fs.rmSync(bmp, { force: true });
             if (res.error) warnings.push({ page: job.page, text: res.error });
             const { items: boards, areas } = res.error ? { items: [], areas: [] } : job.boards?.items.length ? job.boards : imageBoards(frame, job.ph, cells, job.pw, 1400, false, crops);
+            // A scan's embedded image can omit a board which is visible in the
+            // rendered page. Complete that detection without duplicating its boxes.
+            if (!res.error && nativePdf && job.boards?.items.length) {
+              const extra = imageBoards(frame, job.ph, cells, job.pw, 1400, false, crops, areas);
+              boards.push(...extra.items);
+              areas.push(...extra.areas);
+            }
             const inBoard = (x: number, y: number) => areas.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
             let words = res.error ? [] : ocrItems(res, frame, job.ph, inBoard);
             if (alt) words = mergeWords(words, ocrItems(alt.res, alt.frame, job.ph, inBoard));
@@ -1264,6 +1304,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
               if (extra.length) words = mergeWords(words, ocrItems({ ...res, lines: extra.map((w) => [w]) }, frame, job.ph, inBoard));
             }
             if (vtext) words = retext(words, await vtext);
+            words = words.filter((w)=>!isBoardCoordinate(w,boards));
             const { diagrams: fontBoards, rest } = findDiagrams(words);
             const text = boards.length ? annotateDiagrams(boards, rest) : rest;
             const layout = [...text, ...fontBoards, ...boards];
@@ -1290,6 +1331,32 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       for (const p of nativeLayouts) byPage.set(p.page, pageLines(p.items, p.page, 0, hints[p.page % 2] ?? undefined));
     }
     const lines = [...byPage.keys()].sort((a, b) => a - b).flatMap((p) => byPage.get(p)!);
+    if (opts.captionOcr && ocrRuntimeAvailable()) {
+      const exercisePages = new Set(lines.filter((l)=>!l.diagram && /\b(?:answer|exercise|puzzle|aufgabe)\s*[:\d]/i.test(l.segs.map(s=>s.text).join(' '))).map(l=>l.page));
+      const pending = lines.filter((l) => l.diagram?.id !== undefined && !l.diagram.label && exercisePages.has(l.page) && !ocrPageSet.has(l.page));
+      if (pending.length) {
+        const captions = new SystemOcr(path.resolve(file),process.platform==='darwin'?'de-DE,en-US':'en-US',{timeoutMs:15_000,startupTimeoutMs:10_000});
+        const abortCaptions=()=>captions.kill();signal?.addEventListener('abort',abortCaptions);
+        try {
+          await captions.ready;
+          for (const pageNo of new Set(pending.map((l)=>l.page))) {
+            if(signal?.aborted)throw new Error('aborted');
+            const page=await doc.getPage(pageNo);const vp=page.getViewport({scale:1});
+            const words=await captions.render(pageNo,2200,null,true);
+            page.cleanup();
+            if(words.error){warnings.push({page:pageNo,text:words.error});continue;}
+            const fr={img:{w:words.w,h:words.h,px:new Uint8Array(0)},x0:0,y0:0,w:vp.width,h:vp.height};
+            const items=ocrItems(words,fr,vp.height,()=>false);
+            for(const l of pending.filter((l)=>l.page===pageNo)) {
+              const d=l.diagram!;const candidate={...d};
+              annotateDiagrams([{str:'\u0001',x:d.x??l.x,y:d.y??l.y,w:l.size*8,size:l.size,font:'#diagram',diagram:candidate}],items);
+              if(candidate.label&&candidate.labelExplicit)d.displayLabel=candidate.label;
+              if(candidate.turn)d.turn??=candidate.turn;
+            }
+          }
+        } finally {signal?.removeEventListener('abort',abortCaptions);captions.close();}
+      }
+    }
     const boards = await finishBoards(lines, cells, net, crops, signal, ocrPageSet, warnings);
     return { title: meta?.Title?.trim() ?? '', author: meta?.Author?.trim() ?? '', pages: doc.numPages, lines, ocrPages, boards, warnings };
   } finally {
@@ -2278,6 +2345,42 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
   return out;
 }
 
+/** Isolated numbered OCR move rows can lose bold styling. Promote only a
+ * consecutive legal opening of at least four printed plies from move one. */
+export function recoverOcrMoveRows(paragraphs: Paragraph[]): Paragraph[] {
+  const candidates = paragraphs.flatMap((p,i) => {
+    if (!p.ocr || p.diagram) return [];
+    const reversed=/^([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?[!?]*|O-O(?:-O)?)\s+(\d{1,3})\s*(?:[.…*]\s*){2,}$/.exec(p.text.trim());
+    const source=reversed?`${reversed[2]}...${reversed[1]}`:p.text;
+    const ts = tokenize([{text:source,main:true,ocr:true}]);
+    const ms = ts.filter((t) => t.k === 'move');
+    if (ms.length !== 1 || ms[0].num === null) return [];
+    const prose = ts.filter(t=>t.k==='text').map(t=>t.raw).join('').replace(/diagramm?/ig,'');
+    if (/[\p{L}\p{N}]/u.test(prose)) return [];
+    return [{i,ply:(ms[0].num-1)*2+(ms[0].black?1:0),san:ms[0].san,reordered:reversed?source:null}];
+  });
+  const promoted = new Set<number>();
+  const inside = new Set<number>();
+  for (let k=0;k<candidates.length;k++) {
+    if(candidates[k].ply!==0)continue;
+    const pos=Position.fromFen(START_FEN);const chain:number[]=[];
+    for(let j=k;j<candidates.length;j++) {
+      const c=candidates[j];if(c.ply!==chain.length)break;
+      const move=pos.parseSan(c.san);if(!move||!pos.legalMoves().includes(move))break;
+      pos.makeMove(move);chain.push(c.i);
+    }
+    if(chain.length>=4){for(const i of chain)promoted.add(i);for(let i=chain[0];i<=chain[chain.length-1];i++)inside.add(i);}
+  }
+  return paragraphs.map((p,i)=>{
+    if(promoted.has(i)){
+      const reordered=candidates.find(c=>c.i===i)?.reordered;
+      return reordered?{...p,heading:false,text:reordered,runs:[{text:reordered,main:true}],lineStarts:undefined}:{...p,heading:false,runs:p.runs.map(r=>({...r,main:true}))};
+    }
+    if(inside.has(i)&&p.ocr&&p.heading&&p.text.trim().split(/\s+/).length<=6&&/^(?:schwarz|weiß|wenn|dann|einfach|black|white|if|then)\b/i.test(p.text.trim())&&!turnOf(p.text))return {...p,heading:false};
+    return p;
+  });
+}
+
 /** Normalize a consistently German PDF before generic OCR/glyph inference.
  * Conversion keeps character positions and run styling intact. */
 export function normalizePdfNotation(paragraphs: Paragraph[]): Paragraph[] {
@@ -2300,7 +2403,7 @@ export function normalizePdfNotation(paragraphs: Paragraph[]): Paragraph[] {
 export async function readPdfBook(file: string, opts: ReadOptions = {}): Promise<PdfBook> {
   const { title, author, pages, lines, ocrPages, boards, warnings } = await readPdfLines(file, opts);
   const fonts = fontRoles(lines);
-  return { title, author, pages, paragraphs: normalizePdfNotation(toParagraphs(lines, fonts)), fonts, ocrPages, boards, warnings };
+  return { title, author, pages, paragraphs: recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))), fonts, ocrPages, boards, warnings };
 }
 
 /** Ένα ορθογώνιο μιας σελίδας («Απόκομμα»): σε κλάσματα της σελίδας όπως φαίνεται, 0–1 από πάνω αριστερά. */
@@ -2399,7 +2502,7 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
     if (pack && badMoves(scan, 12)) return null;
     const fonts = fontRoles(whole);
     const boards = await finishBoards(lines, cells, net, crops, opts.signal);
-    return { title: '', author: '', pages: doc.numPages, paragraphs: normalizePdfNotation(toParagraphs(lines, fonts)), fonts, ocrPages: 0, boards };
+    return { title: '', author: '', pages: doc.numPages, paragraphs: recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))), fonts, ocrPages: 0, boards };
   } finally {
     await task.destroy();
   }

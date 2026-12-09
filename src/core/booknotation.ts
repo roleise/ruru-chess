@@ -8,7 +8,7 @@ export function germanPieceLetters(text: string): string {
 
 
 /** Detect German chess letters from several independent move-shaped tokens.
- * Require S (unambiguous German knight), another German piece letter and a
+ * Require S (unambiguous German knight) or clear German prose, multiple letters and a
  * clear majority over English Q/R/N. An isolated D must never select a mode. */
 export function hasGermanPieceNotation(text: string): boolean {
   const counts = new Map<string, number>();
@@ -17,5 +17,7 @@ export function hasGermanPieceNotation(text: string): boolean {
   }
   const german = ['D','S','T','L'].reduce((n,c) => n + (counts.get(c) ?? 0), 0);
   const english = ['Q','N','R'].reduce((n,c) => n + (counts.get(c) ?? 0), 0);
-  return (counts.get('S') ?? 0) > 0 && ['D','T','L'].some((c) => (counts.get(c) ?? 0) > 0) && german >= 4 && german >= 3 * english;
+  const germanProse = new Set([...text.toLowerCase().matchAll(/\b(?:der|die|das|und|schwarz|weiß|nach|mit|eine)\b/g)].map((m)=>m[0])).size >= 3;
+  const distinct = ['D','S','T','L'].filter(c=>(counts.get(c)??0)>0).length;
+  return ((counts.get('S') ?? 0) > 0 || germanProse) && distinct >= 2 && german >= 4 && german >= 3 * english;
 }
