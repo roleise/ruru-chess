@@ -3,7 +3,7 @@
 This branch starts from official Ruru Chess 4.0.0 (`f745a26`) and adds:
 
 - Native Apple Vision/PDFKit OCR, bundled offline diagram recognition, conservative printed-move constraints, native OCR column reading and side-to-move captions.
-- German EPUB notation, move-span recovery and improved variation association. Source uncertainty remains visible.
+- German EPUB notation and conservative German PDF/OCR D/S/T/L normalization (queen/knight/rook/bishop), move-span recovery and improved variation association. Source uncertainty remains visible.
 - Read-only HIARCS `.hce` configuration-version-3 import. See [README_HCE.md](README_HCE.md).
 - Native Millennium ChessLink USB/Bluetooth LE, LED/setup guidance, takebacks, analysis-position import and diagnostics. See [README_EBOARD.md](README_EBOARD.md).
 - CBH read-ahead, asynchronous/streamed CBV extraction and database-index performance changes, without changing the existing database format.
@@ -33,3 +33,5 @@ The local draft package is written to `release/ruru-mac-draft`. It includes Node
 - HCE writing/export, additional HCE configuration versions and representative Chess960 castling samples remain unsupported or unverified as described in the HCE notes.
 
 No book source files, personal databases, credentials, generated builds or recognition caches are included in Git.
+
+The German PDF notation regression is covered by synthetic native/OCR and English-counterexample tests. The supplied local PDF page 61 imports 39 move nodes and 4 variations without warnings or PGN reparse errors; D maps to Q and S maps to N internally.

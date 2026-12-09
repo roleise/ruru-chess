@@ -15,6 +15,7 @@
  * - Διαγράμματα: οι μεγάλες εικόνες περνούν από την αναγνώριση σκακιέρας των PDF (`vision.ts`, `pieces.ts`, `diagramnet.ts`).
  */
 import crypto from 'node:crypto';
+import { germanPieceLetters } from '../../core/booknotation.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -617,13 +618,7 @@ function emptyDiagram(): BookDiagram {
   return { placement: '8/8/8/8/8/8/8/8', turn: null, label: null, caption: '' };
 }
 
-/** Localized algebraic notation, only in documents explicitly marked German. */
-export function germanPieceLetters(text: string): string {
-  const pieces: Record<string, string> = { K: 'K', D: 'Q', T: 'R', L: 'B', S: 'N' };
-  return text
-    .replace(/(^|[^\p{L}\d_])([KDTLS])(?=[a-h]?[1-8]?[-x×:–—−]?[a-h][1-8](?![\p{L}\d]))/gu, (_m, pre: string, p: string) => pre + pieces[p])
-    .replace(/([a-h][18]=?)([DTLS])(?=[+#?!]*(?:$|[^\p{L}\d]))/gu, (_m, square: string, p: string) => square + pieces[p]);
-}
+export { germanPieceLetters } from '../../core/booknotation.ts';
 
 /** Μια παράγραφος κειμένου: σύμπτυξη των κενών, αλλαγές γραμμής (`lineStarts`), επικεφαλίδα, λεζάντα, κέντρο. */
 function emit(ctx: Ctx, acc: Acc, runs0: Run[]): void {
