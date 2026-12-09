@@ -954,7 +954,8 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         // (σελίδα με διαγράμματα σε γραμματοσειρά σκακιού: τα διαγράμματά της είναι αυτά, όχι εικόνες)
         if (images && !diagrams.length) later.push(p);
         if (/\ba ?b ?c ?d ?e ?f ?g ?h\b/.test(rest.map((it) => it.str).join(' ').replace(/\s+/g, ' '))) coords.add(p);
-        for (const it of rest) if (CUE_RE.test(it.str)) cues++;
+        for (const it of rest) if (CUE_RE.test(it.str) || /^\s*diagramm?\s+\d{1,3}[a-z]?\s*$/i.test(it.str)) cues++;
+        if (/\bdiagramm?\s+\d{1,3}[a-z]?\b/i.test(rest.map((it) => it.str).join(' '))) cues++;
         const mt = moveTokens(rest.map((it) => it.str).join(' '));
         scan.squares += mt.squares;
         scan.clean += mt.clean;
@@ -2186,7 +2187,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
           : 'single'
         : false;
     const headScale = l.segs.every((s) => s.font === 'ocr') || midMove === 'single' ? 1.35 : 1.12;
-    const heading = hasLetter && midMove !== 'multi' && (capsLine(l) || l.size > (scan ? Math.max(base, pageBase.get(l.page) ?? base) : base) * headScale);
+    const heading = /^partie(?:\s+\((?:schluß|schluss|fragment|fortsetzung)\))?\s+(?:Nr\.?\s*)?\d{1,3}\.?$/i.test(t.trim()) || hasLetter && midMove !== 'multi' && (capsLine(l) || l.size > (scan ? Math.max(base, pageBase.get(l.page) ?? base) : base) * headScale);
     // γραμμή μόνο με σύμβολα-εικόνες («⩲» που έπεσε στην επόμενη γραμμή μετά το «15.♕xa7»): συνέχεια της παραγράφου
     const symbolsOnly = l.segs.every((s) => s.font === SYMBOL_FONT || !s.text.trim()) && cur !== null && !cur.diagram && !cur.heading;
     const caption = !symbolsOnly && (l.segs.every((s) => role(s.font, s.text) === 'caption' || roles[s.font] === 'piece') || /^(position after|(analysis )?diagram)\b/i.test(t));

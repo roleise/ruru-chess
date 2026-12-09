@@ -3488,7 +3488,7 @@ export function commentShapes(text: string, fen: string, bare = false): Shape[] 
 const PART_RE = /^(part|μέρος|teil)\s+([IVXLC\d]+)\b/i;
 const CHAPTER_RE = /^(chapter|κεφάλαιο|kapitel|глава)\s+(\d+|[a-z]+(?:[-\s](?:one|two|three|four|five|six|seven|eight|nine))?)\b/i;
 /** ενότητα «Game 7» (μία παρτίδα ανά ενότητα) */
-const GAME_RE = /^game\s+(\d{1,3})\b/i;
+const GAME_RE = /^(?:game|partie)(?:\s+\((?:schluß|schluss|fragment|fortsetzung)\))?\s+(?:Nr\.?\s*)?(\d{1,3})\b\.?/i;
 /** «Game 10» και οι παίκτες με παύλα (ή «■») στην ίδια γραμμή, ίσως και ο τόπος με τη χρονιά. */
 const GAME_LINE_RE = /^game\s+\d{1,3}\s+[A-Z][^!?\d]{0,40}?\s[–—■-]\s?[A-Z][^!?\d]{0,60}?(?:\b(?:1[5-9]|20)\d\d\b\.?)?$/i;
 const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -3670,10 +3670,34 @@ const SITE_LINE_RE = /^(.*?),?\s*((?:1[5-9]|20)\d\d)(?:\/\d\d)?(?:\s*\([\d.]+\))
  * Κεφαλίδα παρτίδας σε χωριστές γραμμές («Game 4» / «White» / «Black» / «City Year» / «1.e4 e5 …», και με Elo): οι
  * παίκτες, ο τόπος, η χρονιά, και πού αρχίζουν οι κινήσεις.
  */
-export function gameHeadOf(p: BookParagraph): { white: string; black: string; whiteElo: string; blackElo: string; site: string; year: string; end: number } | null {
+export function gameHeadOf(p: BookParagraph, next?: BookParagraph): { white: string; black: string; whiteElo: string; blackElo: string; site: string; year: string; end: number; skip?: number } | null {
   const starts = p.lineStarts;
-  if (!starts || starts.length < 2) return null;
+  if ((!starts || !starts.length) && /^[□☐]/.test(p.text.trim()) && next && !next.heading && !next.diagram && next.text.length <= 60 && (NAME_LINE_RE.test(next.text.trim()) || /^(?:van|von|v\.)\s+\p{Lu}[\p{L}'’.-]+$/u.test(next.text.trim()))) {
+    const combined = {...p, text:p.text+' '+next.text, runs:[...p.runs,{text:' ',main:false},...next.runs],lineStarts:[p.text.length+1]};
+    const header = gameHeadOf(combined);
+    if (header) return {...header,end:p.text.length,skip:1};
+  }
+  if (!starts || starts.length < 1) return null;
   const line = (i: number) => p.text.slice(i ? starts[i - 1] : 0, starts[i] ?? p.text.length).trim();
+  // A boxed two-line player header can put site/year beside White and Black
+  // on the next line. Preserve the styled name rather than guessing a split.
+  if (/^[□☐]/.test(line(0))) {
+    const first = p.runs.find((r) => r.text.trim());
+    let white = first?.main ? first.text.replace(/^[□☐]\s*/, '').trim() : '';
+    const clean = line(0).replace(/^[□☐]\s*/, '');
+    if (white.length >= clean.length) {
+      // Some PDF producers flatten the styled player box into one run.
+      // Initials plus a surname provide an explicit boundary before the site.
+      const named = /^(?:(?:Dr|Prof)\.\s*)?(?:\p{Lu}\.\s*)+\p{Lu}[\p{L}'’.-]*/u.exec(clean);
+      white = named?.[0].trim() ?? '';
+    }
+    const black = line(1).replace(/^[■□☐]\s*/, '').trim();
+    const site = white && clean.startsWith(white) ? SITE_LINE_RE.exec(clean.slice(white.length).trim()) : null;
+    if (site && white.length <= 60 && black.length > 1 && black.length <= 60 && /\p{L}/u.test(black) && !/\d/.test(black)) {
+      return {white, black, whiteElo:'', blackElo:'', site:site[1].trim(), year:site[2], end:starts[1] ?? p.text.length};
+    }
+  }
+  if (starts.length < 2) return null;
   const w = NAME_LINE_RE.exec(line(0));
   const b = NAME_LINE_RE.exec(line(1));
   if (!w || !b) return null;
@@ -5321,7 +5345,7 @@ function parseBookOnce(paragraphs: BookParagraph[], opts: BookOptions): BookResu
       }
     }
     // «Game 4» και μετά οι παίκτες σε χωριστές γραμμές, χωρίς παύλα: οι επικεφαλίδες της παρτίδας
-    const head = !p.heading && gameChapter && waitChapterTitle && !inToc ? gameHeadOf(p) : null;
+    const head = !p.heading && gameChapter && waitChapterTitle && !inToc ? gameHeadOf(p, paragraphs[pi + 1]) : null;
     if (head) {
       waitChapterTitle = false;
       chapterTitle = `${head.white} – ${head.black}`;
@@ -5331,6 +5355,7 @@ function parseBookOnce(paragraphs: BookParagraph[], opts: BookOptions): BookResu
       if (head.year) h.Date = `${head.year}.??.??`;
       if (head.whiteElo) h.WhiteElo = head.whiteElo;
       if (head.blackElo) h.BlackElo = head.blackElo;
+      pi += head.skip ?? 0;
       const runs = sliceRuns(p.runs, head.end);
       p = { ...p, runs, text: runs.map((r) => r.text).join(''), lineStarts: undefined };
     }
@@ -5424,8 +5449,8 @@ function parseBookOnce(paragraphs: BookParagraph[], opts: BookOptions): BookResu
     }
     // βιβλία με μία παρτίδα ανά ενότητα «Game 7»: κι αυτή κεφάλαιο, και ας μην είναι επικεφαλίδα
     // (και «Game 10 A.White ■ B.Black City 2002» σε μία γραμμή, από εικόνα: η παύλα διαβάστηκε «■»)
-    const gameNo = p.heading || /^game\s+\d{1,3}$/i.test(text) || GAME_LINE_RE.test(text.replace(/\s*■\s*/g, ' ■ ')) || (/^game\s+\d{1,3}\s/i.test(text) && gamePlayers(text.replace(GAME_RE, '')) !== null) ? (GAME_RE.exec(text)?.[1] ?? null) : null;
-    const sectionNo = p.heading && SECTION_HEAD_RE ? (SECTION_HEAD_RE.exec(text)?.[1] ?? null) : null;
+    const gameNo = p.heading || /^(?:game|partie)(?:\s+\((?:schluß|schluss|fragment|fortsetzung)\))?\s+(?:Nr\.?\s*)?\d{1,3}\.?$/i.test(text) || GAME_LINE_RE.test(text.replace(/\s*■\s*/g, ' ■ ')) || (/^game\s+\d{1,3}\s/i.test(text) && gamePlayers(text.replace(GAME_RE, '')) !== null) ? (GAME_RE.exec(text)?.[1] ?? null) : null;
+    const sectionNo = gameNo === null && p.heading && SECTION_HEAD_RE ? (SECTION_HEAD_RE.exec(text)?.[1] ?? null) : null;
     // «Chapter One» σε έντονα αλλά όχι επικεφαλίδα (από εικόνα), με τον τίτλο από κάτω ως επικεφαλίδα («1 e4 e5»)
     const titleNext = paragraphs[pi + 1]?.heading && !paragraphs[pi + 1].diagram ? paragraphs[pi + 1] : null;
     const chapterLine = !p.heading && text.length <= 24 && /^chapter\s+[\w-]+$/i.test(text) && titleNext !== null;

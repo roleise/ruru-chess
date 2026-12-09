@@ -233,7 +233,7 @@ function below(d: Item, near: Item[], used: Set<Item>): boolean {
   const text = line.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
   const m = /^\(?(\d{1,4})\s?[.)]\s*(.*)$/.exec(text);
   // μετά τον αριθμό: τίποτα ή κείμενο («White to move»), όχι κίνηση («8 ... Nxe5», «14. Nc5»)
-  if (!m || (m[2] && !/^[A-Za-zΑ-Ωα-ωά-ώ]/.test(m[2])) || /^(?:[KQRBN]?[a-h]?x?[a-h][1-8]|O-O)/.test(m[2])) return false;
+  if (!m || (m[2] && !/^[A-Za-zΑ-Ωα-ωά-ώ]/.test(m[2])) || /^(?:[KQRBNDSTL]?[a-h]?[1-8]?[-–—−x×:]?[a-h][1-8]|[0O][-–—−][0O])/.test(m[2])) return false;
   for (const it of line) used.add(it);
   d.diagram!.label = m[1];
   d.diagram!.caption = m[2].trim();

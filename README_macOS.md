@@ -35,3 +35,9 @@ The local draft package is written to `release/ruru-mac-draft`. It includes Node
 No book source files, personal databases, credentials, generated builds or recognition caches are included in Git.
 
 The German PDF notation regression is covered by synthetic native/OCR and English-counterexample tests. The supplied local PDF page 61 imports 39 move nodes and 4 variations without warnings or PGN reparse errors; D maps to Q and S maps to N internally.
+
+## PDF game boundaries and move-line preservation
+
+Numbered German short/long moves and Unicode capture signs below diagrams are kept as move text rather than consumed as image captions. German game headings, including marked endgame fragments and `Nr.` forms, are separate boundaries; boxed player headers support site/year beside White and a Black name on the next line/page. Repeated German diagram headings now trigger the existing automatic book image pass.
+
+Complete local 419-page PDF validation: 16,011 move nodes, 1,223 variations, 261 warnings, 369 diagrams / 346 text-corroborated; all 109 numbered game boundaries recognized. All 15 previously swallowed move-line locations are preserved. No illegal exported move, SAN/FEN inconsistency or exported-PGN reparse error was found. The 137 exported records include analysis fragments. Eight diagrams remain missing versus the EPUB reference; the remaining warnings are not suppressed.
