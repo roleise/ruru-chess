@@ -29,7 +29,7 @@ export function winFilter(kind: DialogKind): string {
     ? 'Μηχανές UCI (*.exe)|*.exe|Όλα τα αρχεία (*.*)|*.*'
     : kind === 'save'
       ? 'PGN (*.pgn)|*.pgn'
-      : 'Βάσεις σκακιού (*.pgn;*.cbh;*.cbv;*.si4;*.kbdb;*.7z;*.zip)|*.pgn;*.cbh;*.cbv;*.si4;*.kbdb;*.skdb;*.7z;*.zip|PGN (*.pgn)|*.pgn|ChessBase (*.cbh;*.cbv)|*.cbh;*.cbv|Scid (*.si4)|*.si4|Αρχειοθήκες (*.7z;*.zip)|*.7z;*.zip|Όλα τα αρχεία (*.*)|*.*';
+      : 'Βάσεις σκακιού (*.pgn;*.cbh;*.cbv;*.si4;*.hce;*.kbdb;*.7z;*.zip)|*.pgn;*.cbh;*.cbv;*.si4;*.hce;*.kbdb;*.skdb;*.7z;*.zip|PGN (*.pgn)|*.pgn|ChessBase (*.cbh;*.cbv)|*.cbh;*.cbv|Scid (*.si4)|*.si4|Αρχειοθήκες (*.7z;*.zip)|*.7z;*.zip|Όλα τα αρχεία (*.*)|*.*';
 }
 
 /** «Όνομα|*.a;*.b|…» → [{ name, extensions: ['a', 'b'] }]· `*.*` → `*` (όλα τα αρχεία). */
@@ -277,7 +277,7 @@ export function listFolder(dir: string, platform: NodeJS.Platform = process.plat
       }
       return { name: e.name, path: p, dir: isDir, size };
     })
-    .filter((e) => e.dir || /\.(pgn|cbh|cbv|cbz|si4|kbdb|skdb|7z|zip)$/i.test(e.name))
+    .filter((e) => e.dir || /\.(pgn|cbh|cbv|cbz|si4|hce|kbdb|skdb|7z|zip)$/i.test(e.name))
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, 'el') : a.dir ? -1 : 1));
   const parent = path.dirname(dir) === dir ? (platform === 'win32' ? '' : null) : path.dirname(dir);
   return { dir, parent, entries };

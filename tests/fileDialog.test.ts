@@ -54,7 +54,7 @@ describe('Windows: PowerShell όπως πριν (golden)', () => {
       '',
       [
         '$d = New-Object System.Windows.Forms.OpenFileDialog',
-        "$d.Filter = 'Βάσεις σκακιού (*.pgn;*.cbh;*.cbv;*.si4;*.kbdb;*.7z;*.zip)|*.pgn;*.cbh;*.cbv;*.si4;*.kbdb;*.skdb;*.7z;*.zip|PGN (*.pgn)|*.pgn|ChessBase (*.cbh;*.cbv)|*.cbh;*.cbv|Scid (*.si4)|*.si4|Αρχειοθήκες (*.7z;*.zip)|*.7z;*.zip|Όλα τα αρχεία (*.*)|*.*'",
+        "$d.Filter = 'Βάσεις σκακιού (*.pgn;*.cbh;*.cbv;*.si4;*.hce;*.kbdb;*.7z;*.zip)|*.pgn;*.cbh;*.cbv;*.si4;*.hce;*.kbdb;*.skdb;*.7z;*.zip|PGN (*.pgn)|*.pgn|ChessBase (*.cbh;*.cbv)|*.cbh;*.cbv|Scid (*.si4)|*.si4|Αρχειοθήκες (*.7z;*.zip)|*.7z;*.zip|Όλα τα αρχεία (*.*)|*.*'",
         '$d.Multiselect = $true',
         "$d.InitialDirectory = 'C:\\Users\\u\\Έγγραφα\\Ruru'",
       ],
@@ -84,7 +84,7 @@ describe('Windows: PowerShell όπως πριν (golden)', () => {
 describe('φίλτρα', () => {
   it('από τη μία πηγή των Windows: «Όνομα|*.a;*.b», *.* → *', () => {
     expect(parseWinFilter(winFilter('open'))).toEqual([
-      { name: 'Βάσεις σκακιού (*.pgn;*.cbh;*.cbv;*.si4;*.kbdb;*.7z;*.zip)', extensions: ['pgn', 'cbh', 'cbv', 'si4', 'kbdb', 'skdb', '7z', 'zip'] },
+      { name: 'Βάσεις σκακιού (*.pgn;*.cbh;*.cbv;*.si4;*.hce;*.kbdb;*.7z;*.zip)', extensions: ['pgn', 'cbh', 'cbv', 'si4', 'hce', 'kbdb', 'skdb', '7z', 'zip'] },
       { name: 'PGN (*.pgn)', extensions: ['pgn'] },
       { name: 'ChessBase (*.cbh;*.cbv)', extensions: ['cbh', 'cbv'] },
       { name: 'Scid (*.si4)', extensions: ['si4'] },

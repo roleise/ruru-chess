@@ -28,6 +28,7 @@ import { registerSounds } from './sounds.ts';
 import { connectBrowser, maximizeOnOpen } from './browser.ts';
 import { discoverEngines } from './engine.ts';
 import { openAppWindow } from './window.ts';
+import { registerEBoard } from './boards/service.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = new Set(process.argv.slice(2));
@@ -60,6 +61,7 @@ registerMyGames(router, lib);
 registerPrep(router, lib);
 registerOtb(router);
 registerSounds(router);
+const eboard = registerEBoard(router, undefined, () => ![...analysis.jobs.values()].some((job) => job.status === 'running'));
 // νέο κύριο παράθυρο (όταν η εφαρμογή ανοίγει ξανά ενώ τρέχει ήδη)
 let appUrl = `http://127.0.0.1:${PORT}`;
 router.post('/api/window/main', () => {
@@ -211,6 +213,7 @@ function openWindow(url: string): void {
 }
 
 const shutdown = () => {
+  eboard.disconnect();
   analysis.closeAll();
   process.exit(0);
 };

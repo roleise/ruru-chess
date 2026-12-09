@@ -141,6 +141,8 @@ export function mainPlistValues(version) {
     CFBundleShortVersionString: v,
     CFBundleVersion: v,
     LSMinimumSystemVersion: MIN_MACOS,
+    NSBluetoothAlwaysUsageDescription: 'Connect to a Millennium ChessLink board to play chess.',
+    NSBluetoothPeripheralUsageDescription: 'Connect to a Millennium ChessLink board to play chess.',
     NSMicrophoneUsageDescription: 'Ruru Chess uses the microphone only for voice chat when you play with a friend. / Το Ruru Chess χρησιμοποιεί το μικρόφωνο μόνο για τη φωνή όταν παίζεις με φίλο.',
     NSCameraUsageDescription: 'Ruru Chess uses the camera only for video when you play with a friend. / Το Ruru Chess χρησιμοποιεί την κάμερα μόνο για την εικόνα όταν παίζεις με φίλο.',
   };

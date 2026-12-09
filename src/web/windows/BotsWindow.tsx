@@ -15,6 +15,9 @@ import { setUiLater } from '../tactics/store.ts';
 import { ENGINE_BOTS, LEELA_BOT, addOutcome, maiaBot, type BotRecord, type BotSpec } from '../play/bots.ts';
 import { useLc0 } from '../play/lc0.ts';
 import { Lc0Install } from '../components/Lc0Install.tsx';
+import { BoardConnect } from '../components/BoardConnect.tsx';
+import { usePhysicalBoard } from '../play/eboard.ts';
+import { START_FEN } from '../../core/chess.ts';
 import { NO_HINTS, type PlayHints, type PlaySettings } from '../play/session.ts';
 import { BotAvatar, PlayGame, count, eloTag, t2 } from '../play/PlayGame.tsx';
 import '../tactics/tactics.css';
@@ -66,7 +69,7 @@ export function BotsWindow({ active }: { active: boolean }) {
   const start = (s: PlaySettings) => setGame({ s, seq: ++seq.current });
   return (
     <div className="tx bots">
-      {game ? <BotGame key={game.seq} s={game.s} active={active} onLobby={() => setGame(null)} onStart={start} /> : <Lobby onStart={start} />}
+      {game ? <BotGame key={game.seq} s={game.s} active={active} onLobby={() => setGame(null)} onStart={start} /> : <Lobby active={active} onStart={start} />}
     </div>
   );
 }
@@ -74,7 +77,8 @@ export function BotsWindow({ active }: { active: boolean }) {
 // ---------------------------------------------------------------------------
 // επιλογή αντιπάλου
 
-function Lobby({ onStart }: { onStart: (s: PlaySettings) => void }) {
+function Lobby({ onStart, active }: { onStart: (s: PlaySettings) => void; active: boolean }) {
+  const boardOwner = usePhysicalBoard({ active, fen: START_FEN, canMove: false, takebackFen: '', onMove: () => {}, onTakeback: () => {} });
   const settings = useApp((s) => s.settings);
   const openTab = useApp((s) => s.openTab);
   const mem = ((settings?.ui as Record<string, unknown> | undefined)?.bots ?? {}) as Remembered;
@@ -92,7 +96,13 @@ function Lobby({ onStart }: { onStart: (s: PlaySettings) => void }) {
   const [eloRange, setEloRange] = useState<{ min: number; max: number } | null | undefined>(undefined);
 
   useEffect(() => {
+    if (engines.some((engine) => engine.id === engineId)) return;
+    setEngineId(engines.find((engine) => engine.id === settings?.defaultEngine)?.id ?? engines[0]?.id ?? '');
+  }, [settings?.engines, settings?.defaultEngine, engineId]);
+
+  useEffect(() => {
     if (!engineId || botId !== 'custom') return;
+    setEloRange(undefined);
     let alive = true;
     api
       .get<{ options?: Array<{ name: string; min?: number; max?: number }> }>(`/api/engines/${encodeURIComponent(engineId)}/options`)
@@ -232,6 +242,7 @@ function Lobby({ onStart }: { onStart: (s: PlaySettings) => void }) {
       </div>
 
       <aside className="bots-setup" aria-label={L('Ρυθμίσεις της παρτίδας', 'Game settings')}>
+        <BoardConnect context={{ owner: boardOwner, fen: START_FEN, key: 'lobby' }} />
         <div className="bots-chosen">
           <BotAvatar bot={chosen} large />
           <div className="bot-txt">

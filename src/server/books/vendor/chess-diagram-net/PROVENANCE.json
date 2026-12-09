@@ -1,0 +1,26 @@
+{
+  "project": "Chess Diagram Net",
+  "upstream": "https://github.com/regard2462/chess-diagram-net",
+  "license": "AGPL-3.0-or-later",
+  "sourceArchive": "https://github.com/RuruChess/ruru-chess/releases/download/v3.2.0/Ruru-Chess-Scan-Pack-win-x64.zip",
+  "sourceArchiveSha256": "6dff300d9eee20119b4e68b692c80a086d0f32b353d09e336a6b0a9e874e283d",
+  "modifications": "None. Files extracted byte-for-byte from diagram/cdn; this provenance file added by the Ruru Chess macOS port.",
+  "filesSha256": {
+    "LICENSE": "6f1e622c82a380075843bb084a7ec3b1f1d12a4a02526d75e78b0924a860aa75",
+    "README.md": "bce862592516458f6fb08aa7f5769809a0501634c95073fc65defa7a5cee1b78",
+    "diagram/arrows.js": "e954e8a51a9825356fc2ecb9cf4dc0150fb61e24e1bd37009db696d3528e8722",
+    "diagram/book-memory.js": "2fca6e0bb935d807e7f819957df795f98e2d4726164543f3a58851c218b0a8df",
+    "diagram/decode.js": "e0e0155587b92eb248d000ce2f6f2de74ade9a73bc85422b757992390a11eb99",
+    "diagram/features.js": "29edc9d3bee81b229067a35f56350f7f4e059cc42268a48bb0a4cecd00f568fb",
+    "diagram/find-boards.js": "e9df3ce953ef3e84f6ab889ed6e458bfd0c89d6cba5e1622e83c3e4393757ef7",
+    "diagram/image.js": "9cd4d7d6b38960a12b478342076f98b1c935617f8b8d9b316fe1cdd1ded25ec5",
+    "diagram/locate.js": "d0e9cf9329173770ed3a002bdda46548751be7272a6df32aa1b8e10e65dfbcf2",
+    "diagram/net-weights.js": "420c258a37814f8bf1bbe683ef0dada55826ce4bd1ef61df6944f65fd6fc2891",
+    "diagram/net.js": "f57bc3e771ea8cfa2b74a08e571fbff752a605f7d45969929ba358bf9dfc54a7",
+    "diagram/openings.js": "3539df37f501877a521066e11ddd5c64ede99d87a0b0d9b9183b07efdc4a18cf",
+    "diagram/package.json": "ccdf8de44295f59be00f6b8cf1359959938a16a4ccf8c55940d8af1894748c5f",
+    "diagram/recognize.js": "5e3a6545f2cd20767aeb1dad898a2c1c5d8648cf43807310d672d9df285e30af",
+    "diagram/squares.js": "d4458cf997b1aa6aba813208923362c5b0cc57ec865d6f9c92d7b07c543fa7b8",
+    "diagram/templates.js": "b9028c742625046daadf9ecf509975b1808cd338c274d39e13ad0aff3f47f7d8"
+  }
+}

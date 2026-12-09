@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { altsFit, movesFit, parseBook, placementDiff, swapColors, type BookOptions, type BookParagraph, type BookResult, type DiagramEvidence, type ProbeMove } from '../../core/bookparse.ts';
 import { N, type Cell } from './vision.ts';
+import type { SquareCandidates } from './netorient.ts';
+import { solutionMainLine, solutionTurn, validateDiagramMoves, type DiagramCorrection } from './moveconstraints.ts';
 
 type Pt = [number, number];
 
@@ -363,6 +365,8 @@ export interface BookBoards {
   clusters: Cluster[];
   /** θέσεις που ήρθαν από το πακέτο διαγραμμάτων (`diagramnet.ts`): δεν αλλάζουν από τις ομάδες ούτε από τις κινήσεις */
   fixed?: Map<number, string>;
+  candidates?: Map<number, SquareCandidates>;
+  corrections?: Map<number, DiagramCorrection>;
 }
 
 /** Μάσκα του κομματιού από τη μέση «καθαρή» εικόνα μιας ομάδας. */
@@ -721,6 +725,16 @@ export function parseWithBoards(paragraphs: BookParagraph[], r: BookBoards | nul
   // (οι θέσεις του πακέτου διαγραμμάτων είναι έμπιστες από την αρχή: από αυτές ο αναλυτής μαθαίνει και τα σύμβολα των
   // κομματιών στα βιβλία ασκήσεων, όπου κάθε λύση ξεκινά από διάγραμμα)
   const fixed = [...(r.fixed?.keys() ?? [])];
+  const reconcileDiagram: NonNullable<BookOptions['reconcileDiagram']> = (d, text) => {
+    const candidates = d.id === undefined ? undefined : r.candidates?.get(d.id);
+    if (!candidates || d.id === undefined) return opts.reconcileDiagram?.(d, text) ?? null;
+    const correction = validateDiagramMoves(d.placement, candidates, solutionMainLine(text), solutionTurn(text) ?? d.turn);
+    if (!correction) return null;
+    (r.fixed ??= new Map()).set(d.id, correction.placement);
+    (r.corrections ??= new Map()).set(d.id, correction);
+    if (process.env.KNIGHTBASE_CDN_DEBUG) process.stderr.write(JSON.stringify({ event: 'diagram-move-correction', id: d.id, label: d.label, ...correction }) + '\n');
+    return correction.placement;
+  };
   let trusted = new Set<number>(fixed);
   // (όσα επιβεβαίωσαν οι κινήσεις: αυτά μετρούν στα στατιστικά, όχι όσα απλώς εμπιστευόμαστε)
   let byMoves = new Set<number>();
@@ -728,6 +742,7 @@ export function parseWithBoards(paragraphs: BookParagraph[], r: BookBoards | nul
     const ev = new Map<number, DiagramEvidence>();
     parseBook(paragraphs, {
       ...opts,
+      reconcileDiagram,
       shapes: false,
       trusted: (id) => trusted.has(id),
       fixed: (id) => r.fixed?.has(id) ?? false,
@@ -744,5 +759,5 @@ export function parseWithBoards(paragraphs: BookParagraph[], r: BookBoards | nul
     trusted = next;
     if (!changed && same && round > 0) break;
   }
-  return { ...parseBook(paragraphs, { ...opts, trusted: (id) => trusted.has(id), fixed: (id) => r.fixed?.has(id) ?? false }), diagrams: r.boards.length, verified: byMoves.size };
+  return { ...parseBook(paragraphs, { ...opts, reconcileDiagram, trusted: (id) => trusted.has(id), fixed: (id) => r.fixed?.has(id) ?? false }), diagrams: r.boards.length, verified: byMoves.size };
 }

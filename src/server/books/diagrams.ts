@@ -6,7 +6,7 @@
  */
 import type { BookDiagram } from '../../core/bookparse.ts';
 
-export type Item = { str: string; x: number; y: number; w: number; size: number; font: string; diagram?: BookDiagram };
+export type Item = { str: string; x: number; y: number; w: number; size: number; font: string; systemOcr?: boolean; diagram?: BookDiagram };
 
 /** Η αντιστοίχιση των γραμματοσειρών Alpha/Merida: πεζά σε λευκό τετράγωνο, κεφαλαία σε μαύρο. */
 const PIECE: Record<string, string> = { p: 'P', n: 'N', b: 'B', r: 'R', q: 'Q', k: 'K', o: 'p', m: 'n', v: 'b', t: 'r', w: 'q', l: 'k' };
@@ -39,6 +39,33 @@ export function findDiagrams(items: Item[]): { diagrams: Item[]; rest: Item[] } 
   const used = new Set<Item>();
   const diagrams: Item[] = [];
   for (const list of byFont.values()) {
+    // Skak/LaTeX chess fonts encode both square colours explicitly: 0/Z are
+    // empty squares; P/O, N/M, B/A, R/S, Q/L, K/J are the white pieces
+    // on light/dark squares (lowercase for black). Read the eight printed
+    // ranks directly instead of treating this digital font as damaged OCR.
+    const skak = list.filter((it) => /^[0ZPONMBARSQLKJponmbarsqlkj]{8}$/.test(it.str));
+    const light = '0PNBRQKpnbrqk', dark = 'ZOMASLJomaslj';
+    for (const top of [...skak].sort((a, b) => b.y - a.y || a.x - b.x)) {
+      if (used.has(top)) continue;
+      const cell = top.w / 8;
+      if (cell <= 2) continue;
+      const rows = Array.from({ length: 8 }, (_, r) => skak.find((it) => !used.has(it) && Math.abs(it.x - top.x) < cell * 0.1 && Math.abs(it.y - (top.y - r * cell)) < cell * 0.15 && Math.abs(it.w - top.w) < cell * 0.1));
+      if (rows.some((it) => !it)) continue;
+      const ranks = rows as Item[];
+      if (ranks.some((it, r) => [...it.str].some((c, f) => !((r + f) % 2 ? dark : light).includes(c)))) continue;
+      const placement = ranks.map((it) => [...it.str].map((c) => {
+        const i = light.indexOf(c), j = dark.indexOf(c);
+        return i > 0 ? light[i] : j > 0 ? light[j] : '1';
+      }).join('').replace(/1+/g, (s) => String(s.length))).join('/');
+      if (!validPlacement(placement)) continue;
+      for (const it of ranks) used.add(it);
+      const y = top.y + cell;
+      diagrams.push({ str: '\u0001', x: top.x, y, w: top.w, size: cell, font: '#diagram', diagram: { placement, turn: null, label: null, caption: '', x: top.x, y } });
+      for (const it of items) {
+        if (/^[1-8]$/.test(it.str.trim()) && it.x < top.x && it.x >= top.x - cell && it.y <= y && it.y >= y - 8 * cell) used.add(it);
+        if (/^[a-h](?:\s+[a-h])*$/.test(it.str.trim()) && it.x >= top.x - cell * 0.1 && it.x < top.x + top.w && it.y < y - 8 * cell && it.y >= y - 9.5 * cell) used.add(it);
+      }
+    }
     const board = list.filter((it) => BOARD_RE.test(unPua(it.str)));
     const chars = (xs: Item[]) => xs.reduce((n, it) => n + it.str.length, 0);
     if (board.length < 8 || chars(board) < chars(list) * 0.9) continue;
@@ -149,12 +176,16 @@ export function annotateDiagrams(diagrams: Item[], items: Item[], used = new Set
       d.diagram?.id !== undefined
         ? near.find((it) => !used.has(it) && it.font.startsWith('ocr') && /^\d{1,4}$/.test(it.str.trim()) && (it.size >= 1.4 * textSize || /^ocr-h/.test(it.font) || (/^ocr-b/.test(it.font) && it.size >= 1.15 * textSize)) && it.y >= top - cell * 1.6 && it.y <= top + cell * 0.5 && ((it.x + it.w <= left + cell * 0.3 && it.x >= left - cell * 3) || (it.x >= right - cell * 0.3 && it.x <= right + cell * 3)))
         : undefined;
-    const label = (beside.length ? beside : above).sort(dist)[0] ?? big;
+    // Numbered puzzle grids often have only large digits and coordinate labels;
+    // a page-wide median size then cannot distinguish the exercise numbers.
+    // Accept large OCR digits above the board using the square size instead.
+    const over = d.diagram?.id !== undefined ? near.filter((it) => !used.has(it) && it.font.startsWith('ocr') && /^\d{1,4}$/.test(it.str.trim()) && it.size >= cell * 0.4 && it.y >= top - cell * 0.25 && it.y <= top + cell * 1.2 && it.x >= left && it.x + it.w <= right && !near.some((other) => other !== it && Math.abs(other.y - it.y) < cell * 0.4 && other.x >= left && other.x < right && /(?:[KQRBN]?[a-h]?x?[a-h][1-8]|O-O)/.test(other.str))).sort(dist)[0] : undefined;
+    const label = (beside.length ? beside : above).sort(dist)[0] ?? big ?? over;
     if (!label) continue;
     used.add(label);
     d.diagram!.label = label.str.replace(/\D/g, '');
     const cap = near
-      .filter((it) => !used.has(it) && it.y > top - cell * 0.2 && it.y <= top + cell * 2.2 && it.x + it.w > left - cell * 3 && it.x < right + cell * 1.5)
+      .filter((it) => !used.has(it) && it.y > top - cell * 0.2 && it.y <= top + cell * (d.diagram?.id !== undefined ? 1.2 : 2.2) && it.x + it.w > left - cell * 3 && it.x < right + cell * 1.5)
       .sort((a, b) => b.y - a.y || a.x - b.x);
     if (cap.length) {
       const y0 = cap[0].y;
@@ -164,8 +195,11 @@ export function annotateDiagrams(diagrams: Item[], items: Item[], used = new Set
       for (const it of line) {
         text += (text && it.x - end > it.size * 0.18 && !/\s$/.test(text) && !/^\s/.test(it.str) ? ' ' : '') + it.str;
         end = it.x + it.w;
-        used.add(it);
       }
+      // A solution immediately above the next diagram belongs to the preceding
+      // position. Keep it in the text instead of stealing it as a new caption.
+      if (/\b\d{1,3}\s*\./.test(text) && /[a-h][1-8]/.test(text)) continue;
+      for (const it of line) used.add(it);
       d.diagram!.caption = text.replace(/\s+/g, ' ').replace(/\s+,/g, ',').replace(/^\d{1,4}[.)]\s*/, '').trim();
     }
   }
@@ -180,8 +214,8 @@ export function turnOf(text: string): 'w' | 'b' | null {
   // «Diagram 7 (B)»: το γράμμα στην παρένθεση
   const diagTurn = /\bDiagram\s+\d{1,4}\s*\(([WB])\)/.exec(text);
   if (diagTurn) return diagTurn[1] === 'W' ? 'w' : 'b';
-  if (/\b(white|weiß|weiss)\b[^.]{0,20}\b(to (move|play)|zieht|am zug)|(παίζει|παίζουν) (ο |τα )?λευκ/i.test(text)) return 'w';
-  if (/\b(black|schwarz)\b[^.]{0,20}\b(to (move|play)|zieht|am zug)|(παίζει|παίζουν) (ο |τα )?μαύρ/i.test(text)) return 'b';
+  if (/(?<![\p{L}\p{N}_])(white|weiß|weiss)(?![\p{L}\p{N}_])[^.]{0,20}\b(to\s*(?:[-–—]\s*)?(move|play)|zieht|am zug)|(παίζει|παίζουν) (ο |τα )?λευκ/iu.test(text)) return 'w';
+  if (/\b(black|schwarz)\b[^.]{0,20}\b(to\s*(?:[-–—]\s*)?(move|play)|zieht|am zug)|(παίζει|παίζουν) (ο |τα )?μαύρ/i.test(text)) return 'b';
   return null;
 }
 

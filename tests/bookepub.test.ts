@@ -246,6 +246,14 @@ describe('EPUB: πακέτο, κείμενο και κύρια γραμμή', ()
 });
 
 describe('EPUB: σύμβολα κομματιών', () => {
+  it('retains print-page numbers when inline solutions jump ahead and return', async () => {
+    const b = await read(makeEpub({ chapters: [
+      '<a id="page_3"/><p>Question.</p><a id="page_443"/><p>Inline solution.</p><a id="page_5"/><p>Next section.</p>',
+    ] }));
+    expect(b.paragraphs.map((p) => p.page)).toEqual([3, 443, 5]);
+    expect(b.pages).toBe(443);
+  });
+
   it('το alt μιας εικόνας-συμβόλου', () => {
     expect(altPiece('N')).toBe('N');
     expect(altPiece('♘')).toBe('♘');
@@ -327,6 +335,44 @@ describe('EPUB: διαγράμματα-εικόνες', () => {
     expect(d?.diagram?.placement.split('/')).toHaveLength(8);
     // (η λεζάντα έφυγε από το κείμενο· η φωτογραφία δεν έγινε διάγραμμα)
     expect(b.paragraphs.map((p) => p.text)).toEqual(['Exercises', '', 'Text after the diagram.']);
+  });
+
+  it.each([
+    ['White to play', 'w', null],
+    ['Black to play after 1 e4', 'b', null],
+    ['Position #2: Black to play', 'b', '2'],
+    ['3. White to play – is the pawn safe?', 'w', null],
+    ['Schwarz am Zug', 'b', null],
+    ['Weiß am Zug', 'w', null],
+    ['WEISS AM ZUG', 'w', null],
+    ['Παίζει ο Μαύρος', 'b', null],
+  ])('reads an unstyled turn caption: %s', async (caption, turn, label) => {
+    const b = await read(makeEpub({
+      chapters: [`<p><img src="d1.png"/></p><p><b>${caption}</b></p><p>Following explanation.</p>`],
+      files: [['OEBPS/d1.png', grayPng(diagram(pieces))]],
+    }));
+    expect(b.paragraphs.find((p) => p.diagram)?.diagram).toMatchObject({ turn, label, caption });
+    expect(b.paragraphs.map((p) => p.text)).toEqual(['', 'Following explanation.']);
+  });
+
+  it('keeps ordinary prose mentioning the side to play outside the caption', async () => {
+    const text = 'White wants to play actively, but must first defend the king.';
+    const b = await read(makeEpub({
+      chapters: [`<p><img src="d1.png"/></p><p>${text}</p><p><b>1.e4</b></p>`],
+      files: [['OEBPS/d1.png', grayPng(diagram(pieces))]],
+    }));
+    expect(b.paragraphs.find((p) => p.diagram)?.diagram).toMatchObject({ turn: null, caption: '' });
+    expect(b.paragraphs.some((p) => p.text === text)).toBe(true);
+  });
+
+  it('recognizes headings sized inside nested spans without promoting an enlarged word or move', async () => {
+    const b = await read(makeEpub({
+      css: '.body { font-size: 0.75em } .title { font-size: 1.88889em }',
+      chapters: ['<p><span class="body"><b><span class="title">Thinking Clearly</span></b></span></p>' +
+        '<p>A paragraph with <span class="title">one</span> enlarged word.</p>' +
+        '<p><span class="title">1.e4 e5</span></p>'],
+    }));
+    expect(b.paragraphs.map((p) => p.heading)).toEqual([true, false, false]);
   });
 
   it('χωρίς ανάγνωση εικόνων (images: false): καμία παράγραφος-διάγραμμα', async () => {

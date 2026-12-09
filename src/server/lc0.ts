@@ -18,6 +18,7 @@ import { validHistory, type AnalysisManager } from './analysis.ts';
 import { UciEngine } from './engine.ts';
 import { download } from './downloads.ts';
 import { sevenZipPath } from './db/importer.ts';
+import { APP_ROOT } from './paths.ts';
 
 /** Το Lc0 για Windows (CPU, oneDNN), καρφωμένο με μέγεθος και sha256 (το `digest` της έκδοσης στο GitHub). */
 export const LC0 = {
@@ -70,7 +71,7 @@ const SYSTEM_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/usr/ga
  */
 export function findSystemLc0(platform: NodeJS.Platform = process.platform, extraDirs: string[] = []): string | null {
   if (platform === 'win32') return null;
-  const dirs = [...extraDirs, ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...SYSTEM_DIRS];
+  const dirs = [...extraDirs, ...(platform === 'darwin' ? [path.join(APP_ROOT, 'engines', 'lc0')] : []), ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), ...SYSTEM_DIRS];
   for (const d of new Set(dirs)) {
     const p = path.join(d, 'lc0');
     try {
@@ -160,7 +161,7 @@ export function registerLc0(r: Router, lib: Library, analysis: AnalysisManager):
   let system = findSystemLc0(platform);
   const busy = () => state?.status === 'downloading' || state?.status === 'installing';
   const paths = () => {
-    const root = path.join(lib.settings.databasesDir, 'engines', 'Lc0');
+    const root = path.join(lib.settings.databasesDir, 'engines', platform === 'darwin' ? 'Ruru-Lc0-macOS' : 'Lc0');
     const bin = path.join(root, LC0.version);
     const exe = win ? path.join(bin, 'lc0.exe') : (system ?? path.join(bin, 'lc0'));
     return { root, bin, exe, nets: path.join(root, 'nets'), maia: path.join(root, 'maia'), tmp: path.join(root, '_tmp'), dl: path.join(root, '_downloads') };
@@ -273,15 +274,15 @@ export function registerLc0(r: Router, lib: Library, analysis: AnalysisManager):
         await checkLc0(p.exe, lc0Rel(p.exe, path.join(p.maia, 'maia-1500.pb.gz')));
         // 5. οι μηχανές στις ρυθμίσεις (η προεπιλογή ανάλυσης δεν αλλάζει)
         st.step = 'register';
-        const keep = lib.settings.engines.filter((e) => !e.leela && !e.human);
+        const keep = lib.settings.engines.filter((e) => platform === 'darwin' ? !path.resolve(e.path).startsWith(path.resolve(p.root) + path.sep) : !e.leela && !e.human);
         const contempt = Object.fromEntries(Object.entries(LEELA_PLAY_OPTIONS).filter(([k]) => names.has(k)));
-        const leela: EngineConfig = { id: 'leela', name: `Leela (${LEELA_NET.name})`, path: p.exe, args: [`--weights=${netRel}`], options: { WeightsFile: netRel, Threads: leelaThreads(), ...contempt }, leela: true };
+        const leela: EngineConfig = { id: 'leela', name: `Leela (${LEELA_NET.name})`, path: p.exe, args: [`--weights=${netRel}`, ...(platform === 'darwin' ? ['--backend=blas'] : [])], options: { WeightsFile: netRel, Threads: leelaThreads(), ...contempt }, leela: true };
         const maias: EngineConfig[] = MAIA_LEVELS.map((elo) => {
           const rel = lc0Rel(p.exe, path.join(p.maia, `maia-${elo}.pb.gz`));
-          return { id: `maia-${elo}`, name: `Maia ${elo}`, path: p.exe, args: [`--weights=${rel}`], options: { WeightsFile: rel, Threads: 1 }, human: { elo } };
+          return { id: `maia-${elo}`, name: `Maia ${elo}`, path: p.exe, args: [`--weights=${rel}`, ...(platform === 'darwin' ? ['--backend=blas'] : [])], options: { WeightsFile: rel, Threads: 1 }, human: { elo } };
         });
         const def = lib.settings.defaultEngine;
-        lib.saveSettings({ engines: [...keep, leela, ...maias], defaultEngine: def && keep.some((e) => e.id === def) ? def : (keep[0]?.id ?? 'leela') });
+        lib.saveSettings({ engines: [...keep, ...[leela, ...maias].filter((e) => !keep.some((old) => old.id === e.id))], defaultEngine: def && keep.some((e) => e.id === def) ? def : (keep[0]?.id ?? 'leela') });
         st.status = 'done';
         st.got = st.total;
       } catch (e) {
@@ -299,12 +300,12 @@ export function registerLc0(r: Router, lib: Library, analysis: AnalysisManager):
 
   const uninstall = () => {
     if (busy()) throw new HttpError(409, 'Η λήψη του Lc0 τρέχει ακόμη');
-    const engines = lib.settings.engines.filter((e) => !e.leela && !e.human);
+    const engines = lib.settings.engines.filter((e) => platform === 'darwin' ? !path.resolve(e.path).startsWith(path.resolve(paths().root) + path.sep) : !e.leela && !e.human);
     const def = lib.settings.defaultEngine;
     lib.saveSettings({ engines, defaultEngine: def && engines.some((e) => e.id === def) ? def : (engines[0]?.id ?? null) });
     const { root } = paths();
     // μόνο ο δικός μας φάκελος (…\engines\Lc0: δίκτυο, Maia, και στα Windows το Lc0)· ποτέ το lc0 του συστήματος
-    if (path.basename(root) === 'Lc0' && path.basename(path.dirname(root)) === 'engines') fs.rmSync(root, { recursive: true, force: true });
+    if (path.basename(root) === (platform === 'darwin' ? 'Ruru-Lc0-macOS' : 'Lc0') && path.basename(path.dirname(root)) === 'engines') fs.rmSync(root, { recursive: true, force: true });
     state = null;
     return status();
   };

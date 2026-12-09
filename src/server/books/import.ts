@@ -28,6 +28,7 @@ import { pageDiagrams, warmReader } from './pagediagrams.ts';
 import { pdfjsDir, readPdfBook, readPdfClips, type PdfBook, type PdfClip } from './pdf.ts';
 import { parseWithBoards } from './pieces.ts';
 import { findPpocr } from './ppocr.ts';
+import { ocrRuntimeAvailable } from './ocr.ts';
 import { resolveStartParse, snipDpi, snipPdf, stoppedEarly, type StartMode } from './snip.ts';
 
 export interface BookImport {
@@ -61,9 +62,11 @@ export type BookErrorCode = 'scanned-no-reader' | 'scanned-reader-empty';
  * Σκαναρισμένο PDF που δεν έδωσε κείμενο. Στα Windows όπως πριν· αλλού δεν υπάρχει το OCR των Windows, μόνο ο αναγνώστης
  * σκαναρισμένων (`ppocr.ts`), και το σφάλμα έχει κωδικό (`errorCode`) για το κείμενο του παραθύρου στα ελληνικά ή αγγλικά.
  */
-export function scannedNoTextError(platform: NodeJS.Platform, reader: boolean): Error & { errorCode?: BookErrorCode } {
+// Επέκταση macOS: το εγγενές OCR υποστηρίζεται πλέον όταν υπάρχει ο βοηθός.
+export function scannedNoTextError(platform: NodeJS.Platform, reader: boolean, nativeOcr = false): Error & { errorCode?: BookErrorCode } {
   const head = 'Το PDF δεν έχει κείμενο: οι σελίδες του είναι εικόνες (σκαναρισμένο βιβλίο)';
   if (platform === 'win32') return new Error(`${head} και το OCR των Windows δεν βρήκε κείμενο σε αυτές.`);
+  if (platform === 'darwin' && nativeOcr) return new Error(`${head} και το OCR του macOS δεν βρήκε κείμενο σε αυτές.`);
   return reader
     ? Object.assign(new Error(`${head} και ο αναγνώστης σκαναρισμένων δεν βρήκε κείμενο σε αυτές.`), { errorCode: 'scanned-reader-empty' as const })
     : Object.assign(new Error(`${head}. Σε αυτό το λειτουργικό τα σκαναρισμένα βιβλία διαβάζονται μόνο με τον αναγνώστη σκαναρισμένων, που δεν είναι εγκατεστημένος.`), {
@@ -305,12 +308,13 @@ export function registerBooks(r: Router, lib: Library): void {
         emit(j);
         // διαγράμματα-εικόνες: διόρθωση της αναγνώρισης από το κείμενο, σε δύο-τρία περάσματα
         const res = parseWithBoards(book.paragraphs, book.boards, { title: j.title, author: o.author || book.author, year: o.year ?? book.year, shapes: o.shapes });
+        if ('warnings' in book && Array.isArray(book.warnings)) res.warnings.push(...(book.warnings ?? []));
         if (res.diagrams) Object.assign(res.stats, { diagrams: res.diagrams, verified: res.verified });
         if (book.ocrPages) res.stats.ocrPages = book.ocrPages;
         if (!res.games.length) {
           // σκαναρισμένο βιβλίο (σελίδες-εικόνες χωρίς κείμενο) ή κείμενο χωρίς κινήσεις σε μορφή που αναγνωρίζεται
           const chars = book.paragraphs.reduce((n, p) => n + p.text.length, 0);
-          if (!epub && chars < book.pages * 20) throw scannedNoTextError(process.platform, Boolean(findPpocr()));
+          if (!epub && chars < book.pages * 20) throw scannedNoTextError(process.platform, Boolean(findPpocr()), ocrRuntimeAvailable());
           throw new Error(
             epub
               ? chars < 2000
@@ -467,6 +471,7 @@ export function registerBooks(r: Router, lib: Library): void {
       emit('parsing', n, n);
       const title = book.title || path.basename(s.name, path.extname(s.name));
       let res = parseWithBoards(book.paragraphs, book.boards, { title, author: book.author, shapes: false });
+      res.warnings.push(...(book.warnings ?? []));
       if (res.diagrams) Object.assign(res.stats, { diagrams: res.diagrams, verified: res.verified });
       if (book.ocrPages) res.stats.ocrPages = book.ocrPages;
       let games = pageGames(res.games, title, movesOnly);

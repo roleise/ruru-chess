@@ -28,6 +28,8 @@ import { acceptsDraw, outcomeFor, practiceSuccess, repetitions, type BotSpec } f
 import { clockMovetime, reasonText, requestBotMove, type EndReason, type PlayHints, type PlayResult, type PlaySettings } from './session.ts';
 import { usePlayHints } from './useHints.ts';
 import { BotFace } from './faces.tsx';
+import { BoardConnect } from '../components/BoardConnect.tsx';
+import { useEBoard, usePhysicalBoard } from './eboard.ts';
 
 export const t2 = (p: [string, string]) => L(p[0], p[1]);
 
@@ -116,6 +118,8 @@ interface CoachNote {
 
 export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal, event, backLabel, onBack, head, speech = false, endActions, onFinish }: PlayGameProps) {
   const settings = useApp((st) => st.settings);
+  const physicalBoard = useEBoard();
+  const physicalOwner = useRef('');
   const toast = useApp((st) => st.toast);
   const ui = (settings?.ui ?? {}) as Record<string, unknown>;
   const bs = useBoardSettings();
@@ -146,8 +150,10 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
   }, []);
   useController(ctrl);
 
+  // The active playing path may be a variation after a physical takeback.
+  const liveTip = useRef(ctrl.game.root);
   const main: GameNode[] = [];
-  for (let n = ctrl.game.root.children[0]; n; n = n.children[0]) main.push(n);
+  for (let n = liveTip.current; n.parent; n = n.parent) main.unshift(n);
   const tip = main.length ? main[main.length - 1] : ctrl.game.root;
   const node = ctrl.node;
   const atTip = node === tip;
@@ -259,6 +265,7 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
   // η κίνηση του bot
   useEffect(() => {
     if (friend || over || error || thinking || userTurn || tipPos.status() !== 'ongoing') return;
+    if (physicalBoard?.phase === 'connected' && (!active || physicalBoard.owner !== physicalOwner.current || physicalBoard.placement !== tip.fen.split(' ')[0])) return;
     const id = ++reqId.current;
     const fen = tip.fen;
     const moves = main.map((n) => Position.fromFen(n.parent!.fen).moveToUci(n.move));
@@ -277,8 +284,7 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
     })
       .then((r) => {
         if (id !== reqId.current || overRef.current) return;
-        let cur = ctrl.game.root;
-        while (cur.children[0]) cur = cur.children[0];
+        const cur = liveTip.current;
         if (cur.fen !== fen) return;
         const p = Position.fromFen(fen);
         const m = r.uci ? p.parseUci(r.uci) : 0;
@@ -288,14 +294,14 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
         }
         if (r.score !== null) botScore.current = r.score;
         const san = p.san(m);
-        if (ctrl.node === cur) ctrl.play(m);
-        else ctrl.addLine(cur, [m]);
+        liveTip.current = ctrl.node === cur ? ctrl.play(m) : ctrl.addLine(cur, [m]);
+        ctrl.emit();
         sound(san);
       })
       .catch((e) => id === reqId.current && setError(e instanceof Error ? e.message : String(e)))
       .finally(() => id === reqId.current && setThinking(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tip, userTurn, over, error, thinking]);
+  }, [tip, userTurn, over, error, thinking, active, physicalBoard?.phase, physicalBoard?.owner, physicalBoard?.placement]);
 
   // έλεγχος κίνησης (θέσεις με στόχο): η αξιολόγηση πριν και μετά από κάθε κίνηση του χρήστη
   const evalFor = async (fen: string): Promise<number | null> => {
@@ -338,6 +344,8 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
     const san = pos.san(m);
     if (hints.best || hints.threat || hints.evalBar) hinted.current++;
     const n = ctrl.play(m);
+    liveTip.current = n;
+    ctrl.emit();
     sound(san);
     if (!friend) judge(n.fen, n.ply);
   };
@@ -360,7 +368,7 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
   const userFirst = startSide === (userWhite ? 'w' : 'b');
   const userMoves = friend ? main.length : userFirst ? Math.ceil(main.length / 2) : Math.floor(main.length / 2);
   const canTakeback = !over && userMoves > 0 && !drawPending;
-  const takeback = () => {
+  const takeback = (steps?: number) => {
     if (!canTakeback) return;
     reqId.current++;
     setThinking(false);
@@ -368,9 +376,15 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
     setNote(null);
     setPremove(null);
     // πίσω στη θέση πριν από την τελευταία κίνηση του χρήστη (με φίλο: μία ημικίνηση)
-    const target = friend || !userTurn ? tip.parent! : tip.parent!.parent!;
+    let target = friend || !userTurn ? tip.parent! : tip.parent!.parent!;
+    if (steps !== undefined) {
+      if (!Number.isInteger(steps) || steps < 1 || steps > main.length) return;
+      target = tip;
+      for (let i = 0; i < steps; i++) target = target.parent!;
+    }
+    liveTip.current = target;
     ctrl.goTo(target);
-    ctrl.deleteRemaining(target);
+    ctrl.emit(); // Preserve the old continuation; a new move becomes a variation.
     takebacks.current++;
     coachBefore.current = null;
     if (goal && coach) {
@@ -379,6 +393,26 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
         .catch(() => {});
     }
   };
+
+  const physicalTakeback = canTakeback ? (friend || !userTurn ? tip.parent : tip.parent?.parent) : null;
+  const botMovePosition = !friend && tip.parent ? Position.fromFen(tip.parent.fen) : null;
+  const botMove = botMovePosition && (botMovePosition.turn === 0 ? 'white' : 'black') !== s.color
+    ? { fen: tip.parent!.fen, uci: botMovePosition.moveToUci(tip.move) } : undefined;
+  const boardOwner = usePhysicalBoard({
+    active, fen: tip.fen,
+    contextKey: String(ctrl.version),
+    botMove,
+    canMove: Boolean(active && !over && atTip && userTurn && !thinking),
+    takebackFen: active && atTip && !over && physicalTakeback ? physicalTakeback.fen : '',
+    takebackFens: active && atTip && canTakeback ? [ctrl.game.root, ...main].slice(0, -1).reverse().map((n) => n.fen) : [],
+    onMove: (uci) => {
+      const p = Position.fromFen(tip.fen);
+      const m = p.parseUci(uci);
+      if (m) onMove(m & 127, (m >>> 7) & 127, (m >>> 14) & 7);
+    },
+    onTakeback: takeback,
+  });
+  physicalOwner.current = boardOwner;
 
   const played = main.length;
   const canOfferDraw = !over && userTurn && !thinking && !drawPending && (friend || (played >= 2 && played >= drawOfferPly + 4));
@@ -536,6 +570,7 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
       </section>
 
       <aside className="tx-side bots-side">
+        <BoardConnect context={{ owner: boardOwner, fen: tip.fen, key: String(ctrl.version), blocked: thinking || drawPending || Boolean(clock && !over) }} />
         <div className="gl-bar">
           <button type="button" className="btn btn-ghost btn-sm" onClick={leave}>
             <ArrowLeft className="ic" aria-hidden />
@@ -644,7 +679,7 @@ export function PlayGame({ s, active, startFen = START_FEN, friend = false, goal
         {!over && (
           <>
             <div className="play-actions">
-              <button type="button" className="btn btn-secondary btn-sm" disabled={!canTakeback} onClick={takeback} title={L('Πάρε πίσω την τελευταία κίνηση', 'Take back the last move')}>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!canTakeback} onClick={() => takeback()} title={L('Πάρε πίσω την τελευταία κίνηση', 'Take back the last move')}>
                 <RotateCcw className="ic ic-sm" aria-hidden />
                 {L('Πάρε πίσω', 'Take back')}
               </button>

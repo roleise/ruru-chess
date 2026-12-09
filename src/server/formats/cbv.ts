@@ -212,23 +212,73 @@ export function readCbvDirectory(fd: number, fileSize: number): CbvMember[] {
 }
 
 /** Αποσυμπιέζει όλα τα μέλη ενός .cbv στον φάκελο `dir`· επιστρέφει τις διαδρομές. */
-export function extractCbv(file: string, dir: string): string[] {
+export function selectCbvDatabase(members: CbvMember[]): CbvMember[] {
+  const cbh = members.find((m) => /\.cbh$/i.test(m.name));
+  if (!cbh) {
+    const pgn = members.find((m) => /\.pgn$/i.test(m.name));
+    if (!pgn) throw new Error('Archive contains no database (.cbh or .pgn)');
+    return [pgn];
+  }
+  const stem = cbh.name.slice(0, -4).toLowerCase();
+  const selected = members.filter((m) => m.name.slice(0, -4).toLowerCase() === stem && /\.(cbh|cbg|cba|cbp|cbt|cbc|cbs)$/i.test(m.name));
+  for (const ext of ['.cbg', '.cbp']) {
+    if (!selected.some((m) => m.name.toLowerCase() === stem + ext)) throw new Error(`Incomplete ChessBase database: missing ${ext}`);
+  }
+  return selected;
+}
+
+export interface CbvExtractOptions {
+  databaseOnly?: boolean;
+  onProgress?: (progress: { bytes: number; totalBytes: number; member: string }) => void;
+}
+
+export function extractCbv(file: string, dir: string, options: CbvExtractOptions = {}): string[] {
   const fd = fs.openSync(file, 'r');
   try {
-    const members = readCbvDirectory(fd, fs.fstatSync(fd).size);
+    const directory = readCbvDirectory(fd, fs.fstatSync(fd).size);
+    const members = options.databaseOnly ? selectCbvDatabase(directory) : directory;
+    const totalBytes = members.reduce((sum, m) => sum + m.packed, 0);
+    let completed = 0;
     fs.mkdirSync(dir, { recursive: true });
     const out: string[] = [];
     for (const m of members) {
-      const stream = Buffer.alloc(m.packed);
-      fs.readSync(fd, stream, 0, m.packed, m.offset);
-      let data: Uint8Array;
+      const target = path.join(dir, safeFileName(path.win32.basename(m.name)));
+      const output = fs.openSync(target, 'w');
       try {
-        data = decodeMember(stream, m.size);
+        // LZ references reach back at most 4098 bytes, including across block boundaries.
+        // Keep only that history rather than both the full compressed and decoded member.
+        let history = new Uint8Array(0);
+        let at = 0;
+        while (at < m.packed) {
+          const header = Buffer.alloc(4);
+          if (m.packed - at < 4 || fs.readSync(fd, header, 0, 4, m.offset + at) !== 4) throw new Error('Truncated block header');
+          const len = header.readUInt16LE(0);
+          at += 4;
+          if (len > m.packed - at) throw new Error('Truncated block');
+          if (len) {
+            const body = Buffer.alloc(len);
+            if (fs.readSync(fd, body, 0, len, m.offset + at) !== len) throw new Error('Truncated block');
+            const out = new Out(history.length + 65536);
+            out.append(history);
+            const mode = body[0];
+            if (mode === 0) out.append(body.subarray(1));
+            else if (mode === 1) lzDecode(body.subarray(1), out);
+            else if (mode === 2) huffmanDecode(body.subarray(1), out);
+            else if (mode === 3) {
+              const stage = new Out(65536);
+              huffmanDecode(body.subarray(1), stage);
+              lzDecode(stage.view(), out);
+            } else throw new Error(`Unknown compression method ${mode}`);
+            fs.writeFileSync(output, out.view().subarray(history.length));
+            history = out.view().slice(Math.max(0, out.len - 4098));
+          }
+          at += len;
+          options.onProgress?.({ bytes: completed + at, totalBytes, member: m.name });
+        }
       } catch (e) {
         throw new Error(`${path.basename(file)} → ${m.name}: ${(e as Error).message}`);
-      }
-      const target = path.join(dir, safeFileName(path.win32.basename(m.name)));
-      fs.writeFileSync(target, data);
+      } finally { fs.closeSync(output); }
+      completed += m.packed;
       out.push(target);
     }
     return out;

@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { DIGITAL_FIG_BASE, type BookDiagram } from '../../core/bookparse.ts';
+import { DIGITAL_FIG_BASE, joinMoveRuns, type BookDiagram } from '../../core/bookparse.ts';
 import { turnOf } from './diagrams.ts';
 import { findDiagramNet, readDiagrams } from './diagramnet.ts';
 import { decodeImage, imageSize } from './imgdecode.ts';
@@ -510,11 +510,15 @@ interface Acc {
   block: Frame;
   caption: boolean;
   heading: boolean;
+  // Count visibly enlarged text, including sizes applied only to nested spans.
+  largeChars: number;
+  chars: number;
 }
 
 /** Ό,τι χρειάζεται η μετατροπή ενός βιβλίου (κοινό σε όλα τα XHTML του). */
 interface Ctx {
   zip: Zip;
+  german: boolean;
   css: Map<string, Rule[]>;
   /** σύμβολο-εικόνα (hash των bytes) ή σύμβολο γραμματοσειράς figurine (γραμματοσειρά + χαρακτήρας) → χαρακτήρας U+F100… */
   figs: Map<string, string>;
@@ -613,8 +617,18 @@ function emptyDiagram(): BookDiagram {
   return { placement: '8/8/8/8/8/8/8/8', turn: null, label: null, caption: '' };
 }
 
+/** Localized algebraic notation, only in documents explicitly marked German. */
+export function germanPieceLetters(text: string): string {
+  const pieces: Record<string, string> = { K: 'K', D: 'Q', T: 'R', L: 'B', S: 'N' };
+  return text
+    .replace(/(^|[^\p{L}\d_])([KDTLS])(?=[a-h]?[1-8]?[-x×:–—−]?[a-h][1-8](?![\p{L}\d]))/gu, (_m, pre: string, p: string) => pre + pieces[p])
+    .replace(/([a-h][18]=?)([DTLS])(?=[+#?!]*(?:$|[^\p{L}\d]))/gu, (_m, square: string, p: string) => square + pieces[p]);
+}
+
 /** Μια παράγραφος κειμένου: σύμπτυξη των κενών, αλλαγές γραμμής (`lineStarts`), επικεφαλίδα, λεζάντα, κέντρο. */
 function emit(ctx: Ctx, acc: Acc, runs0: Run[]): void {
+  runs0 = joinMoveRuns(runs0);
+  if (ctx.german) for (const r of runs0) r.text = germanPieceLetters(r.text);
   // σύμβολο κομματιού (εικόνα) έξω από τα έντονα της κίνησης («<b>9 ...</b><img/> <b>f6</b>»): παίρνει τα έντονά της
   for (let i = 0; i + 1 < runs0.length; i++)
     if (!runs0[i].main && FIG_ONLY_RE.test(runs0[i].text) && runs0.slice(i + 1).find((r) => r.text.trim())?.main) runs0[i] = { ...runs0[i], main: true };
@@ -663,7 +677,7 @@ function emit(ctx: Ctx, acc: Acc, runs0: Run[]): void {
   const full = runs.map((r) => r.text).join('');
   const st = acc.block.style;
   const moves = MOVES_RE.test(full);
-  const heading = acc.heading || (st.size >= 1.1 && full.length <= 150 && !moves);
+  const heading = acc.heading || ((st.size >= 1.1 || (acc.chars > 0 && acc.largeChars / acc.chars >= 0.8)) && full.length <= 150 && !moves);
   const p: Paragraph = { page: ctx.page, indent: Math.round(st.left * 10), heading, caption: acc.caption && !moves, runs, text: full };
   if (st.align === 'center' && moves) ctx.centeredMoves++;
   else if (st.align === 'center') p.centered = true;
@@ -690,6 +704,8 @@ function pageMark(attrs: Record<string, string>): number | null {
 
 /** Ένα XHTML του spine σε παραγράφους (στο `ctx.out`). */
 function readDoc(ctx: Ctx, file: string, html: string): void {
+  const documentLanguage = /<(?:html|body)\b[^>]*\b(?:xml:)?lang\s*=\s*["']([^"']+)["']/i.exec(html)?.[1] ?? '';
+  ctx.german = /^de(?:[-_]|$)/i.test(documentLanguage);
   // τα φύλλα στυλ του αρχείου (με μνήμη ανά αρχείο CSS) και τα `<style>` του
   let rules: Rule[] = [];
   const stack: Frame[] = [];
@@ -708,6 +724,8 @@ function readDoc(ctx: Ctx, file: string, html: string): void {
         imgs: [],
         block: b,
         heading: tags.some((t) => /^h[1-6]$/.test(t)),
+        largeChars: 0,
+        chars: 0,
         caption: stack.some((f) => f.tag === 'figcaption' || f.tag === 'caption' || f.classes.some((c) => /caption|legend/i.test(c))),
       };
     }
@@ -723,6 +741,9 @@ function readDoc(ctx: Ctx, file: string, html: string): void {
     // γραμματοσειρά figurine: τα γράμματα (K Q R B N) μένουν· σύμβολα σε άλλες θέσεις (ιδιωτικής χρήσης, Latin-1)
     // γίνονται ένας χαρακτήρας ανά σύμβολο, που ο αναλυτής μαθαίνει από τις κινήσεις
     if (FIGURINE_FONT_RE.test(f.style.family)) t = t.replace(FONT_FIG_RE, (c) => figChar(ctx, `${f.style.family}:${c}`) ?? c);
+    const visible = t.replace(/\s/g, '').length;
+    a.chars += visible;
+    if (f.style.size >= 1.1) a.largeChars += visible;
     const main = f.style.bold;
     const last = a.runs[a.runs.length - 1];
     if (last && last.main === main) last.text += t;
@@ -768,7 +789,8 @@ function readDoc(ctx: Ctx, file: string, html: string): void {
     if (name === 'body') inBody = true;
     if (!inBody) continue;
     const mark = pageMark(t.attrs);
-    if (mark !== null && ctx.marks) ctx.page = Math.max(ctx.page, mark);
+    // EPUB reading order can interleave end-of-book solutions and earlier print pages.
+    if (mark !== null && ctx.marks) ctx.page = mark;
     // το στυλ του στοιχείου: της ετικέτας, των κανόνων CSS, του `style`, με κληρονομικότητα από το γονικό
     const parent = top()?.style ?? base;
     const classes = (t.attrs.class ?? '').split(/\s+/).filter(Boolean);
@@ -811,6 +833,10 @@ function readDoc(ctx: Ctx, file: string, html: string): void {
  * διάγραμμα: η σειρά («White to move»), ο αριθμός άσκησης («12.», «Exercise 12») και το κείμενο. Αλλιώς έμεναν στο
  * κείμενο, συχνά με έντονα, σαν κύρια γραμμή.
  */
+// Converted ebooks often leave turn captions left-aligned without a caption class.
+// Require a caption-like start so ordinary prose mentioning a side is not consumed.
+const TURN_CAPTION_RE = /^(?:(?:(?:diagram|exercise|puzzle|test|problem|position|example)\s*#?\s*\d{1,4}|\d{1,4}[.)])\s*[:.)–—-]?\s*)?(?:(?:white|black)\s+to\s+(?:move|play)\b|(?:weiß|weiss|schwarz)\s+(?:am\s+zug|zieht)\b|(?:παίζει|παίζουν)(?=\s))/iu;
+
 function captions(out: Paragraph[]): Paragraph[] {
   const drop = new Set<Paragraph>();
   for (let i = 0; i < out.length; i++) {
@@ -819,14 +845,15 @@ function captions(out: Paragraph[]): Paragraph[] {
     const texts: string[] = [];
     for (let j = i + 1; j < out.length && texts.length < 3; j++) {
       const p = out[j];
-      if (p.diagram || p.heading || !(p.caption || (p.centered && p.text.length <= 80))) break;
+      const turnCaption = texts.length === 0 && p.text.length <= 150 && TURN_CAPTION_RE.test(p.text) && turnOf(p.text) !== null;
+      if (p.diagram || (p.heading && !turnCaption) || !(p.caption || (p.centered && p.text.length <= 80) || turnCaption)) break;
       texts.push(p.text);
       drop.add(p);
     }
     if (!texts.length) continue;
     const text = texts.join(' ');
     d.turn ??= turnOf(text);
-    const label = /^(?:(?:diagram|exercise|puzzle|test|problem|άσκηση|διάγραμμα)\s*)?\(?(\d{1,4})(?:[.)]|\s*$|\s)(?!\d)/i.exec(text);
+    const label = /^(?:(?:diagram|exercise|puzzle|test|problem|position|example|άσκηση|διάγραμμα)\s*#?\s*)?\(?(\d{1,4})(?:[.):]|\s*$|\s)(?!\d)/i.exec(text);
     if (label) d.label = label[1];
     d.caption = text;
   }
@@ -895,7 +922,7 @@ export async function readEpubBook(file: string, opts: ReadOptions = {}): Promis
   // σημάδια σελίδων του έντυπου σε κάποιο XHTML: αυτά είναι οι σελίδες· αλλιώς ψευδο-σελίδες
   const docs = pkg.spine.map((h) => ({ h, html: zip.text(h) ?? '' }));
   const marks = docs.some((d) => /epub:type="[^"]*pagebreak|role="doc-pagebreak"|\sid="(?:page|pg)[_-]?\d+"/i.test(d.html));
-  const ctx: Ctx = { zip, css: new Map(), figs: new Map(), sizes: new Map(), out: [], pics: [], page: 1, marks, chars: 0, centeredMoves: 0 };
+  const ctx: Ctx = { zip, german: false, css: new Map(), figs: new Map(), sizes: new Map(), out: [], pics: [], page: 1, marks, chars: 0, centeredMoves: 0 };
   docs.forEach((d, i) => {
     check();
     if (i && !marks && ctx.chars) {
@@ -947,10 +974,13 @@ export async function readEpubBook(file: string, opts: ReadOptions = {}): Promis
     if (net) {
       const read = await readDiagrams(net, crops, signal);
       boards.fixed = new Map(read.flatMap((r, i) => (r ? [[i, r.placement] as [number, string]] : [])));
+      boards.candidates = new Map(read.flatMap((r, i) => r?.candidates ? [[i, r.candidates] as const] : []));
     }
     const pl = placements(boards);
     for (const p of paragraphs) if (p.diagram?.id !== undefined) p.diagram.placement = pl[p.diagram.id];
-    dropStrayLabels(paragraphs.flatMap((p) => (p.diagram ? [p.diagram] : [])));
+    // Explicit exercise/position captions are digital text, not stray page numbers.
+    const namedLabel = /^(?:diagram|exercise|puzzle|test|problem|position|example|άσκηση|διάγραμμα)\s*#?\s*\(?\d{1,4}(?=[.):\s]|$)/i;
+    dropStrayLabels(paragraphs.flatMap((p) => (p.diagram && !namedLabel.test(p.diagram.caption) ? [p.diagram] : [])));
   }
   check();
   const pages = Math.max(1, ...paragraphs.map((p) => p.page));

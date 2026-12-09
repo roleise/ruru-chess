@@ -16,6 +16,7 @@ import { IndexBuilder, createGameInfo, growGameInfo, type GameInfo } from './pos
 import type { BatchResult } from './importWorker.ts';
 import { CbhDatabase } from '../formats/cbh.ts';
 import { ScidDatabase } from '../formats/scid.ts';
+import { HceDatabase } from '../formats/hce.ts';
 import { parseElo, parsePgnDate, parseResult } from '../text.ts';
 
 export interface ImportProgress {
@@ -626,12 +627,64 @@ export async function importScid(file: string, db: GameDatabase, base: string, o
   });
 }
 
+/** Import HIARCS without opening the source for writing. IDs may contain gaps. */
+export async function importHce(file: string, db: GameDatabase, base: string, opts: ImportOptions = {}): Promise<ImportProgress> {
+  const hce = new HceDatabase(file);
+  const { count, maxId } = hce;
+  hce.close();
+  return runImport(db, base, opts, count, maxId, async (pool, sink, report) => {
+    const step = 1000;
+    let seq = 0;
+    for (let from = 1; from <= maxId; from += step) {
+      if (opts.signal?.aborted) throw new Error('Cancelled');
+      const i = await pool.acquire();
+      pool.send(i, { type: 'hce', seq: seq++, file, from, to: Math.min(maxId + 1, from + step), maxPly: sink.maxPly });
+      report(Math.min(maxId, from + step - 1));
+    }
+  });
+}
+
 /** Επιλέγει τη σωστή εισαγωγή από την κατάληξη. */
 export async function importAny(file: string, db: GameDatabase, base: string, opts: ImportOptions = {}): Promise<ImportProgress> {
   const ext = path.extname(file).toLowerCase();
+  if (ext === '.cbv') return importCbv(file, db, base, opts);
   if (ext === '.pgn') return importPgnFile(file, db, base, opts);
   if (ext === '.7z' || ext === '.zip' || ext === '.gz' || ext === '.bz2' || ext === '.xz') return importArchive(file, db, base, opts);
   if (ext === '.cbh') return importCbh(file, db, base, opts);
   if (ext === '.si4') return importScid(file, db, base, opts);
+  if (ext === '.hce') return importHce(file, db, base, opts);
   throw new Error(`Μη υποστηριζόμενη μορφή αρχείου: ${ext}`);
+}
+
+async function importCbv(file: string, db: GameDatabase, base: string, opts: ImportOptions): Promise<ImportProgress> {
+  opts.signal?.throwIfAborted();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ruru-cbv-'));
+  let worker: Worker | undefined;
+  try {
+    opts.onProgress?.({ phase: 'reading', games: 0, bytes: 0, totalBytes: 0, errors: 0, skipped: 0, message: 'Extracting CBV database…' });
+    worker = new Worker(new URL('../formats/cbvWorker.ts', import.meta.url), { workerData: { file, dir } });
+    const files = await new Promise<string[]>((resolve, reject) => {
+      const cancel = () => reject(new Error('Cancelled'));
+      const cleanup = () => opts.signal?.removeEventListener('abort', cancel);
+      opts.signal?.addEventListener('abort', cancel, { once: true });
+      worker!.on('message', (m) => {
+        if (m.type === 'progress') opts.onProgress?.({ phase: 'reading', games: 0, bytes: m.bytes, totalBytes: m.totalBytes, errors: 0, skipped: 0, message: `Extracting ${m.member}` });
+        if (m.type === 'done') { cleanup(); resolve(m.files); }
+        if (m.type === 'error') { cleanup(); reject(new Error(`Το «${path.basename(file)}» δεν αποσυμπιέζεται: ${m.error}`)); }
+      });
+      worker!.once('error', (e) => { cleanup(); reject(e); });
+      worker!.once('exit', (code) => { cleanup(); reject(new Error(`CBV extraction worker exited (${code})`)); });
+      if (opts.signal?.aborted) cancel();
+    });
+    await worker.terminate();
+    worker = undefined;
+    opts.signal?.throwIfAborted();
+    const inner = files.find((f) => /\.cbh$/i.test(f)) ?? files.find((f) => /\.pgn$/i.test(f));
+    if (!inner) throw new Error(`Το «${path.basename(file)}» δεν περιέχει βάση (.cbh ή .pgn)`);
+    return await importAny(inner, db, base, opts);
+  } finally {
+    // Wait for the writer to stop before removing its directory (also required on Windows).
+    await worker?.terminate();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }

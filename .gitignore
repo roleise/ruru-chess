@@ -1,4 +1,7 @@
 node_modules/
+.DS_Store
+/fork-preparation/
+/src/server/boards/chesslink-macos
 dist/
 data/cache/
 data/test/
@@ -23,3 +26,6 @@ release/
 
 # σχέδια οθονών (HTML/PNG) και screenshots ελέγχου: μένουν μόνο τοπικά
 /mockups/
+
+# Local scan benchmark input; copyrighted source pages are not repository assets.
+/Silman Complete Book of Chess Strategy.pdf

@@ -12,10 +12,32 @@ export interface NetResult {
   grid?: string[];
   orientation?: string;
   orientationSource?: string;
+  state?: { entries?: Array<{ r: number; c: number; net: number[] | null }> };
+}
+
+export interface SquareCandidate { piece: string; probability: number }
+/** Rows a8–h8 through a1–h1; exactly three classes per square. */
+export type SquareCandidates = SquareCandidate[][][];
+
+export function netCandidates(r: NetResult): SquareCandidates | undefined {
+  const entries = r.state?.entries;
+  if (!entries || entries.length !== 64) return undefined;
+  const classes = '.PNBRQKpnbrqk';
+  const flip = r.orientation === 'black' && !(r.orientationSource === 'pawns' && r.grid && !blackSide(r.grid));
+  const out: SquareCandidates = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => []));
+  for (const e of entries) {
+    if (!e.net || e.net.length !== 13 || !e.net.every(Number.isFinite) || !Number.isInteger(e.r) || !Number.isInteger(e.c) || e.r < 0 || e.r > 7 || e.c < 0 || e.c > 7) return undefined;
+    const max = Math.max(...e.net);
+    const weights = e.net.map((v) => Math.exp(v - max));
+    const sum = weights.reduce((s, v) => s + v, 0);
+    out[flip ? 7 - e.r : e.r][flip ? 7 - e.c : e.c] = weights.map((p, i) => ({ piece: classes[i], probability: p / sum })).sort((a, b) => b.probability - a.probability).slice(0, 3);
+  }
+  return out.every((row) => row.every((cell) => cell.length === 3)) ? out : undefined;
 }
 
 /** Υποψήφια αναγνώριση θέσης (αυτόματο πλέγμα ή δοσμένο πλέγμα) για επιλογή βάσει πληρότητας τετραγώνων. */
 export interface NetPickCandidate {
+  candidates?: SquareCandidates;
   placement: string;
   confidence: number;
   /** οι 8 γραμμές στη σειρά της εικόνας (αν δόθηκαν από το πακέτο) */

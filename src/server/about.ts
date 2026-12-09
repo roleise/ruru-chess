@@ -136,7 +136,11 @@ export async function checkUpdate(force = false): Promise<UpdateInfo> {
   if (!r.ok) throw new HttpError(502, `GitHub: ${r.status}`);
   const rel = (await r.json()) as { tag_name?: string; html_url?: string; assets?: unknown };
   const latest = String(rel.tag_name ?? '').replace(/^v/i, '') || null;
-  const files = releaseFiles(rel.assets, UPDATE_API ? '' : `https://github.com/${REPO}/releases/download/`, latest);
+  // The in-app installer is currently Windows-specific. macOS builds still announce a new version and open
+  // its release page, but never download or execute a Windows installer/portable archive.
+  const files = process.platform === 'win32'
+    ? releaseFiles(rel.assets, UPDATE_API ? '' : `https://github.com/${REPO}/releases/download/`, latest)
+    : { setup: null, portable: null };
   cached = { current: VERSION, latest, newer: !!latest && newer(latest, VERSION), url: https(rel.html_url) ?? LINKS.releases, checkedAt: Date.now(), ...files, installed: INSTALLED };
   return cached;
 }

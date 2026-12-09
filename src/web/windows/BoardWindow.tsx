@@ -26,6 +26,8 @@ import { L, language } from '../i18n.ts';
 import { controllerFor, dropController, GameController, useController, useMoveSounds } from '../gameModel.ts';
 import { newTabId, reportError, useApp, type Tab } from '../store.ts';
 import { Board } from '../components/Board.tsx';
+import { BoardConnect } from '../components/BoardConnect.tsx';
+import { usePhysicalBoard } from '../play/eboard.ts';
 import { Notation, displaySan, stepNotationRow, type MoveMark, type NotationStyle } from '../components/Notation.tsx';
 import { EnginePanel, EvalBar } from '../components/EnginePanel.tsx';
 import { TreePanel } from '../components/TreePanel.tsx';
@@ -547,6 +549,25 @@ export function BoardWindow({
     },
     [pos, ctrl, training, node, practice, rv], // eslint-disable-line react-hooks/exhaustive-deps
   );
+
+  const physicalAncestors: string[] = [];
+  for (let n = node.parent; n; n = n.parent) physicalAncestors.push(n.fen);
+  const physicalBlocked = ctrl.locked || Boolean(liveState) || Boolean(training) || Boolean(dialog);
+  const boardOwner = usePhysicalBoard({
+    active: active && loaded && !physicalBlocked, fen, contextKey: String(ctrl.version),
+    canMove: !physicalBlocked && (!play || (!play.thinking && (pos.turn === 0 ? 'white' : 'black') === play.color)),
+    takebackFen: '', takebackFens: !physicalBlocked && !play ? physicalAncestors : [],
+    onMove: (uci) => {
+      const move = pos.parseUci(uci);
+      if (move) playMove(move & 127, (move >>> 7) & 127, (move >>> 14) & 7);
+    },
+    onTakeback: (steps) => {
+      if (!steps || steps > physicalAncestors.length || physicalBlocked || play) return;
+      let target = ctrl.node;
+      for (let i = 0; i < steps && target.parent; i++) target = target.parent;
+      ctrl.goTo(target); // Navigation preserves the PGN and does not mark it dirty.
+    },
+  });
 
   /**
    * Άσκηση από βιβλίο (επικεφαλίδα «Exercise»): ανοίγει σε εκπαίδευση, από τη μεριά αυτού που παίζει, με κρυμμένη τη
@@ -1699,6 +1720,7 @@ export function BoardWindow({
       >
         <div className="bw-tools-wrap">
           <div className="bw-tools" role="toolbar" data-guide="board-tools">
+            <BoardConnect context={{ owner: boardOwner, fen, key: String(ctrl.version), blocked: physicalBlocked || Boolean(play) }} />
             <button className="bw-tb" title={L('Νέα παρτίδα', 'New game')} onClick={() => newGame()}>
               <FilePlus2 size={16} />
               <span>{L('Νέα', 'New')}</span>

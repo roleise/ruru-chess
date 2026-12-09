@@ -17,7 +17,7 @@ export function Dialog({ title, onClose, children, footer, width }: { title: str
       <div className="modal" style={width ? { width } : undefined} role="dialog" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Κλείσιμο">
+          <button className="icon-btn" onClick={onClose} aria-label={L('Κλείσιμο', 'Close')}>
             <X size={16} />
           </button>
         </div>

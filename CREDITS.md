@@ -31,7 +31,7 @@
 | Βάρη Maia 1100–1900 (λήψη από την εφαρμογή), δεν περιλαμβάνονται στο πακέτο | CSSLab, [CSSLab/maia-chess](https://github.com/CSSLab/maia-chess) | GPL-3.0 |
 | Μοντέλα PP-OCRv6_small_det και PP-OCRv6_small_rec, στο «πακέτο σκαναρισμένων βιβλίων» (προαιρετική λήψη από την εφαρμογή, `src/server/books/scanpack.ts`), δεν περιλαμβάνονται στο πακέτο | PaddlePaddle Authors, [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | Apache-2.0 |
 | ONNX Runtime για Node.js (onnxruntime-node, onnxruntime-common), στο ίδιο προαιρετικό πακέτο | Microsoft, [onnxruntime.ai](https://onnxruntime.ai/) | MIT (με τις ειδοποιήσεις τρίτων μέσα στο πακέτο) |
-| Chess Diagram Net (θέσεις από διαγράμματα-εικόνες), αμετάβλητο, στο ίδιο προαιρετικό πακέτο | [regard2462/chess-diagram-net](https://github.com/regard2462/chess-diagram-net) | AGPL-3.0-or-later |
+| Chess Diagram Net (θέσεις από διαγράμματα-εικόνες): περιλαμβάνεται στο macOS app· στο Windows παραμένει στο προαιρετικό πακέτο σκαναρισμένων βιβλίων | [regard2462/chess-diagram-net](https://github.com/regard2462/chess-diagram-net) | AGPL-3.0-or-later |
 | ts-fsrs (διαστήματα επανάληψης FSRS) | open-spaced-repetition | MIT |
 | pdf.js (`pdfjs-dist`, ανάγνωση του κειμένου των PDF για το «Βιβλίο σε βάση»· μπαίνει στο πακέτο χωρίς canvas) | Mozilla και οι συντελεστές του [mozilla/pdf.js](https://github.com/mozilla/pdf.js) | Apache-2.0 |
 | Κύρια συλλογή puzzles (λήψη από την Τακτική, δεν περιλαμβάνεται στο πακέτο) | ανοιχτά δεδομένα | CC0 1.0 |
@@ -49,3 +49,11 @@ TypeScript, με βάση την ανοιχτή τεκμηρίωση παραπ�
 ([official-stockfish/Stockfish](https://github.com/official-stockfish/Stockfish), GPLv3), μαζί με την άδεια
 και τον κώδικά του, στο `engines\Stockfish` του φακέλου των βάσεων.
 Το πλήρες κείμενο της GPL-3.0 είναι στο [LICENSE](LICENSE) και της AGPL-3.0 στο [licenses/AGPL-3.0.txt](licenses/AGPL-3.0.txt). Τα κείμενα των αδειών των βιβλιοθηκών που μπαίνουν στο πακέτο (React, Lucide κ.ά., και το 7-Zip) είναι στο `THIRD-PARTY-LICENSES.txt` του πακέτου και στον φάκελο `licenses`.
+
+## Millennium ChessLink integration
+
+The ChessLink codec, setup guidance and integration design were adapted from [CARA](https://github.com/pguntermann/CARA), Copyright (C) 2025 Philipp Guntermann, GPL-3.0-or-later, using the source snapshot supplied for this port. CARA references [python-mchess](https://github.com/domschl/python-mchess) (GPL-3.0) for the published ChessLink wire protocol. The native macOS serial/CoreBluetooth helper is newly implemented for Ruru. See [README_EBOARD.md](README_EBOARD.md) for implementation and validation limits and [LICENSE](LICENSE) for GPL terms.
+
+## Bundled macOS diagram recognition
+
+The macOS build includes the unmodified JavaScript recognizer and model from [Chess Diagram Net](https://github.com/regard2462/chess-diagram-net), AGPL-3.0-or-later, under `src/server/books/vendor/chess-diagram-net`. Its original README and LICENSE are included. The files were extracted from the official Ruru 3.2.0 scan-pack release after verifying the archive SHA-256; `PROVENANCE.json` records the source and per-file hashes. The recognizer works offline without native dependencies. Existing explicit/external diagram installations retain priority; the Windows OCR scan-pack installation is unchanged.

@@ -3,6 +3,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decodeMember, extractCbv } from '../src/server/formats/cbv.ts';
+import { importAny } from '../src/server/db/importer.ts';
+import { GameDatabase } from '../src/server/db/store.ts';
+
+function archive(file: string, members: Array<{ name: string; data: number[]; size: number }>): void {
+  const rec = 173;
+  const head = Buffer.alloc(8 + members.length * rec);
+  head.writeUInt16LE(8, 0); head.writeUInt16LE(members.length, 2);
+  head.writeUInt16LE(rec, 4); head.writeUInt16LE(3, 6);
+  let offset = head.length;
+  members.forEach((m, i) => {
+    const at = 8 + i * rec;
+    head.write(m.name, at, 128, 'utf8');
+    head.writeUInt32LE(offset, at + 128);
+    head.writeUInt32LE(m.data.length, at + 132);
+    head.writeUInt32LE(m.size, at + 136);
+    offset += m.data.length;
+  });
+  fs.writeFileSync(file, Buffer.concat([head, ...members.map((m) => Buffer.from(m.data))]));
+}
 
 // Συνθετικές ροές από την περιγραφή της μορφής (όχι δεδομένα της ChessBase)
 const block = (mode: number, body: number[]) => [(body.length + 1) & 0xff, (body.length + 1) >> 8, 0xa5, 0xa5, mode, ...body];
@@ -55,6 +74,41 @@ describe('αρχεία .cbv', () => {
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'knightbase-cbv-'));
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('κατάλογος και εξαγωγή (εγγραφές 149 B)', () => {
+    const file = path.join(dir, 'selective.cbv');
+    archive(file, [
+      { name: 'Test.cbh', data: block(0, bytes('HEAD')), size: 4 },
+      { name: 'Test.cbg', data: [...block(0, bytes('abc')), ...block(1, [0, 128, 0x30, 0])], size: 6 },
+      { name: 'Test.cbp', data: [], size: 0 },
+      { name: 'Test.cbj', data: [255], size: 999 },
+      { name: 'images/photo.bmp', data: [255], size: 999 },
+    ]);
+    const progress: number[] = [];
+    const files = extractCbv(file, path.join(dir, 'selective'), { databaseOnly: true, onProgress: (p) => progress.push(p.bytes) });
+    expect(files.map((f) => path.extname(f))).toEqual(['.cbh', '.cbg', '.cbp']);
+    expect(fs.readFileSync(files[1], 'utf8')).toBe('abcabc');
+    expect(progress.length).toBeGreaterThan(1);
+    expect(progress).toEqual([...progress].sort((a, b) => a - b));
+  });
+
+  it('imports CBV into an existing database using the worker and reports extraction progress', async () => {
+    const file = path.join(dir, 'pgn.cbv');
+    const pgn = '[White "A"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *\n';
+    archive(file, [{ name: 'games.pgn', data: block(0, bytes(pgn)), size: pgn.length }, { name: 'image.bmp', data: [255], size: 999 }]);
+    const target = path.join(dir, 'import.kbdb');
+    const db = new GameDatabase(target, { create: true });
+    try {
+      const progress: string[] = [];
+      await importAny(file, db, target.slice(0, -5), { onProgress: (p) => { if (p.message) progress.push(p.message); } });
+      await importAny(file, db, target.slice(0, -5));
+      expect(db.count()).toBe(2);
+      expect(progress.some((m) => m === 'Extracting games.pgn')).toBe(true);
+      const ac = new AbortController();
+      await expect(importAny(file, db, target.slice(0, -5), { signal: ac.signal, onProgress: (p) => { if (p.bytes > 0 && p.message?.startsWith('Extracting')) ac.abort(); } })).rejects.toThrow();
+      expect(db.count()).toBe(2);
+    } finally { db.close(); }
+  });
 
   it('κατάλογος και εξαγωγή (εγγραφές 149 B)', () => {
     const members = [

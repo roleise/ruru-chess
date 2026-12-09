@@ -18,6 +18,8 @@
     "dev:server": "node --watch src/server/main.ts",
     "dev:web": "vite",
     "build": "vite build",
+    "build:mac": "node scripts/make-release-mac.mjs --draft",
+    "build:chesslink": "node scripts/build-chesslink-macos.mjs",
     "start": "node src/server/main.ts",
     "electron": "electron electron/main.cjs",
     "test": "vitest run",

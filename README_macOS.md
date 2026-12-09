@@ -1,0 +1,35 @@
+# macOS extensions for Ruru Chess 4.0
+
+This branch starts from official Ruru Chess 4.0.0 (`f745a26`) and adds:
+
+- Native Apple Vision/PDFKit OCR, bundled offline diagram recognition, conservative printed-move constraints, native OCR column reading and side-to-move captions.
+- German EPUB notation, move-span recovery and improved variation association. Source uncertainty remains visible.
+- Read-only HIARCS `.hce` configuration-version-3 import. See [README_HCE.md](README_HCE.md).
+- Native Millennium ChessLink USB/Bluetooth LE, LED/setup guidance, takebacks, analysis-position import and diagnostics. See [README_EBOARD.md](README_EBOARD.md).
+- CBH read-ahead, asynchronous/streamed CBV extraction and database-index performance changes, without changing the existing database format.
+- Bundled native Lc0 0.32.1 with the macOS BLAS backend and isolated managed-engine settings.
+
+The original upstream lesson catalog and lesson data are unchanged. Additional development lessons are excluded from both this branch and its commit ancestry.
+
+Original Greek comments, existing Greek dialog/error text and the bilingual interface are retained. Updated functionality adds Greek clarifications where the old comments describe Windows-only behavior.
+
+## Build
+
+On an Apple Silicon Mac with Node 24.11+, Apple command-line tools, Meson and Ninja:
+
+```sh
+npm ci
+npm run build:mac -- --arch arm64
+```
+
+The local draft package is written to `release/ruru-mac-draft`. It includes Node, native OCR/ChessLink helpers, native Lc0, model files and their licenses. Ad-hoc signing is not Developer ID notarization. Linux and Windows code paths from upstream are retained. The new hardware transport has been implemented for macOS; no DGT driver is supplied.
+
+## Validation and limits
+
+- Typecheck, unit tests, production build and server smoke checks are run for this publication branch.
+- The inherited reference EPUB test records 16,350 move nodes, 1,205 variations, 73 visible warnings, 377 diagrams / 362 text-corroborated and no exported-PGN reparse errors.
+- A complete 129-page scanned book records 98 move nodes, 7 variations, 54 warnings, 66 diagrams / 5 text-corroborated and no exported-PGN reparse errors. Two inspected bishop/pawn confusions remain. These counts measure coverage on local test books, not general recognition accuracy.
+- Simulated E-Board browser tests cover bot moves, LEDs, takebacks, ownership and PDF-study synchronization. Real-device verification remains separate.
+- HCE writing/export, additional HCE configuration versions and representative Chess960 castling samples remain unsupported or unverified as described in the HCE notes.
+
+No book source files, personal databases, credentials, generated builds or recognition caches are included in Git.

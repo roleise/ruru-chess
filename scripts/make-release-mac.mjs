@@ -166,6 +166,25 @@ const copy = (rel) => {
 fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ ...pkg, main: 'electron/main.cjs' }, null, 2) + '\n');
 for (const f of ['package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.json', 'CREDITS.md', 'LICENSE', 'PRIVACY.md', 'TERMS.md', 'electron/main.cjs', 'scripts/make-release-mac.mjs', 'scripts/mac-release-lib.mjs', 'installer/entitlements.mac.plist']) copy(f);
 for (const d of ['src', 'public', 'dist/web', 'licenses']) copy(d);
+// Native PDFKit/Vision OCR helper, built for the package architecture.
+const ocrHelper = path.join(tools, `macos-ocr-${arch}`);
+fs.mkdirSync(tools, { recursive: true });
+run('xcrun', ['swiftc', '-O', '-target', `${arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos12.0`, '-module-cache-path', path.join(os.tmpdir(), 'ruru-swift-cache'), '-framework', 'Vision', '-framework', 'PDFKit', '-framework', 'AppKit', path.join(root, 'src/server/books/macos-ocr.swift'), '-o', ocrHelper]);
+const packagedOcr = path.join(app, 'src/server/books/macos-ocr');
+fs.copyFileSync(ocrHelper, packagedOcr);
+fs.chmodSync(packagedOcr, 0o755);
+const boardHelper = path.join(tools, `chesslink-macos-${arch}`);
+run('xcrun', ['swiftc', '-O', '-module-cache-path', path.join(os.tmpdir(), 'ruru-swift-cache'), '-framework', 'CoreBluetooth', '-framework', 'IOKit', path.join(root, 'src/server/boards/chesslink-macos.swift'), '-o', boardHelper]);
+const packagedBoard = path.join(app, 'src/server/boards/chesslink-macos');
+fs.copyFileSync(boardHelper, packagedBoard);
+fs.chmodSync(packagedBoard, 0o755);
+const lc0Build = await import('./build-macos-lc0.mjs');
+const engineDir = path.join(app, 'engines/lc0');
+fs.mkdirSync(engineDir, { recursive: true });
+fs.copyFileSync(lc0Build.binary, path.join(engineDir, 'lc0'));
+fs.chmodSync(path.join(engineDir, 'lc0'), 0o755);
+fs.copyFileSync(path.join(lc0Build.source, 'COPYING'), path.join(engineDir, 'COPYING'));
+
 fs.writeFileSync(path.join(app, 'THIRD-PARTY-LICENSES.txt'), thirdPartyNotices(root, pkg, electronDist));
 fs.copyFileSync(path.join(electronDist, 'LICENSE'), path.join(app, 'LICENSE.electron.txt'));
 fs.copyFileSync(path.join(electronDist, 'LICENSES.chromium.html'), path.join(app, 'LICENSES.chromium.html'));
@@ -202,6 +221,9 @@ const signedOk = (target) => {
 };
 run('xattr', ['-cr', appDir]);
 sign(sevenZa);
+sign(packagedOcr);
+sign(packagedBoard);
+sign(path.join(engineDir, 'lc0'));
 // το node έχει την υπογραφή του Node.js: ad-hoc μένει, με Developer ID (notarization) δική μας με hardened runtime
 if (identity) sign(nodeBin);
 // τα .framework δεν αλλάζουν: με Developer ID υπογράφονται ξανά (το ζητά το notarization), ad-hoc μόνο αν η υπογραφή τους δεν στέκει

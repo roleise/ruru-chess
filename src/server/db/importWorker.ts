@@ -9,6 +9,7 @@ import { EcoBook } from '../../core/eco.ts';
 import { findGameStarts, parseHeaderBlock } from '../../core/pgn.ts';
 import { CbhDatabase } from '../formats/cbh.ts';
 import { ScidDatabase } from '../formats/scid.ts';
+import { HceDatabase } from '../formats/hce.ts';
 import { packJson } from './pack.ts';
 
 export interface WorkerGame {
@@ -43,6 +44,8 @@ let cbh: CbhDatabase | null = null;
 let cbhFile = '';
 let scid: ScidDatabase | null = null;
 let scidFile = '';
+let hce: HceDatabase | null = null;
+let hceFile = '';
 
 class Collector {
   games: WorkerGame[] = [];
@@ -277,6 +280,31 @@ function processScid(seq: number, file: string, from: number, to: number, maxPly
   return out.result(seq, 0, skipped);
 }
 
+function processHce(seq: number, file: string, from: number, to: number, maxPly: number): { msg: BatchResult; transfer: ArrayBuffer[] } {
+  if (!hce || hceFile !== file) {
+    hce?.close();
+    hce = new HceDatabase(file);
+    hceFile = file;
+  }
+  const out = new Collector();
+  for (const g of hce.read(from, to)) {
+    const tokOff = out.addTokens(g.tokens);
+    const idxOff = out.idxLen;
+    let count = 0;
+    const startTurn = g.startFen?.split(' ')[1] === 'b' ? 1 : 0;
+    replayMainline(g.tokens, pos, g.startFen, (p, ply, next) => {
+      if (count >= maxPly) return true;
+      out.addIndex(p.hashHi, p.hashLo, next, (startTurn + ply) & 1);
+      count++;
+      return false;
+    });
+    out.games.push({ headers: g.headers, fen: g.startFen, flags: g.flags, plies: g.plies,
+      error: g.error, comments: null, packedComments: g.comments.length ? packJson(g.comments) : null,
+      tokOff, tokLen: g.tokens.length, idxOff, idxLen: out.idxLen - idxOff });
+  }
+  return out.result(seq, 0, 0);
+}
+
 parentPort!.on('message', (msg: { type: string; [k: string]: unknown }) => {
   try {
     if (msg.type === 'init') {
@@ -291,6 +319,11 @@ parentPort!.on('message', (msg: { type: string; [k: string]: unknown }) => {
     }
     if (msg.type === 'scid') {
       const { msg: res, transfer } = processScid(msg.seq as number, msg.file as string, msg.from as number, msg.to as number, msg.maxPly as number);
+      parentPort!.postMessage({ type: 'result', ...res }, transfer);
+      return;
+    }
+    if (msg.type === 'hce') {
+      const { msg: res, transfer } = processHce(msg.seq as number, msg.file as string, msg.from as number, msg.to as number, msg.maxPly as number);
       parentPort!.postMessage({ type: 'result', ...res }, transfer);
       return;
     }

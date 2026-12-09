@@ -14,13 +14,16 @@ import { medalsToText } from '../../core/medals.ts';
 // ---------------------------------------------------------------------------
 // Αρχεία με τυχαία πρόσβαση (μικρά: ολόκληρα στη μνήμη, μεγάλα: ανάγνωση κατά απαίτηση)
 
-const WHOLE_FILE_LIMIT = 256 * 1024 * 1024;
+const WHOLE_FILE_LIMIT = 8 * 1024 * 1024;
+const READ_AHEAD_BYTES = 64 * 1024;
 
 class RandomFile {
   readonly file: string;
   readonly size: number;
   private buf: Buffer | null = null;
   private fd: number | null = null;
+  private window: Buffer | null = null;
+  private windowStart = 0;
 
   constructor(file: string) {
     this.file = file;
@@ -30,18 +33,32 @@ class RandomFile {
   }
 
   read(offset: number, length: number): Buffer {
-    if (offset < 0 || offset >= this.size) return Buffer.alloc(0);
+    if (offset < 0 || offset >= this.size || length <= 0) return Buffer.alloc(0);
     const len = Math.min(length, this.size - offset);
     if (this.buf) return this.buf.subarray(offset, offset + len);
-    const out = Buffer.allocUnsafe(len);
-    fs.readSync(this.fd!, out, 0, len, offset);
-    return out;
+    if (this.window && offset >= this.windowStart && offset + len <= this.windowStart + this.window.length) {
+      return this.window.subarray(offset - this.windowStart, offset - this.windowStart + len);
+    }
+    const out = Buffer.allocUnsafe(Math.min(this.size - offset, Math.max(len, READ_AHEAD_BYTES)));
+    let got = 0;
+    while (got < out.length) {
+      const n = fs.readSync(this.fd!, out, got, out.length - got, offset + got);
+      if (!n) break;
+      got += n;
+    }
+    // Never reuse a buffer: annotation/entity readers may retain slices of earlier records.
+    if (len <= READ_AHEAD_BYTES) {
+      this.window = out.subarray(0, got);
+      this.windowStart = offset;
+    }
+    return out.subarray(0, Math.min(len, got));
   }
 
   close(): void {
     if (this.fd !== null) fs.closeSync(this.fd);
     this.fd = null;
     this.buf = null;
+    this.window = null;
   }
 }
 
@@ -93,11 +110,13 @@ class EntityFile {
   constructor(f: RandomFile | null) {
     this.f = f;
     if (!f || f.size < 28) {
+      f?.close();
       this.f = null;
       return;
     }
     const h = f.read(0, 28);
     if (h.readInt32LE(8) !== ENTITY_MAGIC) {
+      f.close();
       this.f = null;
       return;
     }
@@ -117,6 +136,12 @@ class EntityFile {
     if (this.cache.size > 200000) this.cache.clear();
     this.cache.set(id, out);
     return out;
+  }
+
+  close(): void {
+    this.f?.close();
+    this.f = null;
+    this.cache.clear();
   }
 }
 
@@ -419,6 +444,7 @@ export class CbhDatabase {
 
   close(): void {
     for (const f of [this.cbh, this.cbg, this.cba]) f?.close();
+    for (const f of [this.players, this.tournaments, this.annotators, this.sources]) f.close();
   }
 
   /** Εγγραφή i (1..count). */

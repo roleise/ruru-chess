@@ -22,10 +22,13 @@ parentPort!.on('message', (msg: Msg) => {
     if (msg.sqlIndexes) {
       parentPort!.postMessage({ type: 'progress', message: 'Ευρετήρια βάσης…' });
       const db = new DatabaseSync(msg.dbFile);
-      db.exec('PRAGMA busy_timeout = 60000;');
-      db.exec(INDEXES);
-      db.exec('ANALYZE;');
-      db.close();
+      try {
+        // Match the writer's bounded cache and WAL durability policy. SQLite defaults to a
+        // much smaller cache on this independent connection; keep temporary sorting on disk.
+        db.exec('PRAGMA busy_timeout=60000; PRAGMA cache_size=-65536; PRAGMA synchronous=NORMAL;');
+        db.exec(INDEXES);
+        db.exec('ANALYZE;');
+      } finally { db.close(); }
       // μετρήσεις και στατιστικά υπολογίζονται εδώ, όχι στον server
       parentPort!.postMessage({ type: 'progress', message: 'Στατιστικά βάσης…' });
       const g = new GameDatabase(msg.dbFile);

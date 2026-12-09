@@ -117,3 +117,7 @@ Or double-click `Ruru.cmd` on Windows.
 ---
 
 Ruru Chess is licensed under **[GPL-3.0-or-later](LICENSE)**, with components under **[AGPL-3.0](licenses/AGPL-3.0.txt)** from Lichess, provided with no warranty. Ruru Chess is not affiliated with ChessBase GmbH, Lichess, Chess.com, FIDE, YouTube, Twitch, Kick, Stockfish, GitHub, or any other mentioned service; all trademarks belong to their respective owners.
+
+## macOS extension build
+
+See [macOS extensions and validation](README_macOS.md), [HIARCS import](README_HCE.md) and [Millennium ChessLink](README_EBOARD.md).

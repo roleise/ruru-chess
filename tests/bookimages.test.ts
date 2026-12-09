@@ -166,9 +166,21 @@ describe('διαγράμματα-εικόνες: αριθμός, λεζάντα,
   });
 
   it('σειρά από λεζάντα παλιού βιβλίου', () => {
+    const d = board(100, 500);
+    const solution = text('2.Rxd8! 2.Qxd6 wins material.', 100, 525);
+    const rest = annotateDiagrams([d], [text('(101)', 65, 495), solution]);
+    expect(d.diagram!.label).toBe('101');
+    expect(d.diagram!.caption).toBe('');
+    expect(rest).toContain(solution);
+  });
+
+  it('σειρά από λεζάντα παλιού βιβλίου', () => {
     expect(turnOf("Position after White's 26th move.")).toBe('b');
     expect(turnOf('Position after Black’s 14th move')).toBe('w');
     expect(turnOf('Black to play and win')).toBe('b');
+    expect(turnOf('Weiß am Zug')).toBe('w');
+    expect(turnOf('Weiß zieht und gewinnt')).toBe('w');
+    expect(turnOf('Weißwein am Zug')).toBe(null);
     expect(turnOf('Παίζει ο Λευκός')).toBe('w');
   });
 });

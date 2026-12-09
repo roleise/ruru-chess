@@ -316,7 +316,7 @@ export function LibraryWindow() {
       <div className="toolbar big">
         <button
           className="primary"
-          title={L('PGN, ChessBase (.cbh, .cbv), Scid (.si4), .7z/.zip με PGN ή Scid, βάσεις Ruru (.kbdb)', 'PGN, ChessBase (.cbh, .cbv), Scid (.si4), .7z/.zip with PGN or Scid, Ruru databases (.kbdb)')}
+          title={L('PGN, ChessBase (.cbh, .cbv), Scid (.si4), HIARCS (.hce), .7z/.zip με PGN ή Scid, βάσεις Ruru (.kbdb)', 'PGN, ChessBase (.cbh, .cbv), Scid (.si4), HIARCS (.hce), .7z/.zip with PGN or Scid, Ruru databases (.kbdb)')}
           onClick={async () => {
             try {
               await openPaths(await pickFiles('open', { initialDir: folder?.dir }));
@@ -552,7 +552,7 @@ export function LibraryWindow() {
               </div>
               {folder.entries.map((e) => (
                 <div key={e.path} className={`file-row${e.dir ? ' dir' : ''}`} onClick={() => (e.dir ? void browse(e.path) : void openPaths([e.path]))} title={e.dir ? '' : L('Κλικ για άνοιγμα', 'Click to open')}>
-                  {e.dir ? <Folder size={14} /> : /\.(7z|zip)$/i.test(e.name) ? <Archive size={14} /> : /\.(cbh|si4)$/i.test(e.name) ? <Database size={14} /> : <FileText size={14} />}
+                  {e.dir ? <Folder size={14} /> : /\.(7z|zip)$/i.test(e.name) ? <Archive size={14} /> : /\.(cbh|si4|hce)$/i.test(e.name) ? <Database size={14} /> : <FileText size={14} />}
                   <span className="fname">{e.name}</span>
                   {!e.dir && <span className="fsize">{fmtBytes(e.size)}</span>}
                   {e.dir && <ChevronRight size={14} />}
