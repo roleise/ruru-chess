@@ -13,7 +13,7 @@
 
 [Download (Windows / macOS / Linux)](https://github.com/RuruChess/ruru-chess/releases/latest) · [Website (English)](https://ruruchess.com/) · [Ιστοσελίδα (Ελληνικά)](https://ruruchess.com/el/) · [Shared Live Analysis](https://ruruchess.com/live-chess-analysis/)
 
-[Video Tour — Part 1 (YouTube)](https://youtu.be/YMHT8N0o0So) · [Live Analysis, Play a Friend & Teams — Part 2 (YouTube)](https://youtu.be/x8G3wYcd5SQ) · [Books, PDF Study & EPUB — Part 3 (YouTube)](https://youtu.be/92ygwaQ056g)
+[Video Tour — Part 1 (YouTube)](https://youtu.be/YMHT8N0o0So) · [Live Analysis, Play a Friend & Teams — Part 2 (YouTube)](https://youtu.be/x8G3wYcd5SQ) · [Books, PDF Study & EPUB — Part 3 (YouTube)](https://youtu.be/92ygwaQ056g) · [Opponent Prep & OTB Tournaments, Part 4 (YouTube)](https://youtu.be/kjeWCzy4kdY)
 
 </div>
 

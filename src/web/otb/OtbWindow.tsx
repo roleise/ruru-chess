@@ -25,7 +25,6 @@ import {
   FolderOpen,
   Gift,
   Globe,
-  Info,
   Languages,
   ListChecks,
   Lock,
@@ -1372,11 +1371,12 @@ function OtbWindow({ active }: { active: boolean }) {
       </form>
 
       <div className="otb-disclaimer" role="note">
-        <Info size={13} aria-hidden="true" />
+        <AlertTriangle size={16} aria-hidden="true" />
         <span>
+          <strong>{L('Σημαντική σημείωση:', 'Important notice:')}</strong>{' '}
           {L(
-            'Τα στοιχεία των τουρνουά εξάγονται αυτόματα από προκηρύξεις και ενδέχεται να περιέχουν ανακρίβειες — επιβεβαιώνετε πάντα ημερομηνίες, παράβολα και έπαθλα στην επίσημη προκήρυξη.',
-            'Tournament details are extracted automatically from announcements and may contain inaccuracies — always verify dates, fees, and prizes in the official brochure.',
+            'Τα στοιχεία των τουρνουά εξάγονται αυτόματα και ενδέχεται να περιέχουν λάθη ή παλιές πληροφορίες. Επιβεβαιώνετε πάντα ημερομηνίες, παράβολα, έπαθλα και όρους στην επίσημη προκήρυξη πριν από εγγραφή ή κράτηση.',
+            'Tournament data is extracted automatically and may contain mistakes or outdated details. Always verify dates, entry fees, prizes, and conditions in the official brochure before registering or booking travel.',
           )}
         </span>
       </div>

@@ -9,6 +9,7 @@ import { L, language } from './i18n.ts';
 import { FIXED_TABS, NOTES_TAB, OPEN_KEY, newTabId, reportError, useApp, type Tab } from './store.ts';
 import { api, onServerEvent } from './api.ts';
 import { isDarkUiTheme, isPatternTheme, snowOf, themeOf } from './themes.ts';
+import { applyNotationVars, hiddenTabsOf, notationPrefsOf } from './uiPrefs.ts';
 import { SnowOverlay } from './components/SnowOverlay.tsx';
 import { dropController } from './gameModel.ts';
 import { Toasts } from './components/ui.tsx';
@@ -16,6 +17,7 @@ import { Guide, restartGuide } from './components/Guide.tsx';
 import { FeedbackButton } from './components/FeedbackButton.tsx';
 import { HelpButton } from './components/HelpMenu.tsx';
 import { ReleaseNotesWindow, useReleaseNotesAutoOpen, useUnseenReleaseNotes } from './components/ReleaseNotes.tsx';
+import { ScreenSnipHost, ScreenSnipTopButton } from './components/ScreenSnip.tsx';
 import { SoundButton } from './components/SoundControl.tsx';
 import { setSoundConfig, soundConfig } from './sounds.ts';
 import { LibraryWindow } from './windows/LibraryWindow.tsx';
@@ -158,6 +160,8 @@ export function App() {
   const appLang = useApp((s) => s.settings?.language);
   const theme = useApp((s) => themeOf(s.settings?.ui as Record<string, unknown> | undefined));
   const showSnow = useApp((s) => snowOf(s.settings?.ui as Record<string, unknown> | undefined));
+  const hiddenTabsKey = useApp((s) => JSON.stringify([...hiddenTabsOf(s.settings?.ui as Record<string, unknown> | undefined)]));
+  const notationKey = useApp((s) => JSON.stringify(notationPrefsOf(s.settings?.ui as Record<string, unknown> | undefined)));
   const soundKey = useApp((s) => JSON.stringify(soundConfig(s.settings?.ui as Record<string, unknown> | undefined)));
   const socialKey = useApp((s) => {
     if (!s.settings || OPEN_KEY) return '';
@@ -223,16 +227,30 @@ export function App() {
     connectSocial(!OPEN_KEY ? accountOf(ui) : null);
   }, [hasSettings, socialKey]);
 
-  // θέμα εμφάνισης (φωτεινό, σκοτεινό & pattern themes) + απαλό χιόνι
+  // θέμα εμφάνισης (φωτεινό, σκοτεινό & pattern themes) + απαλό χιόνι + προτιμήσεις παρτιτούρας
   const hasPatternBg = isPatternTheme(theme);
   const toggleSnow = () => void useApp.getState().saveUi({ snow: !showSnow }).catch(reportError);
   useEffect(() => {
     const root = document.documentElement;
+    const dark = isDarkUiTheme(theme);
     root.setAttribute('data-theme', theme);
-    root.setAttribute('data-scheme', isDarkUiTheme(theme) ? 'dark' : 'light');
+    root.setAttribute('data-scheme', dark ? 'dark' : 'light');
     if (hasPatternBg) root.setAttribute('data-patterned', '1');
     else root.removeAttribute('data-patterned');
-  }, [theme, hasPatternBg]);
+    applyNotationVars(root, useApp.getState().settings?.ui as Record<string, unknown> | undefined, dark);
+  }, [theme, hasPatternBg, notationKey]);
+
+  // απόκρυψη καρτελών: αν η τρέχουσα καρτέλα μόλις κρύφτηκε από τις Ρυθμίσεις, επιστροφή στις Βάσεις
+  // (όχι στην αρχική φόρτωση ρυθμίσεων, ώστε τα Patch Notes να ανοίγουν 1 φορά μετά από ενημέρωση ακόμα κι αν η καρτέλα τους είναι κρυμμένη)
+  const hiddenTabs = new Set<string>(JSON.parse(hiddenTabsKey) as string[]);
+  const prevHiddenRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (OPEN_KEY || !hasSettings) return;
+    const hidden = new Set<string>(JSON.parse(hiddenTabsKey) as string[]);
+    const prev = prevHiddenRef.current;
+    prevHiddenRef.current = hidden;
+    if (prev && hidden.has(useApp.getState().active) && !prev.has(useApp.getState().active)) activate('library');
+  }, [hasSettings, hiddenTabsKey, activate]);
 
   const close = (id: string) => {
     const tab = useApp.getState().tabs.find((t) => t.id === id);
@@ -321,7 +339,7 @@ export function App() {
           <img src="/icon.png?v=3.0.0" alt="" />
         </div>
         <div className="tabs">
-          {tabs.map((t) => (
+          {(OPEN_KEY ? tabs : tabs.filter((t) => t.id === 'library' || !hiddenTabs.has(t.id) || t.id === active)).map((t) => (
             <div
               key={t.id}
               className={`tab${t.id === active ? ' active' : ''}`}
@@ -339,12 +357,13 @@ export function App() {
               <span className="tab-title">{fixedTitle(t)}</span>
               {t.kind === 'watch' && bigEvents && <span className="tab-dot" title={L(`Live τώρα: ${bigEvents}`, `Live now: ${bigEvents}`)} aria-label={L(`Live τώρα: ${bigEvents}`, `Live now: ${bigEvents}`)} />}
               {t.kind === 'notes' && unseenNotes && <span className="tab-dot" title={L('Νέα έκδοση — δες τι άλλαξε', 'New version — see what changed')} aria-label={L('Νέα έκδοση', 'New version')} />}
-              {t.kind !== 'library' && !(FIXED_TABS.includes(t.id) && !OPEN_KEY) && (
+              {t.kind !== 'library' && (!(FIXED_TABS.includes(t.id) && !OPEN_KEY) || hiddenTabs.has(t.id)) && (
                 <button
                   className="tab-close"
                   onClick={(e) => {
                     e.stopPropagation();
-                    close(t.id);
+                    if (FIXED_TABS.includes(t.id) && !OPEN_KEY) activate('library');
+                    else close(t.id);
                   }}
                   aria-label={L('Κλείσιμο', 'Close')}
                 >
@@ -368,6 +387,7 @@ export function App() {
           <button className="icon-btn" title={L('Νέα παρτίδα (Ctrl+N)', 'New game (Ctrl+N)')} onClick={() => openTab({ id: newTabId('game'), kind: 'game', title: L('Νέα παρτίδα', 'New game'), fen: START_FEN })}>
             <FilePlus2 size={17} />
           </button>
+          <ScreenSnipTopButton />
           <SoundButton />
           <FeedbackButton />
           <HelpButton
@@ -408,6 +428,7 @@ export function App() {
       {SOCIAL && !OPEN_KEY && <TeamDialogs />}
       {SOCIAL && <SendFileDialog />}
       {SOCIAL && !OPEN_KEY && <SafetyDialogs />}
+      <ScreenSnipHost />
       <Toasts />
       <Guide />
     </div>

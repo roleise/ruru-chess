@@ -27,9 +27,39 @@ export interface FileDialogRequest {
   defaultPath: string;
 }
 
+/** Αίτημα παγκόσμιου αποκόμματος οθόνης προς το Electron. */
+export interface ScreenSnipRequest {
+  type: 'screen-snip';
+  id: string;
+  lang: 'el' | 'en';
+  /** Ανοίγει πρώτα η μικρή αιωρούμενη μπάρα ώστε ο χρήστης να κάνει scroll πριν το απόκομμα. */
+  waitFirst?: boolean;
+  /** Πόσα αποκόμματα υπάρχουν ήδη στον διάλογο (για τον μετρητή x/8). */
+  existingCount?: number;
+  /** Μέγιστος συνολικός αριθμός αποκομμάτων. */
+  maxSnips?: number;
+}
+
+export interface ScreenSnipItem {
+  png: string;
+  width: number;
+  height: number;
+  dpi: number;
+}
+
+export interface ScreenSnipResult {
+  cancelled?: boolean;
+  error?: string;
+  png?: string;
+  width?: number;
+  height?: number;
+  dpi?: number;
+  snips?: ScreenSnipItem[];
+}
+
 /**
  * Ό,τι στέλνεται στο Electron: νέο παράθυρο, εξωτερικός σύνδεσμος, ενημέρωση, εκτύπωση HTML σε PDF, διάλογος αρχείων,
- * ή «Εμφάνιση στον φάκελο».
+ * «Εμφάνιση στον φάκελο», zoom ή απόκομμα οθόνης.
  */
 export type HostMessage =
   | AppWindowRequest
@@ -37,15 +67,17 @@ export type HostMessage =
   | { type: 'run-update'; url: string; args: string[] }
   | { type: 'print-pdf'; id: string; htmlPath: string; pdfPath: string }
   | FileDialogRequest
-  | { type: 'show-item'; path: string };
+  | { type: 'show-item'; path: string }
+  | { type: 'set-zoom'; factor: number }
+  | ScreenSnipRequest;
 
 /**
  * Ό,τι κάνει ο host πέρα από παράθυρα και συνδέσμους, όπως το δηλώνει στο /api/window/host (`X-Ruru-Host-Caps`). Ένα
  * παλιότερο Electron (π.χ. της εγκατεστημένης 3.3.0) συνδεδεμένο σε νεότερο server δεν δηλώνει τίποτα: αγνοεί τα άγνωστα
  * μηνύματα, άρα ένας διάλογος μέσω αυτού θα περίμενε για πάντα. Τότε ανοίγει ο διάλογος του λειτουργικού.
  */
-export type HostCap = 'file-dialog' | 'show-item';
-export const HOST_CAPS: readonly HostCap[] = ['file-dialog', 'show-item'];
+export type HostCap = 'file-dialog' | 'show-item' | 'set-zoom' | 'screen-snip';
+export const HOST_CAPS: readonly HostCap[] = ['file-dialog', 'show-item', 'set-zoom', 'screen-snip'];
 
 type WindowDelegate = (msg: HostMessage) => boolean;
 let windowDelegate: WindowDelegate | null = null;
@@ -53,10 +85,11 @@ let delegateCaps = new Set<HostCap>();
 
 /** Αιτήματα προς τον host που περιμένουν απάντηση στο POST /api/window/host/reply (ανά id), και από ποιον host. */
 const pendingHost = new Map<string, { via: WindowDelegate; resolve: (paths: string[]) => void }>();
+const pendingSnips = new Map<string, { via: WindowDelegate; resolve: (res: ScreenSnipResult) => void }>();
 
 /**
  * Ορίζει εξωτερικό διαχειριστή παραθύρων (π.χ. Electron host) και τι άλλο υποστηρίζει· επιστρέφει συνάρτηση αποσύνδεσης,
- * που λύνει σε [] ό,τι περίμενε ακόμη απάντηση από αυτόν (ποτέ κρέμασμα όταν κλείσει το κανάλι).
+ * που λύνει σε [] / cancelled ό,τι περίμενε ακόμη απάντηση από αυτόν (ποτέ κρέμασμα όταν κλείσει το κανάλι).
  */
 export function setWindowDelegate(fn: WindowDelegate | null, caps: Iterable<HostCap> = []): () => void {
   windowDelegate = fn;
@@ -70,6 +103,11 @@ export function setWindowDelegate(fn: WindowDelegate | null, caps: Iterable<Host
       if (p.via !== fn) continue;
       pendingHost.delete(id);
       p.resolve([]);
+    }
+    for (const [id, p] of pendingSnips) {
+      if (p.via !== fn) continue;
+      pendingSnips.delete(id);
+      p.resolve({ cancelled: true });
     }
   };
 }
@@ -124,6 +162,83 @@ export function resolveHostReply(id: unknown, paths: unknown): boolean {
   return true;
 }
 
+function parseSnipItem(v: unknown): ScreenSnipItem | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.png === 'string' && r.png.length > 0 && Number.isFinite(Number(r.width)) && Number.isFinite(Number(r.height))) {
+    const width = Math.round(Number(r.width));
+    const height = Math.round(Number(r.height));
+    const dpi = Number.isFinite(Number(r.dpi)) ? Math.round(Number(r.dpi)) : 180;
+    if (width > 0 && height > 0) return { png: r.png, width, height, dpi };
+  }
+  return null;
+}
+
+function parseSnipResult(v: unknown): ScreenSnipResult | null {
+  if (!v || typeof v !== 'object') return null;
+  const r = v as Record<string, unknown>;
+  if (r.cancelled === true) return { cancelled: true };
+  if (typeof r.error === 'string' && r.error) return { error: r.error };
+  if (Array.isArray(r.snips)) {
+    const items = r.snips.map(parseSnipItem).filter((x): x is ScreenSnipItem => x !== null);
+    if (items.length > 0) return { snips: items };
+    return null;
+  }
+  return parseSnipItem(r);
+}
+
+/**
+ * Παγκόσμιο απόκομμα οθόνης μέσω του Electron: null αν ο host δεν το υποστηρίζει (π.χ. απλός browser ή παλιό Electron).
+ */
+export function askHostScreenSnip(
+  lang: 'el' | 'en' = 'en',
+  opts?: { waitFirst?: boolean; existingCount?: number; maxSnips?: number },
+): Promise<ScreenSnipResult> | null {
+  const req: ScreenSnipRequest = {
+    type: 'screen-snip',
+    id: crypto.randomUUID(),
+    lang,
+    ...(opts?.waitFirst ? { waitFirst: true } : {}),
+    ...(typeof opts?.existingCount === 'number' && opts.existingCount > 0 ? { existingCount: opts.existingCount } : {}),
+    ...(typeof opts?.maxSnips === 'number' && opts.maxSnips > 0 ? { maxSnips: opts.maxSnips } : {}),
+  };
+  if (electronIpc()) {
+    return new Promise((resolve) => {
+      const done = (res: ScreenSnipResult) => {
+        process.off('message', onMsg);
+        process.off('disconnect', onGone);
+        resolve(res);
+      };
+      const onMsg = (m: unknown) => {
+        const r = m as { type?: string; id?: string; snip?: unknown } | null;
+        if (r?.type === 'host-reply' && r.id === req.id) done(parseSnipResult(r.snip) ?? { cancelled: true });
+      };
+      const onGone = () => done({ cancelled: true });
+      process.on('message', onMsg);
+      process.on('disconnect', onGone);
+      process.send!(req);
+    });
+  }
+  const via = windowDelegate;
+  if (!via || !delegateCaps.has('screen-snip')) return null;
+  let resolve!: (res: ScreenSnipResult) => void;
+  const answer = new Promise<ScreenSnipResult>((r) => (resolve = r));
+  pendingSnips.set(req.id, { via, resolve });
+  if (via(req)) return answer;
+  pendingSnips.delete(req.id);
+  return null;
+}
+
+/** Απάντηση του host για απόκομμα οθόνης (POST /api/window/host/reply με `snip`). */
+export function resolveHostSnipReply(id: unknown, snip: unknown): boolean {
+  const p = typeof id === 'string' ? pendingSnips.get(id) : undefined;
+  const parsed = parseSnipResult(snip);
+  if (!p || !parsed) return false;
+  pendingSnips.delete(id as string);
+  p.resolve(parsed);
+  return true;
+}
+
 /** «Εμφάνιση στον φάκελο» μέσω του Electron· false αν δεν υπάρχει host που το υποστηρίζει (τότε το λειτουργικό). */
 export function showItem(p: string): boolean {
   const msg: HostMessage = { type: 'show-item', path: p };
@@ -132,6 +247,29 @@ export function showItem(p: string): boolean {
     return true;
   }
   return delegateCaps.has('show-item') && Boolean(windowDelegate?.(msg));
+}
+
+/** Συντελεστής zoom από το ποσοστό των ρυθμίσεων (`ui.uiZoom`: 80..160 -> 0.8..1.6). */
+export function normalizeZoomFactor(percent: unknown): number {
+  const n = Number(percent);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.min(160, Math.max(80, n))) / 100;
+}
+
+/** Ενημερώνει το zoom όλων των παραθύρων στον Electron host· false αν δεν υποστηρίζεται. */
+export function setHostZoom(factor: number): boolean {
+  const clamped = Number.isFinite(factor) ? Math.round(Math.min(1.6, Math.max(0.8, factor)) * 100) / 100 : 1;
+  const msg: HostMessage = { type: 'set-zoom', factor: clamped };
+  if (electronIpc()) {
+    process.send!(msg);
+    return true;
+  }
+  return delegateCaps.has('set-zoom') && Boolean(windowDelegate?.(msg));
+}
+
+/** Ελέγχει αν ο συνδεδεμένος Electron host υποστηρίζει τη δυνατότητα `cap`. */
+export function hasHostCap(cap: HostCap): boolean {
+  return electronIpc() || (windowDelegate !== null && delegateCaps.has(cap));
 }
 
 /** Ανοίγει το `url` σε δικό του παράθυρο (χωρίς γραμμή διεύθυνσης), προαιρετικά σε θέση `pos` ή μεγιστοποιημένο. */

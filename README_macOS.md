@@ -1,4 +1,25 @@
-# macOS extensions for Ruru Chess 4.0
+# macOS extensions for Ruru Chess 4.1
+
+## Selected 4.1 interface and database updates
+
+The macOS port incorporates upstream 4.1.0 (`7250b98`) interface zoom, comment
+styling, nine settings categories, tab visibility, separate database/game window
+preferences, Electron diagnostics and the GPU toggle. Database position indexes
+can be rebuilt at a selected depth with a disk-size estimate.
+
+Global Screen Snip collects up to eight screenshots using the Electron overlay
+and floating toolbar. Captured PNGs and their DPI go directly to the existing
+local diagram/move reader. The upstream OCR image preprocessing, move-table
+fallback and all upstream 4.1 OCR/book-parser changes are excluded. The complete
+local book-reading runtime remains identical to accepted commit `3f512e0`.
+Consequently this port does not claim the upstream 4.1 book-recognition upgrades.
+Screen capture requires macOS Screen Recording permission.
+
+`node scripts/check-macos-ui.mjs` verifies real temporary-database reindexing,
+settings persistence and multi-image transport with simulated captures. It does
+not read the user's desktop or require a physical E-Board.
+
+## Existing macOS extensions
 
 This branch starts from official Ruru Chess 4.0.0 (`f745a26`) and adds:
 

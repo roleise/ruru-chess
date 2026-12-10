@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { RELEASE_NOTES, findReleaseNote, latestReleaseVersion, notesSince, shouldAutoShowReleaseNotes } from '../src/core/releaseNotes.ts';
 
 describe('release notes data and auto-show logic', () => {
-  it('has complete bilingual (el & en) user-facing notes for 4.0.0, 3.3.0, 3.2.1, 3.2.0, 3.1.0 and 3.0.0', () => {
-    expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(6);
-    expect(latestReleaseVersion()).toBe('4.0.0');
+  it('has complete bilingual (el & en) user-facing notes for 4.1.0, 4.0.0, 3.3.0, 3.2.1, 3.2.0, 3.1.0 and 3.0.0', () => {
+    expect(RELEASE_NOTES.length).toBeGreaterThanOrEqual(7);
+    expect(latestReleaseVersion()).toBe('4.1.0');
     const seen = new Set<string>();
     for (const r of RELEASE_NOTES) {
       expect(seen.has(r.version)).toBe(false);
@@ -28,6 +28,8 @@ describe('release notes data and auto-show logic', () => {
         }
       }
     }
+    expect(findReleaseNote('4.1.0').version).toBe('4.1.0');
+    expect(findReleaseNote('4.1.0').devNote?.every((p) => p.el.trim() && p.en.trim())).toBe(true);
     expect(findReleaseNote('4.0.0').version).toBe('4.0.0');
     expect(findReleaseNote('4.0.0').devNote?.every((p) => p.el.trim() && p.en.trim())).toBe(true);
     expect(findReleaseNote('3.3.0').version).toBe('3.3.0');
@@ -58,7 +60,9 @@ describe('release notes data and auto-show logic', () => {
     expect(v('3.3.0', '3.2.0')).toEqual(['3.2.1']);
     // από την 3.3.0 στην 4.0.0: μόνο η τρέχουσα· από την 3.2.1: και η 3.3.0
     expect(v('4.0.0', '3.3.0')).toEqual([]);
-    expect(v('4.0.0', '3.2.1')).toEqual(['3.3.0']);
+    // από την 4.0.0 στην 4.1.0: μόνο η τρέχουσα· από την 3.3.0: και η 4.0.0
+    expect(v('4.1.0', '4.0.0')).toEqual([]);
+    expect(v('4.1.0', '3.3.0')).toEqual(['4.0.0']);
   });
 
   it('auto-shows once after an update and skips popups, already-seen, or brand-new guide runs', () => {

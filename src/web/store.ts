@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import { api, onServerEvent, onServerOpen, type DbInfo, type JobInfo, type SearchCriteria, type Settings } from './api.ts';
 import { L, setLanguage } from './i18n.ts';
+import { shouldOpenInNewWindow } from './uiPrefs.ts';
 import type { LiveSource } from './watch/useLive.ts';
 
 export type Tab =
@@ -39,6 +40,8 @@ export type Tab =
       engine?: boolean;
       /** ανοίγει με το πάνελ «Βιβλίο PDF» έτοιμο (από τα «Βιβλία») */
       pdf?: boolean;
+      /** ανοίγει αμέσως το «Στήσε θέση» (π.χ. διόρθωση διαγράμματος από απόκομμα οθόνης) */
+      setup?: boolean;
       orientation?: 'white' | 'black';
       /** κοινή ανάλυση live: νέο δωμάτιο ή συνέχεια παλιού */
       share?: 'new' | { server: string; id: string; token: string; name?: string };
@@ -179,9 +182,9 @@ export const useApp = create<AppState>((set, get) => ({
       set({ active: existing.id });
       return;
     }
-    // ξεχωριστά παράθυρα (προεπιλογή): ό,τι δεν είναι η Βιβλιοθήκη του κύριου παραθύρου
+    // ξεχωριστά παράθυρα (ξεχωριστή ρύθμιση για βάσεις και παρτίδες· προεπιλογή και τα δύο ενεργά)
     const ui = get().settings?.ui as Record<string, unknown> | undefined;
-    if (ui?.windows !== 'tabs' && (tab.kind !== 'library' || OPEN_KEY)) {
+    if (shouldOpenInNewWindow(tab.kind, ui, Boolean(OPEN_KEY))) {
       api.post('/api/window', { origin: location.origin, tab }).catch(() => set((s) => ({ tabs: [...s.tabs, tab], active: tab.id })));
       return;
     }

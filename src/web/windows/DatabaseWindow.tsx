@@ -14,6 +14,7 @@ import { GamePreview, OpeningsPane, PlayersPane, RepertoirePane, StatsPane, Tour
 import type { NotationStyle } from '../components/Notation.tsx';
 import { openSend } from '../social/social.ts';
 import { SOCIAL } from '../../core/features.ts';
+import { ReindexDialog } from '../components/DbTools.tsx';
 import { MyGamesSyncButton } from '../components/MyGamesSyncButton.tsx';
 
 type DbTab = Extract<Tab, { kind: 'db' }>;
@@ -42,7 +43,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
   const [focus, setFocus] = useState<GameRow | null>(null);
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [dialog, setDialog] = useState<null | 'search' | 'copy'>(tab.openSearch ? 'search' : null);
+  const [dialog, setDialog] = useState<null | 'search' | 'copy' | 'reindex'>(tab.openSearch ? 'search' : null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [copyTarget, setCopyTarget] = useState('');
   /** «Συγχώνευση παρτίδων»: οι επιλεγμένες, με τη σειρά της βάσης */
@@ -352,16 +353,11 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
                 <Layers size={16} />
               </button>
               <button
-                disabled={importing}
-                onClick={() =>
-                  api
-                    .post(`/api/library/${dbId}/reindex`)
-                    .then(() => toast(L('Το ευρετήριο θέσεων ξαναφτιάχνεται…', 'Rebuilding position index…')))
-                    .catch(reportError)
-                }
-                title={L('Ανακατασκευή ευρετηρίου θέσεων', 'Rebuild position index')}
+                disabled={importing || Boolean(busy)}
+                onClick={() => setDialog('reindex')}
+                title={L('Ανακατασκευή ευρετηρίου θέσεων…', 'Rebuild position index…')}
               >
-                <DatabaseZap size={16} />
+                <DatabaseZap size={16} /> {L('Ευρετήριο', 'Index')}
               </button>
               <span className="spacer" />
               {loading && <span className="spinner" />}
@@ -460,7 +456,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
             }}
           />
         )}
-        {pane === 'stats' && <StatsPane dbId={dbId} />}
+        {pane === 'stats' && <StatsPane dbId={dbId} busy={Boolean(busy)} onReindex={info && !busy ? () => setDialog('reindex') : undefined} />}
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
@@ -482,6 +478,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
           }}
         />
       )}
+      {dialog === 'reindex' && info && <ReindexDialog db={info} onClose={() => setDialog(null)} />}
       {dialog === 'copy' && (
         <Dialog
           title={selected.size ? L(`Αντιγραφή ${selected.size} παρτίδων`, `Copy ${selected.size} games`) : L(`Αντιγραφή όλης της λίστας (${fmtNum(view?.count ?? 0)})`, `Copy the whole list (${fmtNum(view?.count ?? 0)})`)}

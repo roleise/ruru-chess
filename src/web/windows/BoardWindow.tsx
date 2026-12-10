@@ -11,6 +11,7 @@ import {
 import { ShareHost, type ShareStart } from '../share/ShareHost.tsx';
 import { VideoEmbed } from '../components/VideoEmbed.tsx';
 import { PdfPanel } from '../books/PdfPanel.tsx';
+import { ScreenSnipBoardButton, useRegisterBoardSnip } from '../components/ScreenSnip.tsx';
 import { withEvent } from '../books/studyDb.ts';
 import { useSocial } from '../social/social.ts';
 import { liveError, liveRemaining, useLive, type LiveState } from '../watch/useLive.ts';
@@ -160,7 +161,9 @@ export function BoardWindow({
   const [hints, setHints] = useState<Record<string, PvLine[]>>({});
   const [treeDb, setTreeDb] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-  const [dialog, setDialog] = useState<null | { kind: 'comment'; node: GameNode; before: boolean } | { kind: 'header'; thenSave?: boolean } | { kind: 'setup'; fen?: string; pdf?: boolean } | { kind: 'save' } | { kind: 'play' } | { kind: 'repertoire' } | { kind: 'report' } | { kind: 'novelty' }>(null);
+  const [dialog, setDialog] = useState<null | { kind: 'comment'; node: GameNode; before: boolean } | { kind: 'header'; thenSave?: boolean } | { kind: 'setup'; fen?: string; pdf?: boolean } | { kind: 'save' } | { kind: 'play' } | { kind: 'repertoire' } | { kind: 'report' } | { kind: 'novelty' }>(
+    tab.setup ? { kind: 'setup', fen: tab.fen, pdf: true } : null,
+  );
   // εκπαίδευση: οι επόμενες κινήσεις κρυμμένες· μαντεύεις στη σκακιέρα ή προχωράς με →
   const [training, setTraining] = useState<{ tries: number; message: string } | null>(null);
   const [play, setPlay] = useState<(PlaySettings & { thinking: boolean }) | null>(null);
@@ -1510,6 +1513,21 @@ export function BoardWindow({
     </>
   );
 
+  useRegisterBoardSnip(active, {
+    boardFen: () => ctrl.node.fen,
+    onPosition: (f, edit) => {
+      if (edit || setupProblem(f)) setDialog({ kind: 'setup', fen: f, pdf: true });
+      else newGame(Position.fromFen(f).fen(), true);
+    },
+    onGame: (pgn) => {
+      if (!confirmDiscard()) return false;
+      const err = ctrl.loadPgn(pgn);
+      setSource(undefined);
+      if (err) toast(err, 'error');
+      return !err;
+    },
+  });
+
   return (
     <div className={`board-window layout-${layout.mode}`}>
       {pdfOpen && (
@@ -1789,6 +1807,7 @@ export function BoardWindow({
               <FileText size={16} />
               <span>PDF</span>
             </button>
+            <ScreenSnipBoardButton />
             <span className="bw-sep" />
             <button className="bw-tb" title={L('Περισσότερα', 'More')} onClick={moreMenu}>
               <MoreHorizontal size={16} />

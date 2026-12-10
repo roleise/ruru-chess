@@ -1,0 +1,73 @@
+// Isolated 4.1 acceptance: real database indexing and settings; simulated screen
+// captures exercise the UI transport without reading the user's desktop.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const option=(name,fallback)=>{const i=process.argv.indexOf(name);return i<0?fallback:process.argv[i+1];};
+const root=path.resolve(option('--app-root',path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')));
+const nodeBin=option('--node-bin',process.execPath);
+const home=fs.mkdtempSync(path.join(os.tmpdir(),'ruru-41-check-'));
+fs.mkdirSync(path.join(home,'Documents'));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const port=await new Promise(resolve=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+const base=`http://127.0.0.1:${port}`;
+const server=spawn(nodeBin,[path.join(root,'src/server/main.ts')],{cwd:root,env:{...process.env,HOME:home,USERPROFILE:home,LOCALAPPDATA:path.join(home,'Local'),APPDATA:path.join(home,'Roaming'),KNIGHTBASE_PORT:String(port)},stdio:['ignore','pipe','pipe']});
+let serverLog='',browser;
+server.stdout.on('data',d=>serverLog+=d);server.stderr.on('data',d=>serverLog+=d);
+async function req(method,url,body){const r=await fetch(base+url,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)});assert(r.ok,`${method} ${url}: ${await (!r.ok?r.text():Promise.resolve(''))}`);return r.json();}
+async function until(fn,label){const end=Date.now()+20000;while(Date.now()<end){if(await fn())return;await sleep(50);}throw Error('Timed out: '+label);}
+async function jobs(){await until(async()=>{const l=await req('GET','/api/library');const bad=l.jobs.find(j=>j.status==='error');assert(!bad,JSON.stringify(bad));return !l.jobs.some(j=>j.status==='running');},'database jobs');}
+try{
+ await until(async()=>{try{return Boolean(await req('GET','/api/version'));}catch{return false;}},'server');
+ await req('PUT','/api/settings',{language:'en',onlineLookups:false,watchLive:false,updateCheck:false,animationMs:0,ui:{windows:'tabs',guide:{off:true},library:{welcomeOff:true},releaseNotesOff:true}});
+ const pgn=path.join(home,'index-check.pgn');
+ fs.writeFileSync(pgn,'[Event "Index acceptance"]\n[White "Alpha"]\n[Black "Beta"]\n[Result "*"]\n\n1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 *\n');
+ const id=(await req('POST','/api/library/open',{path:pgn})).opened[0].entry.id;
+ await jobs();
+ for(const maxPly of [24,120,400]){
+  await req('POST',`/api/library/${id}/reindex`,{maxPly});await jobs();
+  const info=await req('GET',`/api/db/${id}/info`);assert.equal(info.index.maxPly,maxPly);assert(info.index.entries>0);
+ }
+ console.log('PASS: real temporary database reindexes at 24, 120 and 400 plies');
+ browser=await chromium.launch({channel:'chrome',headless:true});
+ const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(8000);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/api/window/caps',r=>r.fulfill({json:{caps:['screen-snip']}}));
+ let captures=[],uploaded;
+ await page.route('**/api/window/screen-snip',r=>r.fulfill({json:{snips:captures}}));
+ const resultGame={title:'Screen acceptance',white:'Alpha',black:'Beta',moves:3,pgn:'[Event \"Screen acceptance\"]\n[Result \"*\"]\n\n1.e4 e5 2.Nf3 *'};
+ await page.route('**/api/book/snip-import',r=>{uploaded=r.request().postDataJSON();return r.fulfill({json:{games:[resultGame,{...resultGame,title:'Second capture'}]}});});
+ await page.goto(base);
+ captures=await page.evaluate(()=>['#fff','#ddd'].map(color=>{const c=document.createElement('canvas');c.width=320;c.height=200;const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,320,200);return {png:c.toDataURL('image/png').split(',')[1],width:320,height:200,dpi:144};}));
+ await page.getByRole('button',{name:'Settings',exact:true}).click();
+ await page.locator('.settings-nav').waitFor();
+ assert.equal(await page.locator('.settings-nav button').count(),9);
+ const zoom=page.locator('#set-appearance select').filter({has:page.locator('option[value="125"]')});
+ await zoom.selectOption('125');
+ await page.locator('section.window.active').getByRole('button',{name:'Save',exact:true}).click();
+ await until(async()=>(await req('GET','/api/settings')).ui.uiZoom===125,'saved UI zoom');
+ const shots=process.argv.find(a=>a.startsWith('--screenshots='))?.slice(14);
+ if(shots){fs.mkdirSync(shots,{recursive:true});await page.screenshot({path:path.join(shots,'settings.png')});}
+ console.log('PASS: nine settings categories and persistent UI zoom');
+ await page.getByRole('button',{name:'Screen snip',exact:true}).click();
+ const modal=page.locator('.screen-snip-modal');await modal.waitFor();
+ assert.equal(await modal.locator('.screen-snip-thumb').count(),2);
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await modal.locator('.screen-snip-games').waitFor();
+ assert.deepEqual(uploaded.snips,captures.map((s,i)=>({page:i+1,png:s.png,dpi:s.dpi})),'capture bytes, order and DPI must reach the unchanged reader');
+ if(shots)await page.screenshot({path:path.join(shots,'screen-snip.png')});
+ await modal.locator('.screen-snip-game-row').first().getByRole('button',{name:'Open',exact:true}).click();
+ await page.locator('section.window.active svg.board').waitFor();
+ assert.deepEqual(errors,[]);
+ console.log('PASS: two captured images pass unchanged to the existing reader and its PGN opens on the board');
+}catch(e){console.error(serverLog);throw e;}finally{
+ await browser?.close();server.kill();
+ await new Promise(resolve=>server.exitCode!==null?resolve():server.once('exit',resolve));
+ fs.rmSync(home,{recursive:true,force:true});
+}

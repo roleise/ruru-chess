@@ -19,6 +19,7 @@ release/
 
 # εργαλεία έκδοσης (Node για τον εγκαταστάτη, Inno Setup): node scripts/make-release.mjs
 .tools/
+src/server/books/macos-ocr
 /site/dist/
 
 # αντίγραφο του εικονιδίου για τη συντόμευση της επιφάνειας εργασίας (scripts/make-shortcut.ps1)

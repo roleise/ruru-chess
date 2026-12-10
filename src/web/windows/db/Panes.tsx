@@ -483,11 +483,11 @@ interface DbStats {
   avgElo: number;
 }
 
-export function StatsPane({ dbId }: { dbId: string }) {
+export function StatsPane({ dbId, busy, onReindex }: { dbId: string; busy?: boolean; onReindex?: () => void }) {
   const [info, setInfo] = useState<{ stats: DbStats; index: { entries: number; maxPly: number; stale: boolean } | null } | null>(null);
   useEffect(() => {
     api.get<{ stats: DbStats; index: { entries: number; maxPly: number; stale: boolean } | null }>(`/api/db/${dbId}/info`).then(setInfo).catch(reportError);
-  }, [dbId]);
+  }, [dbId, busy]);
   if (!info) return <div className="pad muted">…</div>;
   const s = info.stats;
   const total = s.results.reduce((a, b) => a + b, 0) || 1;
@@ -525,9 +525,27 @@ export function StatsPane({ dbId }: { dbId: string }) {
         <div className="muted small">
           {fmtNum(info.index.entries)} {L('θέσεις', 'positions')} · {L('βάθος', 'depth')} {info.index.maxPly >= 400 ? L('όλη η παρτίδα', 'whole game') : `${info.index.maxPly} ${L('ημικινήσεις', 'plies')}`}
           {info.index.stale ? ` · ${L('ενημερώνεται', 'updating')}` : ''}
+          {onReindex && (
+            <>
+              {' · '}
+              <button className="link-btn" onClick={onReindex}>
+                {L('Αλλαγή βάθους / Ανακατασκευή…', 'Change depth / Rebuild…')}
+              </button>
+            </>
+          )}
         </div>
       ) : (
-        <div className="muted small">{L('Δεν υπάρχει ακόμη.', 'Not built yet.')}</div>
+        <div className="muted small">
+          {L('Δεν υπάρχει ακόμη.', 'Not built yet.')}
+          {onReindex && (
+            <>
+              {' '}
+              <button className="link-btn" onClick={onReindex}>
+                {L('Δημιουργία…', 'Build…')}
+              </button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );

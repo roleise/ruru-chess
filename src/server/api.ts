@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { Position, START_FEN } from '../core/chess.ts';
 import { GF_COMMENTS, GF_NAGS, GF_SHAPES, GF_VARIATIONS, decodeGame, encodeGame, replayMainline, tokenToMove } from '../core/codec.ts';
 import type { Game, GameNode } from '../core/game.ts';
+import { normalizeIndexMaxPly } from '../core/indexDepth.ts';
 import { MAX_MERGE, mergeGames } from '../core/merge.ts';
 import { parseGames, writeGame } from '../core/pgn.ts';
 import { checkPgnFile, pgnForSending } from '../core/pgnFile.ts';
@@ -28,7 +29,7 @@ import { parseMaterial } from '../core/material.ts';
 import { parsePawns, type PawnMode } from '../core/pawns.ts';
 import { tiebreakOrder, tiebreaks } from '../core/tiebreak.ts';
 import { computeFills, planRenames, type Fills, type ImproveOptions, type RenamePlan } from './improve.ts';
-import { HOST_CAPS, openAppWindow, resolveHostReply, setWindowDelegate, showItem } from './window.ts';
+import { HOST_CAPS, askHostScreenSnip, hasHostCap, normalizeZoomFactor, openAppWindow, resolveHostReply, resolveHostSnipReply, setHostZoom, setWindowDelegate, showItem, type HostCap } from './window.ts';
 import { fileDialog, listFolder, revealCommand } from './fileDialog.ts';
 import { spawnDetached } from './desktop.ts';
 import { VERSION } from './about.ts';
@@ -169,7 +170,7 @@ export function mergeStored(gdb: GameDatabase, ids: unknown, event?: unknown): G
  * διάλογος αρχείων, «Εμφάνιση στον φάκελο») από τη ροή /api/window/host και απαντά στους διαλόγους στο
  * /api/window/host/reply. Ό,τι άλλο υποστηρίζει το δηλώνει στο `X-Ruru-Host-Caps` (ένα παλιό Electron δεν δηλώνει τίποτα).
  */
-export function registerWindowHost(r: Router): void {
+export function registerWindowHost(r: Router, onConnect?: (caps: HostCap[]) => void): void {
   r.get('/api/window/host', (req) => {
     if (req.raw.headers['x-knightbase'] !== 'electron') throw new HttpError(403, 'Μη αποδεκτό αίτημα');
     const declared = String(req.raw.headers['x-ruru-host-caps'] ?? '').split(',').map((s) => s.trim());
@@ -182,13 +183,30 @@ export function registerWindowHost(r: Router): void {
       res.write(JSON.stringify(w) + '\n');
       return true;
     }, caps);
+    onConnect?.(caps);
     res.on('close', detach);
     return HANDLED;
   });
   r.post('/api/window/host/reply', (req) => {
     if (req.raw.headers['x-knightbase'] !== 'electron') throw new HttpError(403, 'Μη αποδεκτό αίτημα');
-    if (!resolveHostReply(req.body?.id, req.body?.paths)) throw new HttpError(400, 'Άγνωστο ή άκυρο αίτημα');
+    const ok = req.body && 'snip' in req.body ? resolveHostSnipReply(req.body.id, req.body.snip) : resolveHostReply(req.body?.id, req.body?.paths);
+    if (!ok) throw new HttpError(400, 'Άγνωστο ή άκυρο αίτημα');
     return { ok: true };
+  });
+  r.get('/api/window/caps', () => ({ caps: HOST_CAPS.filter((c) => hasHostCap(c)) }));
+  r.post('/api/window/screen-snip', async (req) => {
+    const lang = req.body?.lang === 'el' ? 'el' : 'en';
+    const waitFirst = req.body?.waitFirst === true;
+    const existingCount = Number.isFinite(Number(req.body?.existingCount))
+      ? Math.max(0, Math.min(8, Math.round(Number(req.body.existingCount))))
+      : 0;
+    const maxSnips = Number.isFinite(Number(req.body?.maxSnips))
+      ? Math.max(1, Math.min(8, Math.round(Number(req.body.maxSnips))))
+      : 8;
+    const opts = waitFirst || existingCount > 0 || maxSnips !== 8 ? { waitFirst, existingCount, maxSnips } : undefined;
+    const pending = askHostScreenSnip(lang, opts);
+    if (!pending) throw new HttpError(501, 'Το απόκομμα οθόνης είναι διαθέσιμο μόνο στην εφαρμογή υπολογιστή.');
+    return await pending;
   });
 }
 
@@ -357,7 +375,12 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     invalidateViews(req.params.id);
     return { job: lib.publicJob(job) };
   });
-  r.post('/api/library/:id/reindex', (req) => ({ job: lib.publicJob(lib.startIndexJob(req.params.id)) }));
+  r.post('/api/library/:id/reindex', (req) => {
+    const maxPly = normalizeIndexMaxPly(req.body?.maxPly);
+    const job = lib.startIndexJob(req.params.id, maxPly);
+    invalidateViews(req.params.id);
+    return { job: lib.publicJob(job) };
+  });
   // μετατροπή στη νέα μορφή (λεξικό ετικετών): πρώτα κλείνει η σύνδεση του worker των λιστών
   r.post('/api/library/:id/convert', async (req) => {
     releaseQueryDb(lib.find(req.params.id).file);
@@ -1144,16 +1167,17 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     windowTabs.set(key, req.body?.tab ?? null);
     if (windowTabs.size > 500) windowTabs.delete(windowTabs.keys().next().value!);
     const kind = String(req.body?.tab?.kind ?? '');
-    const size = kind === 'settings' ? { w: 1000, h: 820 } : kind === 'db' || kind === 'library' ? { w: 1500, h: 950 } : { w: 1400, h: 920 };
+    const size = kind === 'settings' ? { w: 1120, h: 880 } : kind === 'db' || kind === 'library' ? { w: 1500, h: 950 } : { w: 1400, h: 920 };
     // open: false → μόνο το κλειδί (το παράθυρο το ανοίγει ο ίδιος ο πελάτης, π.χ. σε δοκιμές)
     if (req.body?.open !== false) {
-      // βάσεις, παρτίδες κ.λπ. σε όλη την οθόνη (μεγιστοποιημένα)· οι Ρυθμίσεις στο δικό τους μέγεθος
-      if (kind !== 'settings') maximizeOnOpen(key);
-      openAppWindow(`${origin.origin}/#open=${key}`, size, undefined, { maximized: kind !== 'settings' });
+      // όλα τα παράθυρα ανοίγουν μεγιστοποιημένα ώστε να αξιοποιούν πλήρως την οθόνη (και οι Ρυθμίσεις κεντραρισμένες)
+      maximizeOnOpen(key);
+      openAppWindow(`${origin.origin}/#open=${key}`, size, undefined, { maximized: true });
     }
     return { ok: true, key };
   });
-  registerWindowHost(r);
+  let onHostConnect: (() => void) | null = null;
+  registerWindowHost(r, () => onHostConnect?.());
   r.get('/api/window/:key', (req) => {
     const pending = closing.get(req.params.key);
     if (pending) {
@@ -1449,8 +1473,16 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     const { ui, ...rest } = preview.patch as { ui?: Record<string, unknown> };
     return { ...lib.settings, ...rest, ui: { ...((lib.settings.ui as Record<string, unknown>) ?? {}), ...(ui ?? {}) }, preview: true };
   };
+  const syncHostZoom = () => {
+    const ui = shown().ui as Record<string, unknown> | undefined;
+    setHostZoom(normalizeZoomFactor(ui?.uiZoom));
+  };
+  onHostConnect = syncHostZoom;
   // κάθε αποθήκευση φτάνει σε όλα τα παράθυρα (SSE «settings»), μαζί με την «Εφαρμογή» αν υπάρχει
-  lib.onSettingsChange = () => r.broadcast('settings', shown());
+  lib.onSettingsChange = () => {
+    r.broadcast('settings', shown());
+    syncHostZoom();
+  };
   r.onClientClose = (win) => {
     if (!preview || preview.owner !== win) return;
     if (revertTimer) clearTimeout(revertTimer);
@@ -1460,6 +1492,7 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
       if (preview?.owner !== win) return;
       preview = null;
       r.broadcast('settings', lib.settings);
+      syncHostZoom();
     }, 1500);
   };
   r.onClientOpen = (win) => {
@@ -1477,8 +1510,10 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
   r.post('/api/settings/preview', (req) => {
     preview = req.body?.settings ? { owner: String(req.body?.win ?? ''), patch: settingsPatch(req.body.settings as Record<string, unknown>) } : null;
     r.broadcast('settings', shown());
+    syncHostZoom();
     return { ok: true };
   });
+  syncHostZoom();
 
   // Βιβλίο ανοιγμάτων Polyglot
   r.get('/api/book', (req) => {

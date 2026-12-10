@@ -153,7 +153,7 @@ check(quick.status === 200 && Array.isArray(quick.body) && quick.body.length > 0
 const fsRoot = await get('/api/fs/list');
 check(fsRoot.status === 200 && fsRoot.body?.dir === '/', '/api/fs/list (ρίζα /)', fsRoot.text.slice(0, 150));
 const sp = await get('/api/book/scanpack');
-check(sp.status === 200 && sp.body?.supported === false && sp.body?.target === `linux-${arch}`, `/api/book/scanpack (linux-${arch})`, sp.text.slice(0, 180));
+check(sp.status === 200 && sp.body?.supported === true && sp.body?.bytes > 0 && sp.body?.target === `linux-${arch}`, `/api/book/scanpack (linux-${arch})`, sp.text.slice(0, 180));
 const upd = await get('/api/update', 30_000);
 if (upd.status === 200) {
   const u = upd.body ?? {};

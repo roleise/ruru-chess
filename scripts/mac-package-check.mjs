@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
 const [appPath, shots] = process.argv.slice(2);
@@ -36,7 +36,7 @@ const check = (cond, msg, detail = '') => {
 
 async function req(method, url, body, extraHeaders = {}, timeout = 20_000) {
   const isRaw = body instanceof Uint8Array || Buffer.isBuffer(body);
-  const headers = { ...extraHeaders };
+  const headers = { Connection: 'close', ...extraHeaders };
   if (body !== undefined && !isRaw && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   const res = await fetch(base + url, {
     method,
@@ -152,7 +152,12 @@ check(quick.status === 200 && Array.isArray(quick.body) && quick.body.length > 0
 const fsRoot = await get('/api/fs/list');
 check(fsRoot.status === 200 && fsRoot.body?.dir === '/', '/api/fs/list (ρίζα /)', fsRoot.text.slice(0, 150));
 const sp = await get('/api/book/scanpack');
-check(sp.status === 200 && sp.body?.supported === false && sp.body?.target === `darwin-${arch}`, `/api/book/scanpack (darwin-${arch})`, sp.text.slice(0, 180));
+const expectScanPack = arch === 'arm64';
+check(
+  sp.status === 200 && sp.body?.supported === expectScanPack && (!expectScanPack || sp.body?.bytes > 0) && sp.body?.target === `darwin-${arch}`,
+  `/api/book/scanpack (darwin-${arch})`,
+  sp.text.slice(0, 180),
+);
 const upd = await get('/api/update', 30_000);
 if (upd.status === 200) {
   const u = upd.body ?? {};
@@ -262,6 +267,95 @@ try {
   const epubRes = await req('POST', '/api/book/epub-to-pdf?name=mac-study.epub', epubBuf, { 'Content-Type': 'application/epub+zip' }, 60_000);
   const isPdf = epubRes.status === 200 && epubRes.buf.subarray(0, 5).toString('latin1') === '%PDF-';
   check(isPdf, `EPUB→PDF μέσω Electron IPC printHtmlToPdf (${epubRes.buf.length} bytes)`, `${epubRes.status} ${epubRes.text.slice(0, 160)}`);
+
+  // 5b. Εγγενές macOS Vision OCR (macos-ocr): απόδοση PDF, A/B language correction και εισαγωγή σκαναρισμένου PDF
+  const ocrBin = path.join(appRoot, 'src', 'server', 'books', 'macos-ocr');
+  check(fs.existsSync(ocrBin), 'υπάρχει ο μεταγλωττισμένος βοηθός macos-ocr μέσα στο .app', ocrBin);
+  if (fs.existsSync(ocrBin)) {
+    const srcPdf = path.join(work, 'ocr-src.pdf');
+    const bmpPath = path.join(work, 'ocr-p1.bmp');
+    const ocrLines = [
+      { text: 'Chapter 1 - Vision OCR Test', size: 16 },
+      { text: '1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O Be7 6.Re1 b5', bold: true },
+      { text: '7.Bb3 d6 8.c3 O-O 9.h3 Na5 10.Bc2 c5 11.d4 Qc7 12.Nbd2 cxd4', bold: true },
+      { text: 'Sample: 12...Nxf7+ 13.Kxf7 Qh4+ 14.g3 Qxd4+ 15.Kg2 O-O-O 16.exd5 e8=Q+' },
+    ];
+    const escOcr = (s) => s.replace(/[\\()]/g, (c) => `\\${c}`);
+    const ocrOps = ocrLines.map((l, i) => `BT /${l.bold ? 'F2' : 'F1'} ${l.size ?? 11} Tf 50 ${740 - i * 28} Td (${escOcr(l.text)}) Tj ET`).join('\n');
+    const ocrObjs = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+      `<< /Length ${Buffer.byteLength(ocrOps, 'latin1')} >>\nstream\n${ocrOps}\nendstream`,
+    ];
+    let ocrPdfOut = '%PDF-1.4\n';
+    const ocrOffs = [];
+    ocrObjs.forEach((o, i) => {
+      ocrOffs.push(Buffer.byteLength(ocrPdfOut, 'latin1'));
+      ocrPdfOut += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    });
+    const ocrXref = Buffer.byteLength(ocrPdfOut, 'latin1');
+    ocrPdfOut += `xref\n0 ${ocrObjs.length + 1}\n0000000000 65535 f \n${ocrOffs.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`;
+    ocrPdfOut += `trailer\n<< /Size ${ocrObjs.length + 1} /Root 1 0 R >>\nstartxref\n${ocrXref}\n%%EOF\n`;
+    fs.writeFileSync(srcPdf, Buffer.from(ocrPdfOut, 'latin1'));
+    const runHelper = (input, extraEnv = {}) => {
+      const r = spawnSync(ocrBin, [srcPdf, 'en-US'], { input, encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...extraEnv } });
+      const parsed = (r.stdout || '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('{'))
+        .map((l) => JSON.parse(l));
+      return { status: r.status, stderr: r.stderr, parsed };
+    };
+    const rOn = runHelper(`render\t1\t1800\t${bmpPath}\t1\n`);
+    const pageOn = rOn.parsed[1];
+    const txtOn = (pageOn?.lines ?? []).map((l) => l.map((w) => w[4]).join(' ')).join(' | ');
+    console.log(`  [macos-ocr langCorrection=1] ${txtOn}`);
+    check(rOn.status === 0 && fs.existsSync(bmpPath) && /e4/.test(txtOn) && /Nf3|Bb5/.test(txtOn), 'macos-ocr render + Vision OCR (langCorrection=1)', txtOn || rOn.stderr);
+
+    if (fs.existsSync(bmpPath)) {
+      const rOff = runHelper(`ocr\t1\t${bmpPath}\n`, { RURU_OCR_LANG_CORRECTION: '0' });
+      const pageOff = rOff.parsed[1];
+      const txtOff = (pageOff?.lines ?? []).map((l) => l.map((w) => w[4]).join(' ')).join(' | ');
+      console.log(`  [macos-ocr langCorrection=0] ${txtOff}`);
+      check(rOff.status === 0 && /e4/.test(txtOff) && /Nf3|Bb5/.test(txtOff), 'macos-ocr Vision OCR (langCorrection=0)', txtOff || rOff.stderr);
+
+      // Τυλίγουμε το raster BMP σε καθαρά σκαναρισμένο PDF (0 text layer) και το ανεβάζουμε στον ζωντανό server του .app
+      const { readBmp } = await import('../src/server/books/vision.ts');
+      const { snipPdf } = await import('../src/server/books/snip.ts');
+      const scanBuf = snipPdf([{ img: readBmp(fs.readFileSync(bmpPath)), dpi: 210 }]);
+      const scanUp = await req('POST', '/api/book/upload?name=mac-scan.pdf&title=MacScanBook', scanBuf, { 'Content-Type': 'application/pdf' }, 30_000);
+      const scanJobId = scanUp.body?.job?.id;
+      check(scanUp.status === 200 && Boolean(scanJobId), 'ανέβασμα σκαναρισμένου PDF (0 text layer) για macOS Vision OCR', scanUp.text.slice(0, 180));
+      if (scanJobId) {
+        let sJob = scanUp.body?.job;
+        for (const deadline = Date.now() + 60_000; sJob && !['done', 'error', 'cancelled'].includes(sJob.status) && Date.now() < deadline; ) {
+          await sleep(400);
+          const list = (await get('/api/book/imports')).body?.jobs ?? [];
+          sJob = list.find((j) => j.id === scanJobId) ?? sJob;
+        }
+        check(
+          sJob?.status === 'done' && (sJob?.stats?.ocrPages ?? 0) >= 1 && (sJob?.stats?.games ?? 0) >= 1,
+          `εισαγωγή σκαναρισμένου PDF μέσω macOS Vision OCR (ocrPages=${sJob?.stats?.ocrPages ?? 0}, games=${sJob?.stats?.games ?? 0}, moves=${sJob?.stats?.moves ?? 0})`,
+          JSON.stringify(sJob),
+        );
+        if (sJob?.jobId) {
+          for (const deadline = Date.now() + 20_000; Date.now() < deadline; ) {
+            const jobs = (await get('/api/jobs')).body ?? [];
+            const lj = jobs.find((j) => j.id === sJob.jobId);
+            if (!lj || lj.status !== 'running') break;
+            await sleep(300);
+          }
+        }
+        if (sJob?.dbId) {
+          const sgGame = await get(`/api/db/${sJob.dbId}/game/1`);
+          check(sgGame.status === 200 && /Nf3/.test(sgGame.body?.pgn ?? '') && /Bb5/.test(sgGame.body?.pgn ?? ''), 'παρτίδα από macOS Vision OCR έχει έγκυρες κινήσεις PGN', sgGame.text.slice(0, 220));
+        }
+      }
+    }
+  }
 
   // 6. Τακτική & μαθήματα (ts-fsrs + SQLite tactics DB)
   const eg = await get('/api/tactics/endgame-lessons');

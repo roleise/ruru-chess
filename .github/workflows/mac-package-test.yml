@@ -84,7 +84,9 @@ jobs:
           test -x "$APP/Contents/MacOS/Ruru Chess"
           test -x "$R/node/bin/node"
           test -x "$R/node_modules/7zip-bin/mac/$ARCH/7za"
+          test -x "$R/src/server/books/macos-ocr"
           lipo -archs "$APP/Contents/MacOS/Ruru Chess"
+          lipo -archs "$R/src/server/books/macos-ocr"
           "$R/node/bin/node" --version
           node -e "const p=require(process.argv[1]); if (p.main!=='electron/main.cjs'||p.type!=='module'||!p.version) process.exit(1)" "$R/package.json"
 

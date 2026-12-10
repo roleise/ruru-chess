@@ -1,12 +1,131 @@
 /** Εργαλεία βάσης: βιβλίο Polyglot, αφαίρεση σχολιασμού (UnAnnotateDB), βελτίωση βάσης (ImproveDB). */
 import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, FolderOpen } from 'lucide-react';
+import { INDEX_DEPTH_PRESETS, INDEX_MAX_PLY_WHOLE, autoMaxPly, estimateIndexBytes } from '../../core/indexDepth.ts';
 import { api, pickFiles, type DbInfo, type JobInfo } from '../api.ts';
 import { L, fmtBytes, fmtDate, fmtNum } from '../i18n.ts';
 import { reportError, useApp } from '../store.ts';
 import { Dialog, Field, Progress } from './ui.tsx';
 import { openLink } from './About.tsx';
 import { setUiLater } from '../tactics/store.ts';
+
+/** Ανακατασκευή ευρετηρίου θέσεων με επιλογή βάθους (maxPly) και εκτίμηση μεγέθους δίσκου. */
+export function ReindexDialog({ db, initialMaxPly, onClose }: { db: DbInfo; initialMaxPly?: number; onClose: () => void }) {
+  const toast = useApp((s) => s.toast);
+  const refresh = useApp((s) => s.refreshLibrary);
+  const recommended = autoMaxPly(db.games);
+  const [curIndex, setCurIndex] = useState<{ entries: number; maxPly: number; stale: boolean } | null | undefined>(undefined);
+  const [maxPly, setMaxPly] = useState<number>(initialMaxPly ?? recommended);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .get<{ index: { entries: number; maxPly: number; stale: boolean } | null }>(`/api/db/${db.id}/info`)
+      .then((r) => {
+        if (!alive) return;
+        setCurIndex(r.index);
+        if (initialMaxPly === undefined && r.index?.maxPly) {
+          setMaxPly(r.index.maxPly);
+        }
+      })
+      .catch(() => {
+        if (alive) setCurIndex(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [db.id, initialMaxPly]);
+
+  const choices = useMemo(() => {
+    const s = new Set<number>(INDEX_DEPTH_PRESETS);
+    if (curIndex?.maxPly && curIndex.maxPly > 0) s.add(curIndex.maxPly);
+    if (initialMaxPly && initialMaxPly > 0) s.add(initialMaxPly);
+    return [...s].sort((a, b) => a - b);
+  }, [curIndex?.maxPly, initialMaxPly]);
+
+  const estBytes = estimateIndexBytes(db.games, maxPly);
+  const large = estBytes >= 2 * 1024 * 1024 * 1024;
+
+  const start = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/library/${db.id}/reindex`, { maxPly });
+      toast(L('Το ευρετήριο θέσεων ξαναφτιάχνεται…', 'Rebuilding position index…'));
+      void refresh();
+      onClose();
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const labelOf = (p: number) => {
+    const base =
+      p >= INDEX_MAX_PLY_WHOLE
+        ? L('Ολόκληρη παρτίδα', 'Whole game')
+        : L(`${Math.round(p / 2)} κινήσεις (${p} ημικινήσεις)`, `${Math.round(p / 2)} moves (${p} plies)`);
+    return p === recommended ? `${base} (${L('προτεινόμενο', 'recommended')})` : base;
+  };
+
+  return (
+    <Dialog
+      title={L(`Ευρετήριο θέσεων (${db.name})`, `Position index (${db.name})`)}
+      onClose={onClose}
+      footer={
+        <>
+          <button onClick={onClose}>{L('Άκυρο', 'Cancel')}</button>
+          <button className="primary" disabled={busy || Boolean(db.busy)} onClick={() => void start()}>
+            {busy ? L('Εκκίνηση…', 'Starting…') : L('Ανακατασκευή', 'Rebuild')}
+          </button>
+        </>
+      }
+    >
+      <p className="muted small">
+        {L(
+          'Το ευρετήριο θέσεων επιταχύνει την «Αναφορά» (δέντρο ανοιγμάτων) και την αναζήτηση θέσης. Μεγαλύτερο βάθος καλύπτει πιο βαθιές θέσεις αλλά καταλαμβάνει περισσότερο χώρο στον δίσκο.',
+          'The position index speeds up Reference (opening tree) and position search. Greater depth covers deeper positions but uses more disk space.',
+        )}
+      </p>
+      {curIndex !== undefined && (
+        <p className="muted small">
+          {curIndex
+            ? L(
+                `Τρέχον ευρετήριο: ${fmtNum(curIndex.entries)} θέσεις · βάθος ${curIndex.maxPly >= INDEX_MAX_PLY_WHOLE ? 'ολόκληρη παρτίδα' : `${curIndex.maxPly} ημικινήσεις`}.`,
+                `Current index: ${fmtNum(curIndex.entries)} positions · depth ${curIndex.maxPly >= INDEX_MAX_PLY_WHOLE ? 'whole game' : `${curIndex.maxPly} plies`}.`,
+              )
+            : L('Τρέχον ευρετήριο: δεν έχει δημιουργηθεί ακόμη.', 'Current index: not built yet.')}
+        </p>
+      )}
+      <Field label={L('Βάθος ευρετηρίου', 'Index depth')} wide>
+        <select value={maxPly} onChange={(e) => setMaxPly(Number(e.target.value))}>
+          {choices.map((p) => (
+            <option key={p} value={p}>
+              {labelOf(p)}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {db.games > 0 && (
+        <p className="muted small">
+          {L(
+            `Εκτιμώμενο μέγεθος στον δίσκο (${fmtNum(db.games)} παρτίδες): ~${fmtBytes(estBytes)}`,
+            `Estimated disk size (${fmtNum(db.games)} games): ~${fmtBytes(estBytes)}`,
+          )}
+        </p>
+      )}
+      {large && (
+        <p className="muted small">
+          {L(
+            'Σε πολύ μεγάλες βάσεις, το μεγάλο βάθος απαιτεί επιπλέον προσωρινό χώρο δίσκου και περισσότερο χρόνο κατά την κατασκευή.',
+            'On very large databases, deeper indexing requires extra temporary disk space and longer build time.',
+          )}
+        </p>
+      )}
+    </Dialog>
+  );
+}
 
 /** Δημιουργία βιβλίου ανοιγμάτων Polyglot (.bin) από τις παρτίδες ή το δέντρο της βάσης. */
 export function BookDialog({ db, onClose }: { db: DbInfo; onClose: () => void }) {

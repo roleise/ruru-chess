@@ -7,17 +7,18 @@
  */
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, desktopCapturer, dialog, screen, session, shell, systemPreferences } = require('electron');
 
 const ROOT = path.resolve(__dirname, '..');
 // το Electron διαβάζει .ico μόνο στα Windows· αλλού PNG (στο macOS το εικονίδιο του παραθύρου δεν χρησιμοποιείται)
 const ICON_PATH = process.platform === 'win32' ? path.join(ROOT, 'Ruru.ico') : path.join(ROOT, 'public', 'icon.png');
 const LAUNCHER_EXE = path.join(ROOT, 'Ruru.exe');
 const BUNDLED_NODE = process.platform === 'win32' ? path.join(ROOT, 'node', 'node.exe') : path.join(ROOT, 'node', 'bin', 'node');
-/** Δηλώνεται στο /api/window/host: ο server στέλνει διαλόγους / «Εμφάνιση στον φάκελο» μόνο σε host που τα υποστηρίζει. */
-const HOST_CAPS = 'file-dialog,show-item';
+/** Δηλώνεται στο /api/window/host: ο server στέλνει διαλόγους / «Εμφάνιση στον φάκελο» / zoom / απόκομμα οθόνης μόνο σε host που τα υποστηρίζει. */
+const HOST_CAPS = 'file-dialog,show-item,set-zoom,screen-snip';
 const SERVER_ENTRY = path.join(ROOT, 'src', 'server', 'main.ts');
 const DEFAULT_PORT = Number(process.env.KNIGHTBASE_PORT || 4747);
 const APP_TITLE = 'Ruru Chess';
@@ -53,6 +54,159 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0);
 }
 
+/** Ίδια λογική με src/server/rename.ts & paths.ts ώστε το Electron να διαβάζει settings.json / errors.log πριν το whenReady(). */
+function resolveAppDir() {
+  const home = os.homedir();
+  let docs = home;
+  if (process.platform === 'win32') {
+    const cands = [path.join(home, 'Documents'), path.join(home, 'OneDrive', 'Documents'), path.join(home, 'OneDrive', 'Έγγραφα')];
+    docs = cands.find((p) => fs.existsSync(p)) || home;
+  } else if (process.platform === 'darwin') {
+    const p = path.join(home, 'Documents');
+    docs = fs.existsSync(p) ? p : home;
+  } else {
+    let xdgDocs;
+    try {
+      const cfg = process.env.XDG_CONFIG_HOME && path.isAbsolute(process.env.XDG_CONFIG_HOME) ? process.env.XDG_CONFIG_HOME : path.join(home, '.config');
+      const txt = fs.readFileSync(path.join(cfg, 'user-dirs.dirs'), 'utf8');
+      for (const line of txt.split(/\r?\n/)) {
+        const m = /^\s*XDG_DOCUMENTS_DIR\s*=\s*"((?:[^"\\]|\\.)*)"\s*$/.exec(line);
+        if (m) {
+          const val = m[1].replace(/\\(.)/g, '$1');
+          const d = val === '$HOME' || val.startsWith('$HOME/') ? path.join(home, val.slice('$HOME'.length)) : path.isAbsolute(val) ? val : undefined;
+          if (d && path.resolve(d) !== path.resolve(home)) xdgDocs = d;
+        }
+      }
+    } catch {
+      // ignore missing xdg file
+    }
+    docs = [xdgDocs, path.join(home, 'Documents')].find((p) => p && fs.existsSync(p)) || home;
+  }
+  const prev = path.join(docs, 'KnightBase');
+  const cur = fs.existsSync(prev) ? prev : path.join(docs, 'Ruru');
+  const old = path.join(docs, 'SkakiBase');
+  const dataDir = !fs.existsSync(cur) && fs.existsSync(old) ? old : cur;
+  const sub = !fs.existsSync(path.join(dataDir, '.knightbase')) && fs.existsSync(path.join(dataDir, '.skakibase')) ? '.skakibase' : '.knightbase';
+  return path.join(dataDir, sub);
+}
+
+const APP_DATA_DIR = resolveAppDir();
+const ERROR_LOG = path.join(APP_DATA_DIR, 'errors.log');
+
+function logElectronError(where, detail) {
+  console.error(`[Ruru Electron] ${where}:`, detail);
+  try {
+    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
+    if (fs.existsSync(ERROR_LOG) && fs.statSync(ERROR_LOG).size > 1_000_000) fs.renameSync(ERROR_LOG, `${ERROR_LOG}.old`);
+    fs.appendFileSync(ERROR_LOG, `${new Date().toISOString()} ${where} ${detail}\n`);
+  } catch {
+    // χωρίς δικαίωμα εγγραφής: μόνο στην κονσόλα
+  }
+}
+
+function readSavedUiSettings() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(APP_DATA_DIR, 'settings.json'), 'utf8'));
+    return raw && typeof raw.ui === 'object' && raw.ui ? raw.ui : {};
+  } catch {
+    return {};
+  }
+}
+
+const ZOOM_STEPS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.4, 1.5, 1.6];
+function clampZoomFactor(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.min(1.6, Math.max(0.8, n)) * 100) / 100;
+}
+
+const initialUi = readSavedUiSettings();
+if (initialUi.disableGpu === true) {
+  app.disableHardwareAcceleration();
+}
+let currentZoomFactor = clampZoomFactor((Number(initialUi.uiZoom) || 100) / 100);
+
+process.on('uncaughtException', (err) => {
+  logElectronError('electron:uncaughtException', err && err.stack ? err.stack : String(err));
+});
+process.on('unhandledRejection', (err) => {
+  logElectronError('electron:unhandledRejection', err instanceof Error ? err.stack || err.message : String(err));
+});
+app.on('child-process-gone', (_event, details) => {
+  logElectronError('electron:child-process-gone', JSON.stringify(details));
+});
+
+function applyZoomToWindow(win) {
+  if (!win || win.isDestroyed() || win.__ruruOverlay) return;
+  try {
+    win.webContents.setZoomFactor(currentZoomFactor);
+  } catch {
+    // παράθυρο που κλείνει
+  }
+}
+
+function applyZoomToAll(factor) {
+  currentZoomFactor = clampZoomFactor(factor);
+  for (const w of BrowserWindow.getAllWindows()) applyZoomToWindow(w);
+}
+
+function persistZoomPercent(percent) {
+  if (!serverUrl) return;
+  void fetch(`${serverUrl}/api/settings/ui`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uiZoom: percent }),
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => {
+    // αν ο server κλείνει, αγνοούμε
+  });
+}
+
+function stepZoom(dir) {
+  let next = 1.0;
+  if (dir > 0) {
+    next = ZOOM_STEPS.find((s) => s > currentZoomFactor + 0.005) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  } else if (dir < 0) {
+    for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+      if (ZOOM_STEPS[i] < currentZoomFactor - 0.005) {
+        next = ZOOM_STEPS[i];
+        break;
+      }
+      if (i === 0) next = ZOOM_STEPS[0];
+    }
+  }
+  applyZoomToAll(next);
+  persistZoomPercent(Math.round(next * 100));
+}
+
+function attachZoomAndCrashHooks(wc) {
+  wc.on('did-finish-load', () => {
+    try {
+      wc.setZoomFactor(currentZoomFactor);
+    } catch {
+      // ignore
+    }
+  });
+  wc.on('render-process-gone', (_event, details) => {
+    logElectronError('electron:render-process-gone', JSON.stringify(details));
+  });
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const mod = process.platform === 'darwin' ? input.meta && !input.control && !input.alt : input.control && !input.meta && !input.alt;
+    if (!mod) return;
+    if (input.key === '+' || input.key === '=' || input.code === 'Equal' || input.code === 'NumpadAdd') {
+      event.preventDefault();
+      stepZoom(1);
+    } else if (input.key === '-' || input.key === '_' || input.code === 'Minus' || input.code === 'NumpadSubtract') {
+      event.preventDefault();
+      stepZoom(-1);
+    } else if (input.key === '0' || input.code === 'Digit0' || input.code === 'Numpad0') {
+      event.preventDefault();
+      stepZoom(0);
+    }
+  });
+}
+
 let serverUrl = '';
 let serverOrigin = '';
 let serverProc = null;
@@ -83,7 +237,10 @@ function isNewer(a, b) {
 function isLocalOrigin(rawUrl) {
   if (!rawUrl || !serverOrigin) return false;
   try {
-    return new URL(rawUrl).origin === serverOrigin;
+    const u = new URL(rawUrl);
+    if (u.origin === serverOrigin) return true;
+    const s = new URL(serverOrigin);
+    return u.protocol === s.protocol && u.port === s.port && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
   } catch {
     return false;
   }
@@ -134,6 +291,14 @@ function handleServerMessage(msg, reply) {
   }
   if (msg.type === 'show-item') {
     showItem(msg.path);
+    return;
+  }
+  if (msg.type === 'set-zoom') {
+    applyZoomToAll(msg.factor);
+    return;
+  }
+  if (msg.type === 'screen-snip') {
+    void captureScreenSnip(msg, reply);
     return;
   }
   if (typeof msg.url !== 'string') return;
@@ -201,10 +366,592 @@ function postHostReply(baseUrl, body) {
     method: 'POST',
     headers: { 'X-KnightBase': 'electron', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(15000),
   }).catch(() => {
     // ο server έκλεισε: δεν περιμένει πια απάντηση
   });
+}
+
+let snipSessionReady = false;
+let snipInProgress = false;
+
+function buildSnipOverlayHtml(imgFile, lang, opts = {}) {
+  const multiLocked = Boolean(opts.multiLocked);
+  const canMulti = Boolean(opts.canMulti) && !multiLocked;
+  const stepLabel = typeof opts.stepLabel === 'string' ? opts.stepLabel : '';
+  const hint = multiLocked
+    ? lang === 'el'
+      ? `${stepLabel ? stepLabel + ' · ' : ''}Σύρε για απόκομμα · Esc επιστροφή στη μπάρα`
+      : `${stepLabel ? stepLabel + ' · ' : ''}Drag to snip · Esc back to bar`
+    : lang === 'el'
+      ? 'Σύρε για απόκομμα · Esc ή δεξί κλικ για ακύρωση'
+      : 'Drag to snip · Esc or right-click to cancel';
+  const multiLabel = lang === 'el' ? 'Πολλές σελίδες' : 'Multi-page';
+  const multiTitle =
+    lang === 'el'
+      ? 'Κρατά το Ruru κρυμμένο με μικρή μπάρα ώστε να κάνεις scroll και να κόψεις κι άλλες σελίδες'
+      : 'Keeps Ruru hidden with a small floating bar so you can scroll and snip more pages';
+  const multiBtnHtml = canMulti
+    ? `<button id="multiBtn" type="button" aria-pressed="false" title="${multiTitle}"><span class="dot"></span><span>${multiLabel}</span></button>`
+    : '';
+  return `<!DOCTYPE html>
+<html lang="${lang === 'el' ? 'el' : 'en'}">
+<head>
+<meta charset="utf-8" />
+<title>Ruru Snip</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; cursor: crosshair; background: #000; font-family: system-ui, -apple-system, sans-serif; }
+  #bg { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: fill; pointer-events: none; display: block; }
+  #veil { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.38); pointer-events: none; }
+  #sel { position: fixed; display: none; border: 2px solid #38bdf8; box-shadow: 0 0 0 99999px rgba(0, 0, 0, 0.45); pointer-events: none; }
+  #dim { position: fixed; display: none; padding: 3px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.9); color: #f8fafc; font-size: 12px; font-weight: 600; pointer-events: none; white-space: nowrap; }
+  #hint { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 999px; background: rgba(15, 23, 42, 0.92); color: #f8fafc; font-size: 13px; font-weight: 500; box-shadow: 0 6px 24px rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.16); pointer-events: auto; cursor: default; white-space: nowrap; display: flex; align-items: center; gap: 12px; }
+  #multiBtn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.45); background: rgba(30, 41, 59, 0.9); color: #cbd5e1; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+  #multiBtn:hover { border-color: #38bdf8; color: #f8fafc; }
+  #multiBtn .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(148, 163, 184, 0.55); }
+  #multiBtn.on { background: rgba(14, 165, 233, 0.25); border-color: #38bdf8; color: #e0f2fe; }
+  #multiBtn.on .dot { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
+</style>
+</head>
+<body>
+<img id="bg" src="${imgFile}" alt="" draggable="false" />
+<div id="veil"></div>
+<div id="sel"></div>
+<div id="dim"></div>
+<div id="hint"><span>${hint}</span>${multiBtnHtml}</div>
+<script>
+(() => {
+  const veil = document.getElementById('veil');
+  const sel = document.getElementById('sel');
+  const dim = document.getElementById('dim');
+  const hintEl = document.getElementById('hint');
+  const multiBtn = document.getElementById('multiBtn');
+  let multi = false;
+  if (multiBtn) {
+    multiBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      multi = !multi;
+      multiBtn.classList.toggle('on', multi);
+      multiBtn.setAttribute('aria-pressed', multi ? 'true' : 'false');
+      document.title = 'ruru-snip:multi:' + (multi ? '1' : '0');
+    });
+  }
+  let drag = null;
+  let finished = false;
+  const cancel = () => {
+    if (finished) return;
+    finished = true;
+    document.title = 'ruru-snip:cancel';
+  };
+  const update = (x1, y1, x2, y2) => {
+    const l = Math.max(0, Math.min(x1, x2));
+    const t = Math.max(0, Math.min(y1, y2));
+    const r = Math.min(window.innerWidth, Math.max(x1, x2));
+    const b = Math.min(window.innerHeight, Math.max(y1, y2));
+    const w = r - l;
+    const h = b - t;
+    veil.style.display = 'none';
+    sel.style.display = 'block';
+    sel.style.left = l + 'px';
+    sel.style.top = t + 'px';
+    sel.style.width = w + 'px';
+    sel.style.height = h + 'px';
+    dim.style.display = 'block';
+    dim.textContent = Math.round(w) + ' × ' + Math.round(h);
+    dim.style.left = Math.min(window.innerWidth - 95, l + 6) + 'px';
+    dim.style.top = (t > 32 ? t - 28 : b + 6) + 'px';
+    return { l, t, w, h };
+  };
+  window.addEventListener('pointerdown', (e) => {
+    if (finished) return;
+    if (hintEl && hintEl.contains(e.target)) return;
+    if (e.button === 2) { cancel(); return; }
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY };
+    update(drag.x, drag.y, drag.x, drag.y);
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag || finished) return;
+    update(drag.x, drag.y, e.clientX, e.clientY);
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (!drag || finished) return;
+    const box = update(drag.x, drag.y, e.clientX, e.clientY);
+    drag = null;
+    if (box.w < 16 || box.h < 16) {
+      cancel();
+      return;
+    }
+    finished = true;
+    const fx = box.l / Math.max(1, window.innerWidth);
+    const fy = box.t / Math.max(1, window.innerHeight);
+    const fw = box.w / Math.max(1, window.innerWidth);
+    const fh = box.h / Math.max(1, window.innerHeight);
+    document.title = 'ruru-snip:done:' + [fx, fy, fw, fh].map((n) => n.toFixed(6)).join(',') + (multi ? ':multi' : '');
+  });
+  window.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } });
+})();
+</script>
+</body>
+</html>`;
+}
+
+function buildSnipBarHtml(lang, initTotal, initMax, initBatch) {
+  const el = lang === 'el';
+  const dragTip = el ? 'Σύρε για μετακίνηση' : 'Drag to move';
+  const snipFirstTxt = el ? 'Κόψε απόκομμα' : 'Capture snip';
+  const snipNextTxt = el ? 'Κόψε επόμενο' : 'Next snip';
+  const doneTxt = el ? 'Τέλος' : 'Done';
+  const undoTip = el ? 'Αναίρεση τελευταίου αποκόμματος' : 'Undo last snip';
+  const cancelTip = el ? 'Ακύρωση και επιστροφή στο Ruru' : 'Cancel and return to Ruru';
+  const scrollHint = el ? 'Κάνε scroll ->' : 'Scroll page ->';
+  return `<!DOCTYPE html>
+<html lang="${el ? 'el' : 'en'}">
+<head>
+<meta charset="utf-8" />
+<title>Ruru Snip Bar</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+  #bar { width: 100%; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid rgba(148, 163, 184, 0.4); -webkit-app-region: drag; }
+  .grip { color: #64748b; font-size: 14px; letter-spacing: -2px; padding: 0 2px; cursor: grab; }
+  .cnt { padding: 3px 8px; border-radius: 999px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .tip { color: #94a3b8; font-size: 12px; white-space: nowrap; }
+  .spacer { flex: 1; }
+  button { -webkit-app-region: no-drag; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.3); background: #1e293b; color: #f8fafc; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { filter: brightness(1.12); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #nextBtn { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  #doneBtn { background: #15803d; border-color: #4ade80; color: #fff; }
+  .icon { width: 32px; padding: 0; font-size: 14px; color: #cbd5e1; }
+  .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="grip" title="${dragTip}">⋮⋮</span>
+  <span id="cnt" class="cnt"></span>
+  <span id="tip" class="tip">${scrollHint}</span>
+  <span class="spacer"></span>
+  <button id="nextBtn" type="button"></button>
+  <button id="doneBtn" type="button">✓ ${doneTxt}</button>
+  <button id="undoBtn" class="icon" type="button" title="${undoTip}">↩</button>
+  <button id="cancelBtn" class="icon" type="button" title="${cancelTip}">✕</button>
+</div>
+<script>
+(() => {
+  const cnt = document.getElementById('cnt');
+  const tip = document.getElementById('tip');
+  const nextBtn = document.getElementById('nextBtn');
+  const doneBtn = document.getElementById('doneBtn');
+  const undoBtn = document.getElementById('undoBtn');
+  const cancelBtn = document.getElementById('cancelBtn');
+  let seq = 0;
+  const emit = (act) => {
+    seq += 1;
+    document.title = 'ruru-snipbar:' + act + ':' + seq;
+  };
+  nextBtn.addEventListener('click', () => { if (!nextBtn.disabled) emit('next'); });
+  doneBtn.addEventListener('click', () => emit('done'));
+  undoBtn.addEventListener('click', () => emit('undo'));
+  cancelBtn.addEventListener('click', () => emit('cancel'));
+  window.__updateBar = (total, maxSnips, batchCount) => {
+    cnt.textContent = total + '/' + maxSnips;
+    nextBtn.textContent = batchCount > 0 ? '✂ ${snipNextTxt}' : '✂ ${snipFirstTxt}';
+    nextBtn.disabled = total >= maxSnips;
+    tip.classList.toggle('hide', batchCount > 0);
+    doneBtn.classList.toggle('hide', batchCount <= 0);
+    undoBtn.classList.toggle('hide', batchCount <= 0);
+  };
+  window.__updateBar(${initTotal}, ${initMax}, ${initBatch});
+})();
+</script>
+</body>
+</html>`;
+}
+
+/**
+ * Παγκόσμιο απόκομμα οθόνης: κρύβει προσωρινά τα παράθυρα του Ruru, φωτογραφίζει όλες τις οθόνες,
+ * ανοίγει fullscreen overlay επιλογής σε κάθε οθόνη, κόβει με ακρίβεια DPI και επιστρέφει PNG base64.
+ * Υποστηρίζει και πολλαπλές σελίδες με μικρή αιωρούμενη μπάρα ώστε ο χρήστης να κάνει scroll ανάμεσα στα αποκόμματα.
+ */
+async function captureScreenSnip(msg, reply) {
+  const id = msg && msg.id;
+  if (typeof id !== 'string' || typeof reply !== 'function') return;
+  if (snipInProgress) {
+    reply({ type: 'host-reply', id, snip: { error: 'busy' } });
+    return;
+  }
+  if (process.platform === 'darwin' && typeof systemPreferences.getMediaAccessStatus === 'function') {
+    const st = systemPreferences.getMediaAccessStatus('screen');
+    if (st === 'denied' || st === 'restricted') {
+      reply({ type: 'host-reply', id, snip: { error: 'screen-permission' } });
+      return;
+    }
+  }
+
+  snipInProgress = true;
+  const lang = msg.lang === 'el' ? 'el' : 'en';
+  const waitFirst = msg.waitFirst === true;
+  const existingCount = Number.isFinite(Number(msg.existingCount))
+    ? Math.max(0, Math.min(8, Math.round(Number(msg.existingCount))))
+    : 0;
+  const maxSnips = Number.isFinite(Number(msg.maxSnips))
+    ? Math.max(1, Math.min(8, Math.round(Number(msg.maxSnips))))
+    : 8;
+  const focusedBefore = BrowserWindow.getFocusedWindow();
+  const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && !w.__ruruOverlay && w.isVisible());
+  const activeOverlays = new Set();
+  let barWin = null;
+  let tmpDir = '';
+
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const finishReply = (items) => {
+    if (!items.length) reply({ type: 'host-reply', id, snip: { cancelled: true } });
+    else if (items.length === 1) reply({ type: 'host-reply', id, snip: items[0] });
+    else reply({ type: 'host-reply', id, snip: { snips: items } });
+  };
+
+  try {
+    const partition = 'ruru-snip-overlay';
+    if (!snipSessionReady) {
+      snipSessionReady = true;
+      session.fromPartition(partition).webRequest.onBeforeRequest((details, callback) => {
+        callback({ cancel: !String(details.url || '').startsWith('file://') });
+      });
+    }
+
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ruru-snip-'));
+    try {
+      fs.chmodSync(tmpDir, 0o700);
+    } catch {
+      // Windows αγνοεί chmod
+    }
+
+    for (const w of hiddenWins) w.hide();
+    await delay(220);
+
+    const captureOverlayOnce = async (round, overlayOpts) => {
+      const displays = screen.getAllDisplays();
+      const maxW = Math.min(4096, Math.max(1920, ...displays.map((d) => Math.round(d.size.width * (d.scaleFactor || 1)))));
+      const maxH = Math.min(4096, Math.max(1080, ...displays.map((d) => Math.round(d.size.height * (d.scaleFactor || 1)))));
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: maxW, height: maxH },
+      });
+
+      const captures = [];
+      displays.forEach((d, idx) => {
+        const src = sources.find((s) => s.display_id && String(s.display_id) === String(d.id)) || sources[idx];
+        if (src && src.thumbnail && !src.thumbnail.isEmpty()) {
+          captures.push({ display: d, thumb: src.thumbnail });
+        }
+      });
+
+      if (!captures.length) {
+        return { error: process.platform === 'darwin' ? 'screen-permission' : 'capture-failed' };
+      }
+
+      const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const roundOverlays = [];
+
+      let chosen;
+      try {
+        chosen = await new Promise((resolve) => {
+          let settled = false;
+          let sharedMulti = false;
+          const finish = (val) => {
+            if (settled) return;
+            settled = true;
+            resolve(val);
+          };
+
+          captures.forEach((cap, idx) => {
+            const imgName = `screen-${round}-${idx}.png`;
+            const htmlPath = path.join(tmpDir, `overlay-${round}-${idx}.html`);
+            fs.writeFileSync(path.join(tmpDir, imgName), cap.thumb.toPNG());
+            fs.writeFileSync(htmlPath, buildSnipOverlayHtml(imgName, lang, overlayOpts), 'utf8');
+
+            const { x, y, width, height } = cap.display.bounds;
+            const win = new BrowserWindow({
+              x,
+              y,
+              width,
+              height,
+              show: false,
+              frame: false,
+              resizable: false,
+              movable: false,
+              minimizable: false,
+              maximizable: false,
+              skipTaskbar: true,
+              alwaysOnTop: true,
+              enableLargerThanScreen: true,
+              hasShadow: false,
+              backgroundColor: '#000000',
+              webPreferences: {
+                sandbox: true,
+                contextIsolation: true,
+                nodeIntegration: false,
+                partition,
+              },
+            });
+            win.__ruruOverlay = true;
+            roundOverlays.push(win);
+            activeOverlays.add(win);
+
+            win.on('page-title-updated', (event, title) => {
+              event.preventDefault();
+              if (title === 'ruru-snip:multi:1' || title === 'ruru-snip:multi:0') {
+                sharedMulti = title.endsWith(':1');
+                return;
+              }
+              if (title === 'ruru-snip:cancel') {
+                finish({ cancelled: true });
+              } else if (title.startsWith('ruru-snip:done:')) {
+                const raw = title.slice('ruru-snip:done:'.length);
+                const multi = raw.endsWith(':multi') || sharedMulti;
+                const coords = (raw.endsWith(':multi') ? raw.slice(0, -':multi'.length) : raw).split(',').map(Number);
+                if (coords.length === 4 && coords.every(Number.isFinite)) {
+                  finish({ cap, rect: { fx: coords[0], fy: coords[1], fw: coords[2], fh: coords[3] }, multi });
+                } else {
+                  finish({ cancelled: true });
+                }
+              }
+            });
+            win.webContents.on('before-input-event', (event, input) => {
+              if (input.type === 'keyDown' && input.key === 'Escape') {
+                event.preventDefault();
+                finish({ cancelled: true });
+              }
+            });
+            win.on('closed', () => finish({ cancelled: true }));
+            win.once('ready-to-show', () => {
+              if (settled || win.isDestroyed()) return;
+              win.setBounds(cap.display.bounds);
+              try {
+                win.webContents.setZoomFactor(1);
+              } catch {
+                // ignore
+              }
+              win.setAlwaysOnTop(true, 'screen-saver');
+              win.show();
+              if (cap.display.id === cursorDisplay.id) win.focus();
+            });
+            void win.loadFile(htmlPath);
+          });
+        });
+      } finally {
+        for (const w of roundOverlays) {
+          activeOverlays.delete(w);
+          if (!w.isDestroyed()) w.destroy();
+        }
+      }
+
+      if (!chosen || chosen.cancelled || !chosen.cap || !chosen.rect) {
+        return { cancelled: true };
+      }
+
+      const { cap, rect } = chosen;
+      const sz = cap.thumb.getSize();
+      const cx = Math.max(0, Math.min(sz.width - 1, Math.round(rect.fx * sz.width)));
+      const cy = Math.max(0, Math.min(sz.height - 1, Math.round(rect.fy * sz.height)));
+      const cw = Math.max(1, Math.min(sz.width - cx, Math.round(rect.fw * sz.width)));
+      const ch = Math.max(1, Math.min(sz.height - cy, Math.round(rect.fh * sz.height)));
+
+      let cropped = cap.thumb.crop({ x: cx, y: cy, width: cw, height: ch });
+      let pngBuf = cropped.toPNG();
+      // κρατάμε το PNG κάτω από το όριο των 8 MB του /api/book/snip-import ακόμη και σε 4K πλήρη οθόνη
+      if (pngBuf.length > 6 * 1024 * 1024) {
+        const csz = cropped.getSize();
+        if (csz.width > 2200) {
+          cropped = cropped.resize({ width: 2200 });
+          pngBuf = cropped.toPNG();
+        }
+      }
+      const finalSz = cropped.getSize();
+      const dpi = Math.round(Math.min(300, Math.max(140, 144 * (cap.display.scaleFactor || 1))));
+      return {
+        item: { png: pngBuf.toString('base64'), width: finalSz.width, height: finalSz.height, dpi },
+        multi: Boolean(chosen.multi),
+      };
+    };
+
+    const askBarAction = async (total, max, batchCount) => {
+      if (!barWin || barWin.isDestroyed()) {
+        const barW = 490;
+        const barH = 52;
+        const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        const wa = cursorDisplay.workArea;
+        const bx = Math.round(wa.x + (wa.width - barW) / 2);
+        const by = wa.y + 14;
+        const barHtml = path.join(tmpDir, 'snip-bar.html');
+        fs.writeFileSync(barHtml, buildSnipBarHtml(lang, total, max, batchCount), 'utf8');
+
+        barWin = new BrowserWindow({
+          x: bx,
+          y: by,
+          width: barW,
+          height: barH,
+          show: false,
+          frame: false,
+          resizable: false,
+          movable: true,
+          minimizable: false,
+          maximizable: false,
+          skipTaskbar: true,
+          alwaysOnTop: true,
+          hasShadow: true,
+          acceptFirstMouse: true,
+          backgroundColor: '#0f172a',
+          webPreferences: {
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            partition,
+          },
+        });
+        barWin.__ruruOverlay = true;
+        await new Promise((resolve) => {
+          let done = false;
+          const ok = () => {
+            if (done) return;
+            done = true;
+            resolve();
+          };
+          barWin.once('ready-to-show', ok);
+          barWin.webContents.once('did-finish-load', ok);
+          barWin.once('closed', ok);
+          void barWin.loadFile(barHtml);
+        });
+        if (barWin.isDestroyed()) return 'cancel';
+        try {
+          barWin.webContents.setZoomFactor(1);
+          barWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          await barWin.webContents.executeJavaScript(`window.__updateBar(${total}, ${max}, ${batchCount})`);
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!barWin || barWin.isDestroyed()) return 'cancel';
+      barWin.setAlwaysOnTop(true, 'screen-saver');
+      barWin.showInactive();
+
+      return await new Promise((resolve) => {
+        let settled = false;
+        const win = barWin;
+        const done = (act) => {
+          if (settled) return;
+          settled = true;
+          if (!win.isDestroyed()) {
+            win.off('page-title-updated', onTitle);
+            win.off('closed', onClosed);
+          }
+          resolve(act);
+        };
+        const onTitle = (event, title) => {
+          event.preventDefault();
+          if (!title.startsWith('ruru-snipbar:')) return;
+          const act = title.split(':')[1];
+          if (act === 'next' || act === 'done' || act === 'undo' || act === 'cancel') done(act);
+        };
+        const onClosed = () => done('cancel');
+        win.on('page-title-updated', onTitle);
+        win.on('closed', onClosed);
+      });
+    };
+
+    const collected = [];
+    let round = 0;
+    let inBar = waitFirst;
+
+    if (!inBar) {
+      const remaining = maxSnips - existingCount;
+      const first = await captureOverlayOnce(round++, { canMulti: remaining > 1, multiLocked: false });
+      if (first.error) {
+        reply({ type: 'host-reply', id, snip: { error: first.error } });
+        return;
+      }
+      if (first.cancelled || !first.item) {
+        reply({ type: 'host-reply', id, snip: { cancelled: true } });
+        return;
+      }
+      collected.push(first.item);
+      if (!first.multi || existingCount + collected.length >= maxSnips) {
+        finishReply(collected);
+        return;
+      }
+      inBar = true;
+    }
+
+    while (inBar) {
+      const total = existingCount + collected.length;
+      const action = await askBarAction(total, maxSnips, collected.length);
+      if (action === 'cancel') {
+        reply({ type: 'host-reply', id, snip: { cancelled: true } });
+        return;
+      }
+      if (action === 'undo') {
+        if (collected.length > 0) collected.pop();
+        continue;
+      }
+      if (action === 'done') {
+        finishReply(collected);
+        return;
+      }
+      if (action === 'next') {
+        if (existingCount + collected.length >= maxSnips) continue;
+        if (barWin && !barWin.isDestroyed()) barWin.hide();
+        await delay(170);
+        const nextNum = existingCount + collected.length + 1;
+        const stepLabel = lang === 'el' ? `Απόκομμα ${nextNum}/${maxSnips}` : `Snip ${nextNum}/${maxSnips}`;
+        const next = await captureOverlayOnce(round++, { canMulti: false, multiLocked: true, stepLabel });
+        if (next.error) {
+          if (collected.length > 0) finishReply(collected);
+          else reply({ type: 'host-reply', id, snip: { error: next.error } });
+          return;
+        }
+        if (!next.cancelled && next.item) {
+          collected.push(next.item);
+          if (existingCount + collected.length >= maxSnips) {
+            finishReply(collected);
+            return;
+          }
+        }
+      }
+    }
+  } catch (err) {
+    logElectronError('electron:screen-snip', err instanceof Error ? err.stack || err.message : String(err));
+    reply({ type: 'host-reply', id, snip: { error: 'capture-failed' } });
+  } finally {
+    for (const w of activeOverlays) {
+      if (!w.isDestroyed()) w.destroy();
+    }
+    if (barWin && !barWin.isDestroyed()) barWin.destroy();
+    if (tmpDir) {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    for (const w of hiddenWins) {
+      if (!w.isDestroyed()) w.show();
+    }
+    if (focusedBefore && !focusedBefore.isDestroyed()) {
+      if (focusedBefore.isMinimized()) focusedBefore.restore();
+      focusedBefore.focus();
+    }
+    snipInProgress = false;
+  }
 }
 
 let pdfPrintSessionReady = false;
@@ -262,7 +1009,7 @@ function runUpdate(file, args) {
   if (!/^Ruru-Chess-Setup-\d+\.\d+\.\d+\.exe$/.test(path.basename(file)) || !fs.existsSync(file)) return;
   const flags = (Array.isArray(args) ? args : []).filter((a) => a === '/SILENT' || a === '/CLOSEAPPLICATIONS');
   pendingUpdate = { file, flags };
-  const wins = BrowserWindow.getAllWindows();
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay);
   const main = wins.find((w) => !w.webContents.getURL().includes('#open=')) || wins[0];
   const others = wins.filter((w) => w !== main);
   const closeMain = () => {
@@ -450,11 +1197,19 @@ async function stopServer() {
   const clean = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve(false), 1500))]);
   if (!clean && child.exitCode === null) {
     try {
-      child.kill();
+      child.kill('SIGTERM');
     } catch {
       // ήδη τερματισμένο
     }
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    const afterTerm = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve(false), 1000))]);
+    if (!afterTerm && child.exitCode === null) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ήδη τερματισμένο
+      }
+      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 500))]);
+    }
   }
   serverProc = null;
 }
@@ -525,6 +1280,8 @@ function attachNavigationGuards(wc) {
   wc.on('did-create-window', (childWin) => {
     applyTaskbarDetails(childWin);
     attachNavigationGuards(childWin.webContents);
+    attachZoomAndCrashHooks(childWin.webContents);
+    applyZoomToWindow(childWin);
   });
 
   wc.on('will-navigate', (event, url) => {
@@ -541,13 +1298,15 @@ function createWindow(targetUrl, opts = {}) {
   const height = Math.max(300, Number(opts.size && opts.size.h) || 920);
   const pos = opts.pos && Number.isFinite(opts.pos.x) && Number.isFinite(opts.pos.y) ? { x: Math.round(opts.pos.x), y: Math.round(opts.pos.y) } : {};
 
+  const isLinux = process.platform === 'linux';
   const win = new BrowserWindow({
     width,
     height,
     ...pos,
     title: APP_TITLE,
     icon: hasIcon() ? ICON_PATH : undefined,
-    show: false,
+    // Linux Wayland / COSMIC: ένα κρυφό παράθυρο (show: false) συχνά δεν παίρνει frame callback και δεν εκπέμπει ready-to-show
+    show: isLinux,
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
@@ -562,6 +1321,7 @@ function createWindow(targetUrl, opts = {}) {
   const wcId = wc.id;
 
   attachNavigationGuards(wc);
+  attachZoomAndCrashHooks(wc);
 
   // Ασφαλές κλείσιμο με μη αποθηκευμένες αλλαγές:
   // Το Electron κρατά αυτόματα το παράθυρο ανοιχτό χωρίς μήνυμα browser όταν η σελίδα ακυρώσει το beforeunload,
@@ -575,12 +1335,28 @@ function createWindow(targetUrl, opts = {}) {
     if (stuck) event.preventDefault();
   });
 
-  win.once('ready-to-show', () => {
-    if (opts.maximized) win.maximize();
-    win.show();
-  });
+  let revealed = false;
+  const reveal = () => {
+    if (revealed || win.isDestroyed()) return;
+    revealed = true;
+    clearTimeout(revealTimer);
+    applyZoomToWindow(win);
+    if (isLinux) {
+      // Linux/Wayland: πάντα show() πριν το maximize(), και focus() για να έρθει μπροστά
+      if (!win.isVisible()) win.show();
+      if (opts.maximized && !win.isMaximized()) win.maximize();
+      win.focus();
+    } else {
+      if (opts.maximized) win.maximize();
+      win.show();
+    }
+  };
+  const revealTimer = setTimeout(reveal, isLinux ? 400 : 1500);
+  win.once('ready-to-show', reveal);
+  wc.once('did-finish-load', reveal);
 
   win.on('closed', () => {
+    clearTimeout(revealTimer);
     lastPrevent.delete(wcId);
     askedAt.delete(wcId);
   });
@@ -591,10 +1367,11 @@ function createWindow(targetUrl, opts = {}) {
 
 /** Το κύριο παράθυρο (όχι παρτίδας) μπροστά· αν δεν υπάρχει κανένα, ένα καινούργιο (όταν ο server είναι έτοιμος). */
 function focusMainWindow() {
-  const wins = BrowserWindow.getAllWindows();
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay);
   const mainWin = wins.find((w) => !w.webContents.getURL().includes('#open=')) || wins[0];
   if (mainWin) {
     if (mainWin.isMinimized()) mainWin.restore();
+    if (!mainWin.isVisible()) mainWin.show();
     mainWin.focus();
   } else if (serverUrl) {
     createWindow(serverUrl, { maximized: true });
@@ -621,7 +1398,12 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault();
   quitting = true;
-  void stopServer().finally(() => app.quit());
+  void stopServer().finally(() => {
+    app.quit();
+    if (!pendingUpdate) {
+      setTimeout(() => app.exit(0), 2000).unref();
+    }
+  });
 });
 
 // Ενημέρωση με ένα κουμπί (runUpdate): τα παράθυρα έκλεισαν και ο server σταμάτησε, άρα τώρα ο εγκαταστάτης. Σιωπηλά

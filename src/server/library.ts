@@ -563,7 +563,7 @@ export class Library {
     return job;
   }
 
-  startIndexJob(id: string): Job {
+  startIndexJob(id: string, maxPly?: number): Job {
     const e = this.find(id);
     const existing = this.busy(id);
     if (existing) return existing;
@@ -574,6 +574,7 @@ export class Library {
       h.index = null;
       try {
         await rebuildIndex(h.db, baseOf(e.file), {
+          maxPly,
           signal: job.abort.signal,
           onProgress: (p) => {
             job.progress = p;

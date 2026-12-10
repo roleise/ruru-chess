@@ -12,6 +12,7 @@ import { Worker } from 'node:worker_threads';
 import type { Readable } from 'node:stream';
 import sevenBin from '7zip-bin';
 import { GameDatabase } from './store.ts';
+import { autoMaxPly } from '../../core/indexDepth.ts';
 import { IndexBuilder, createGameInfo, growGameInfo, type GameInfo } from './posindex.ts';
 import type { BatchResult } from './importWorker.ts';
 import { CbhDatabase } from '../formats/cbh.ts';
@@ -211,12 +212,7 @@ function lastGameStart(buf: Buffer, end: number): number {
   return -1;
 }
 
-export function autoMaxPly(estimatedGames: number): number {
-  if (estimatedGames > 3_000_000) return 24;
-  if (estimatedGames > 1_000_000) return 40;
-  if (estimatedGames > 300_000) return 80;
-  return 400;
-}
+export { autoMaxPly };
 
 interface Sink {
   db: GameDatabase;

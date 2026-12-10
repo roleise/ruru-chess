@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Router } from '../src/server/http.ts';
 import { registerWindowHost } from '../src/server/api.ts';
-import { askHost, resolveHostReply, setWindowDelegate, showItem, type FileDialogRequest, type HostMessage } from '../src/server/window.ts';
+import { askHost, askHostScreenSnip, hasHostCap, normalizeZoomFactor, resolveHostReply, resolveHostSnipReply, setHostZoom, setWindowDelegate, showItem, type FileDialogRequest, type HostMessage, type ScreenSnipRequest } from '../src/server/window.ts';
 
 delete process.env.RURU_ELECTRON;
 
@@ -25,6 +25,8 @@ describe('μέσω delegate (χωρίς HTTP)', () => {
   it('χωρίς host: null / false (ο διάλογος του λειτουργικού)', () => {
     expect(askHost(REQ)).toBeNull();
     expect(showItem('/home/u/a.pgn')).toBe(false);
+    expect(setHostZoom(1.25)).toBe(false);
+    expect(hasHostCap('set-zoom')).toBe(false);
   });
 
   it('host χωρίς δηλωμένες δυνατότητες (παλιό Electron): null / false, και δεν του στέλνεται τίποτα', () => {
@@ -32,7 +34,24 @@ describe('μέσω delegate (χωρίς HTTP)', () => {
     detach = setWindowDelegate((m) => (got.push(m), true));
     expect(askHost(REQ)).toBeNull();
     expect(showItem('/home/u/a.pgn')).toBe(false);
+    expect(setHostZoom(1.25)).toBe(false);
     expect(got).toEqual([]);
+  });
+
+  it('setHostZoom & normalizeZoomFactor', () => {
+    expect(normalizeZoomFactor(undefined)).toBe(1);
+    expect(normalizeZoomFactor(125)).toBe(1.25);
+    expect(normalizeZoomFactor(50)).toBe(0.8);
+    expect(normalizeZoomFactor(250)).toBe(1.6);
+    const got: HostMessage[] = [];
+    detach = setWindowDelegate((m) => (got.push(m), true), ['set-zoom']);
+    expect(hasHostCap('set-zoom')).toBe(true);
+    expect(setHostZoom(1.4)).toBe(true);
+    expect(setHostZoom(2.5)).toBe(true);
+    expect(got).toEqual([
+      { type: 'set-zoom', factor: 1.4 },
+      { type: 'set-zoom', factor: 1.6 },
+    ]);
   });
 
   it('host με δυνατότητες: ο διάλογος πάει σε αυτόν και η απάντηση λύνει το αίτημα (μία φορά)', async () => {
@@ -73,6 +92,48 @@ describe('μέσω delegate (χωρίς HTTP)', () => {
     expect(resolveHostReply((sent[0] as FileDialogRequest).id, [])).toBe(false);
     expect(showItem('/a.pgn')).toBe(false);
   });
+
+  it('screen-snip μέσω delegate: απάντηση, σφάλμα, ακύρωση και αποσύνδεση', async () => {
+    expect(askHostScreenSnip('el')).toBeNull();
+    const got: HostMessage[] = [];
+    detach = setWindowDelegate((m) => (got.push(m), true), ['screen-snip']);
+    expect(hasHostCap('screen-snip')).toBe(true);
+    const p = askHostScreenSnip('el')!;
+    const req = got[0] as ScreenSnipRequest;
+    expect(req).toEqual({ type: 'screen-snip', id: expect.any(String), lang: 'el' });
+    expect(resolveHostSnipReply(req.id, { png: '' })).toBe(false);
+    expect(resolveHostSnipReply(req.id, { png: 'iVBORw0KGgo=', width: 320, height: 240, dpi: 180 })).toBe(true);
+    await expect(p).resolves.toEqual({ png: 'iVBORw0KGgo=', width: 320, height: 240, dpi: 180 });
+    expect(resolveHostSnipReply(req.id, { cancelled: true })).toBe(false);
+
+    const p2 = askHostScreenSnip('en')!;
+    detach();
+    detach = null;
+    await expect(p2).resolves.toEqual({ cancelled: true });
+  });
+
+  it('screen-snip πολλαπλών σελίδων: waitFirst/existingCount/maxSnips και απάντηση snips[]', async () => {
+    const got: HostMessage[] = [];
+    detach = setWindowDelegate((m) => (got.push(m), true), ['screen-snip']);
+    const p = askHostScreenSnip('el', { waitFirst: true, existingCount: 1, maxSnips: 8 })!;
+    const req = got[0] as ScreenSnipRequest;
+    expect(req).toEqual({ type: 'screen-snip', id: expect.any(String), lang: 'el', waitFirst: true, existingCount: 1, maxSnips: 8 });
+    expect(resolveHostSnipReply(req.id, { snips: [] })).toBe(false);
+    expect(
+      resolveHostSnipReply(req.id, {
+        snips: [
+          { png: 'AAA=', width: 300, height: 200, dpi: 144 },
+          { png: 'BBB=', width: 320, height: 240, dpi: 180 },
+        ],
+      }),
+    ).toBe(true);
+    await expect(p).resolves.toEqual({
+      snips: [
+        { png: 'AAA=', width: 300, height: 200, dpi: 144 },
+        { png: 'BBB=', width: 320, height: 240, dpi: 180 },
+      ],
+    });
+  });
 });
 
 describe('μέσω IPC (το Electron ξεκίνησε τον server)', () => {
@@ -84,7 +145,7 @@ describe('μέσω IPC (το Electron ξεκίνησε τον server)', () => {
   beforeAll(() => {
     process.env.RURU_ELECTRON = '1';
     // μόνο τα δικά μας μηνύματα κρατιούνται· ό,τι άλλο (το κανάλι του ίδιου του vitest) περνά κανονικά
-    const ours = (m: unknown) => ['file-dialog', 'show-item'].includes((m as { type?: string } | null)?.type ?? '');
+    const ours = (m: unknown) => ['file-dialog', 'show-item', 'set-zoom', 'screen-snip'].includes((m as { type?: string } | null)?.type ?? '');
     process.send = vi.fn((m: unknown, ...rest: unknown[]) => (ours(m) ? (sent.push(m), true) : (saved.send as (...a: unknown[]) => boolean).call(process, m, ...rest))) as unknown as typeof process.send;
     Object.defineProperty(process, 'connected', { value: true, configurable: true, writable: true });
   });
@@ -124,9 +185,19 @@ describe('μέσω IPC (το Electron ξεκίνησε τον server)', () => {
     expect(process.listeners('disconnect')).toEqual(discBefore);
   });
 
-  it('«Εμφάνιση στον φάκελο» με IPC', () => {
+  it('«Εμφάνιση στον φάκελο», zoom και screen-snip με IPC', async () => {
     expect(showItem('/home/u/a.pgn')).toBe(true);
     expect(sent.at(-1)).toEqual({ type: 'show-item', path: '/home/u/a.pgn' });
+    expect(hasHostCap('set-zoom')).toBe(true);
+    expect(setHostZoom(1.25)).toBe(true);
+    expect(sent.at(-1)).toEqual({ type: 'set-zoom', factor: 1.25 });
+
+    const msgBefore = process.listeners('message');
+    const snipPromise = askHostScreenSnip('en')!;
+    const req = sent.at(-1) as ScreenSnipRequest;
+    expect(req).toEqual({ type: 'screen-snip', id: expect.any(String), lang: 'en' });
+    added('message', msgBefore)[0]({ type: 'host-reply', id: req.id, snip: { png: 'AAAA', width: 200, height: 200, dpi: 144 } });
+    await expect(snipPromise).resolves.toEqual({ png: 'AAAA', width: 200, height: 200, dpi: 144 });
   });
 });
 
@@ -221,5 +292,57 @@ describe('μέσω HTTP: /api/window/host και /api/window/host/reply', () => 
     host.close();
     await expect(answer).resolves.toEqual([]);
     expect(await reply({ id: msg.id, paths: ['/x'] })).toBe(400);
+  });
+
+  it('HTTP /api/window/caps & /api/window/screen-snip', async () => {
+    const capsNoHost = (await fetch(`${base}/api/window/caps`).then((r) => r.json())) as { caps: string[] };
+    expect(capsNoHost.caps).toEqual([]);
+    const noHostRes = await fetch(`${base}/api/window/screen-snip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: 'el' }),
+    });
+    expect(noHostRes.status).toBe(501);
+
+    const host = await connectHost({ 'X-KnightBase': 'electron', 'X-Ruru-Host-Caps': 'screen-snip, set-zoom' });
+    const capsWithHost = (await fetch(`${base}/api/window/caps`).then((r) => r.json())) as { caps: string[] };
+    expect(capsWithHost.caps).toEqual(['set-zoom', 'screen-snip']);
+
+    const reqPromise = fetch(`${base}/api/window/screen-snip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: 'el' }),
+    }).then((r) => r.json());
+    const msg = (await host.next()) as ScreenSnipRequest;
+    expect(msg.type).toBe('screen-snip');
+    expect(msg.lang).toBe('el');
+    expect(await reply({ id: msg.id, snip: { png: 'iVBORw0KGgo=', width: 400, height: 400, dpi: 144 } })).toBe(200);
+    await expect(reqPromise).resolves.toEqual({ png: 'iVBORw0KGgo=', width: 400, height: 400, dpi: 144 });
+
+    const multiPromise = fetch(`${base}/api/window/screen-snip`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: 'el', waitFirst: true, existingCount: 2, maxSnips: 8 }),
+    }).then((r) => r.json());
+    const multiMsg = (await host.next()) as ScreenSnipRequest;
+    expect(multiMsg).toEqual({ type: 'screen-snip', id: expect.any(String), lang: 'el', waitFirst: true, existingCount: 2, maxSnips: 8 });
+    expect(
+      await reply({
+        id: multiMsg.id,
+        snip: {
+          snips: [
+            { png: 'P1==', width: 500, height: 300, dpi: 144 },
+            { png: 'P2==', width: 500, height: 320, dpi: 144 },
+          ],
+        },
+      }),
+    ).toBe(200);
+    await expect(multiPromise).resolves.toEqual({
+      snips: [
+        { png: 'P1==', width: 500, height: 300, dpi: 144 },
+        { png: 'P2==', width: 500, height: 320, dpi: 144 },
+      ],
+    });
+    host.close();
   });
 });

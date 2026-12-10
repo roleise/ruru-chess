@@ -630,6 +630,7 @@ export default [
     slug: 'chess-opponent-preparation',
     img: 'prep',
     homeSection: 'study',
+    demoUrl: 'https://youtu.be/kjeWCzy4kdY',
     en: {
       navLabel: 'Chess Opponent Preparation',
       title: 'Free Chess Opponent Preparation (FIDE, Lichess & Chess.com) | Ruru Chess',
@@ -1699,6 +1700,7 @@ export default [
     slug: 'otb-chess-tournaments',
     img: 'otb',
     homeSection: 'study',
+    demoUrl: 'https://youtu.be/kjeWCzy4kdY',
     en: {
       navLabel: 'OTB Chess Tournament Finder',
       title: 'OTB Chess Tournament Finder (Europe): Entry Fees, Offers & Calendar | Ruru Chess',

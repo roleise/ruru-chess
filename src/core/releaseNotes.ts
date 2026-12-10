@@ -40,6 +40,185 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+  "version": "4.1.0",
+  "date": {
+    "el": "Δεκέμβριος 2026",
+    "en": "December 2026"
+  },
+  "headline": {
+    "el": "Ruru Chess 4.1: Screen Snip, UI Zoom και βάθος ευρετηρίου",
+    "en": "Ruru Chess 4.1: Screen Snip, UI Zoom and Index Depth"
+  },
+  "subtitle": {
+    "el": "Αποκόμματα οθόνης με έως 8 εικόνες, ανανεωμένες Ρυθμίσεις και επιλογή βάθους ευρετηρίου θέσεων.",
+    "en": "Capture up to eight screen images, customize the interface and choose position index depth."
+  },
+  "devNote": [
+    {
+      "el": "Γεια σε όλους! Πήρα πάρα πολύ feedback τις τελευταίες μέρες, οπότε αποφάσισα να διορθώσω αρκετά πράγματα και να προσθέσω νέες λειτουργίες που κάνουν την εμπειρία σας ακόμα καλύτερη. Σε αυτή την ενημέρωση θα βρείτε το νέο παγκόσμιο Screen Snip (με αιωρούμενη μπάρα για πολλές σελίδες), ανανεωμένες Ρυθμίσεις οργανωμένες σε καθαρές κατηγορίες, UI Zoom και μορφοποίηση παρτιτούρας, επιλογή ορατών καρτελών, ξεχωριστές ρυθμίσεις παραθύρων για βάσεις και παρτίδες, επιλογή βάθους ευρετηρίου θέσεων και διορθώσεις για Linux Wayland/COSMIC.",
+      "en": "Hello all! I got a lot of feedback in the last few days, so I decided to fix a few things and add some new features that make your experience better. In this update you get the new Global Screen Snip (with a floating multi-page bar so you can scroll between pages), reorganized Settings split into clear categories, UI Zoom and custom notation styling, cleaner top tabs, separate window settings for databases and games, a position index depth selector, and Linux Wayland/COSMIC fixes."
+    }
+  ],
+  "highlights": [
+    {
+      "icon": "db",
+      "title": {
+        "el": "Παγκόσμιο Screen Snip (πολλές σελίδες)",
+        "en": "Global Screen Snip (multi-page)"
+      },
+      "desc": {
+        "el": "Κόψε διαγράμματα ή κινήσεις από browser, YouTube, Lichess, Chess.com, Kindle ή PDF, με μικρή αιωρούμενη μπάρα για scroll σε έως 8 σελίδες.",
+        "en": "Capture diagrams or moves from your browser, YouTube, Lichess, Chess.com, Kindle, or any PDF, with a floating mini-bar to scroll across up to 8 pages."
+      }
+    },
+    {
+      "icon": "app",
+      "title": {
+        "el": "UI Zoom, Παρτιτούρα & Καθαρές Καρτέλες",
+        "en": "UI Zoom, Notation Styling & Cleaner Tabs"
+      },
+      "desc": {
+        "el": "Κλίμακα 90% έως 150% (Ctrl/Cmd + / - / 0), γραμματοσειρά/χρώμα σχολίων, επιλογή ορατών καρτελών και ξεχωριστή ρύθμιση παραθύρων για βάσεις vs παρτίδες.",
+        "en": "90% to 150% interface scaling (Ctrl/Cmd + / - / 0), custom comment font/size/color, top tab visibility controls, and separate window settings for databases vs games."
+      }
+    },
+    {
+      "icon": "db",
+      "title": {
+        "el": "Βάθος Ευρετηρίου Θέσεων & Linux Fixes",
+        "en": "Position Index Depth & Linux Fixes"
+      },
+      "desc": {
+        "el": "Επιλογή βάθους ευρετηρίου ανά βάση (έως ολόκληρη παρτίδα) με εκτίμηση χώρου δίσκου, συν ομαλό άνοιγμα και καθαρό κλείσιμο παραθύρων σε Linux Wayland/COSMIC.",
+        "en": "Choose position index depth per database (up to full games) with a live disk size estimate, plus smooth window opening and clean shutdown on Linux Wayland/COSMIC."
+      }
+    }
+  ],
+  "sections": [
+    {
+      "category": "db",
+      "title": {
+        "el": "Αποκόμματα οθόνης",
+        "en": "Screen Capture"
+      },
+      "items": [
+        {
+          "kind": "new",
+          "title": {
+            "el": "Παγκόσμιο απόκομμα οθόνης (Screen Snip) με πολλαπλές σελίδες",
+            "en": "Global Desktop Screen Snip with multi-page bar"
+          },
+          "desc": {
+            "el": "Κόψε διαγράμματα ή κινήσεις από οπουδήποτε στην οθόνη. Η αιωρούμενη μπάρα συλλέγει έως 8 αποκόμματα και τα στέλνει στον υπάρχοντα αναγνώστη.",
+            "en": "Capture diagrams or move lists from anywhere on screen. The floating bar collects up to eight images and sends them to the existing reader."
+          }
+        }
+      ]
+    },
+    {
+      "category": "db",
+      "title": {
+        "el": "Βάσεις Δεδομένων & Αναφορά",
+        "en": "Databases & Reference"
+      },
+      "items": [
+        {
+          "kind": "new",
+          "fromUsers": true,
+          "title": {
+            "el": "Επιλογή βάθους ευρετηρίου θέσεων (12 έως ολόκληρη παρτίδα)",
+            "en": "Position index depth selector (12 moves to full game)"
+          },
+          "desc": {
+            "el": "Ρύθμισε πόσες κινήσεις ευρετηριάζει κάθε βάση (12, 20, 30, 40, 60 κινήσεις ή ολόκληρη παρτίδα) με ζωντανή εκτίμηση μεγέθους δίσκου, από το κουμπί «Ευρετήριο» στη βάση, το δεξί κλικ στη Βιβλιοθήκη ή απευθείας από την καρτέλα «Αναφορά».",
+            "en": "Choose how deep each database position index goes (12, 20, 30, 40, 60 moves, or whole game) with a live disk size estimate, directly from the Index button in a database, right-click in Library, or the Reference tab header."
+          }
+        },
+        {
+          "kind": "fix",
+          "fromUsers": true,
+          "title": {
+            "el": "Διόρθωση ενικού/πληθυντικού («1 παρτίδα» / «1 game»)",
+            "en": "Singular/plural game count fix (\"1 game\")"
+          },
+          "desc": {
+            "el": "Σωστή εμφάνιση του μετρητή όταν μια βάση ή αναζήτηση έχει ακριβώς 1 παρτίδα.",
+            "en": "Displays \"1 game\" cleanly instead of \"1 games\" when a database or search result has a single game."
+          }
+        }
+      ]
+    },
+    {
+      "category": "app",
+      "title": {
+        "el": "Εμφάνιση, Προσβασιμότητα & Πλατφόρμες",
+        "en": "UI, Accessibility & Platforms"
+      },
+      "items": [
+        {
+          "kind": "improved",
+          "title": {
+            "el": "Ανανεωμένες Ρυθμίσεις σε καθαρές κατηγορίες",
+            "en": "Reorganized Settings with clear categories"
+          },
+          "desc": {
+            "el": "Οι Ρυθμίσεις χωρίστηκαν σε 9 ξεκάθαρες ενότητες με πλευρικό μενού γρήγορης πλοήγησης (Εμφάνιση & Γλώσσα, Παρτιτούρα, Σκακιέρα, Παράθυρα & Καρτέλες, Ήχος, Βάσεις & Online, Μηχανές, Σύστημα, Σχετικά) και διορθώθηκε η ευθυγράμμιση των checkboxes και της διάταξης.",
+            "en": "Settings are now organized into 9 clear sections with a quick-jump sidebar (Appearance & Language, Notation, Board, Windows & Tabs, Sound, Databases & Online, Engines, System, About), alongside balanced 2-column layout and checkbox sizing fixes."
+          }
+        },
+        {
+          "kind": "new",
+          "fromUsers": true,
+          "title": {
+            "el": "UI Zoom (90% έως 150%) & Συντομεύσεις",
+            "en": "UI Zoom (90% to 150%) & Shortcuts"
+          },
+          "desc": {
+            "el": "Μεγέθυνε ή μίκρυνε όλη τη διεπαφή από τις Ρυθμίσεις ή άμεσα με Ctrl/Cmd + / - / 0 για πιο άνετη ανάγνωση.",
+            "en": "Scale the entire interface from Settings or on the fly with Ctrl/Cmd + / - / 0 for easier reading."
+          }
+        },
+        {
+          "kind": "new",
+          "fromUsers": true,
+          "title": {
+            "el": "Μορφοποίηση σχολίων παρτιτούρας",
+            "en": "Notation & comment styling"
+          },
+          "desc": {
+            "el": "Επιλογή γραμματοσειράς, μεγέθους και χρώματος για τα σχόλια στην παρτιτούρα μέσα από τις Ρυθμίσεις.",
+            "en": "Customize the font family, size, and color of move comments in Settings."
+          }
+        },
+        {
+          "kind": "new",
+          "fromUsers": true,
+          "title": {
+            "el": "Επιλογή ορατών καρτελών & Ξεχωριστές ρυθμίσεις παραθύρων",
+            "en": "Top tab visibility & Split window settings"
+          },
+          "desc": {
+            "el": "Κρύψε όποιες μόνιμες καρτέλες της πάνω γραμμής δεν χρησιμοποιείς (τα Patch Notes εξακολουθούν να εμφανίζονται 1 φορά σε κάθε νέα ενημέρωση με κουμπί κλεισίματος), και διάλεξε ξεχωριστά αν οι βάσεις και οι παρτίδες ανοίγουν σε καρτέλες ή νέο παράθυρο.",
+            "en": "Hide unused permanent tabs from the top bar (Patch Notes still show once after each update with a quick close button), and choose separately whether databases and games open in tabs or new windows."
+          }
+        },
+        {
+          "kind": "fix",
+          "fromUsers": true,
+          "title": {
+            "el": "Διορθώσεις Linux Wayland/COSMIC & διαγνωστικά Windows",
+            "en": "Linux Wayland/COSMIC fixes & Windows diagnostics"
+          },
+          "desc": {
+            "el": "Τα νέα παράθυρα στο Linux (Fedora COSMIC / Wayland) εμφανίζονται αμέσως χωρίς να μένουν κρυμμένα και η εφαρμογή κλείνει καθαρά χωρίς διεργασίες στο παρασκήνιο. Προστέθηκε επίσης καταγραφή σφαλμάτων (errors.log) και επιλογή απενεργοποίησης GPU στις Ρυθμίσεις.",
+            "en": "New windows on Linux (Fedora COSMIC / Wayland) now show immediately instead of staying hidden, and the app shuts down cleanly with no background processes left behind. Added crash logging (errors.log) and a Disable GPU acceleration toggle in Settings."
+          }
+        }
+      ]
+    }
+  ]
+},
+  {
     version: '4.0.0',
     date: { el: 'Δεκέμβριος 2026', en: 'December 2026' },
     headline: {
