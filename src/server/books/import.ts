@@ -483,9 +483,25 @@ export function registerBooks(r: Router, lib: Library): void {
       // `pictures: true` (ώστε κανονικές παρτίδες από κίνηση 1 με ενδιάμεσα διαγράμματα να μη σπάνε στο 1ο πέρασμα).
       // Αν το 2ο πέρασμα βγάλει παρτίδες με κινήσεις, κρατάμε εκείνες· αλλιώς τις θέσεις των διαγραμμάτων.
       // Πλέον ο έλεγχος γίνεται πάντα και τα ανεξάρτητα αποσπάσματα συγχωνεύονται χωρίς να χάνεται η ψηφιακή παρτίδα.
-      const again = await readPdfBook(pdf, { range:[from,to],signal:abort.signal,onPage,pictures:true,captionOcr:true,onOcr:(done,total)=>emit('ocr',done,total) });
+      let again = await readPdfBook(pdf, { range:[from,to],signal:abort.signal,onPage,pictures:true,captionOcr:true,onOcr:(done,total)=>emit('ocr',done,total) });
       if(abort.signal.aborted)return {cancelled:true,games:[]};
-      const recovered = parseWithBoards(again.paragraphs,again.boards,{title,author:book.author,shapes:false});
+      let recovered = parseWithBoards(again.paragraphs,again.boards,{title,author:book.author,shapes:false});
+      let ocrReader:'native'|'paddle'|'paddle-en'='native';
+      if(again.ocrPages&&(recovered.stats.unplaced>1||(recovered.stats.unplaced>0&&recovered.stats.moves<4))&&findPpocr()){
+        const words=again.paragraphs.map(p=>p.text).join(' ');
+        const en=(words.match(/\b(?:the|white|black|with|this|that|was|were|would)\b/gi)??[]).length;
+        const de=(words.match(/\b(?:der|die|das|weiß|schwarz|ist|und|auch|den|mit)\b/gi)??[]).length;
+        const readers=[{pack:findPpocr()!,name:'paddle' as const},...(en>=5&&en>de*2&&findPpocr('english')?[{pack:findPpocr('english')!,name:'paddle-en' as const}]:[])];
+        for(const reader of readers){
+          const fallback=await readPdfBook(pdf,{range:[from,to],signal:abort.signal,onPage,pictures:true,captionOcr:true,ocrEngine:'paddle',ppocr:reader.pack,onOcr:(done,total)=>emit('ocr',done,total)});
+          if(abort.signal.aborted)return {cancelled:true,games:[]};
+          const candidate=parseWithBoards(fallback.paragraphs,fallback.boards,{title,author:book.author,shapes:false});
+          const ratio=(r:typeof recovered)=>r.stats.moves/Math.max(1,r.stats.moves+r.stats.unplaced);
+          if((ratio(candidate)>ratio(recovered)+.05&&candidate.stats.moves>=recovered.stats.moves*.7)||(candidate.stats.moves>recovered.stats.moves*1.1&&ratio(candidate)>=ratio(recovered)-.02)||(candidate.verified>recovered.verified&&candidate.stats.moves>=3&&ratio(candidate)>=ratio(recovered)-.15)){
+            again=fallback;recovered=candidate;ocrReader=reader.name;
+          }
+        }
+      }
       const merged = mergeStudyGames(res.games,recovered.games);
       const uniqueWarnings = new Map([...res.warnings,...recovered.warnings,...(again.warnings??[])].map(w=>[w.page+'\0'+w.text,w]));
       res = {...recovered,games:merged.games,warnings:[...uniqueWarnings.values()],stats:studyStats(merged.games,recovered.stats)};
@@ -505,6 +521,7 @@ export function registerBooks(r: Router, lib: Library): void {
       res.stats.unplaced = res.warnings.length;
       verdict = bookVerdict(res.stats, read, res.warnings, scan);
       const recognition = {
+        ocrReader,
         empty: games.length === 0,
         unplaced: res.warnings.length,
         readErrors: (book.warnings?.length ?? 0) + (again.warnings?.length ?? 0),

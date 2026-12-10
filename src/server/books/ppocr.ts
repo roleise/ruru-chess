@@ -26,6 +26,8 @@ export interface PpPack {
   det: string;
   rec: string;
   dict: string;
+  englishRec?: string;
+  englishDict?: string;
   /** προαιρετικό τοπικό μοντέλο ONNX ταξινόμησης συμβόλων κομματιών (N/B/R/Q/K/OTHER) */
   fig?: string;
 }
@@ -49,11 +51,15 @@ export function resolveFigModel(dir?: string, fromManifest?: string): string | u
 }
 
 /** Το πακέτο, αν είναι εγκατεστημένο (όλα τα αρχεία του υπάρχουν). */
-export function findPpocr(): PpPack | null {
-  const dir = process.env.KNIGHTBASE_PPOCR_DIR || path.join(appLocalDir(), 'ocr', 'ppocr');
+export function findPpocr(language?:'english'): PpPack | null {
+  const installed=path.join(appLocalDir(),'ocr','ppocr');
+  const bundled=fileURLToPath(new URL('../../../ocr/ppocr/',import.meta.url));
+  const development=fileURLToPath(new URL('../../../.tools/ppocr/',import.meta.url));
+  const dir = process.env.KNIGHTBASE_PPOCR_DIR || ([installed,...(process.platform==='darwin'?[bundled,development]:[])].find(d=>fs.existsSync(path.join(d,'ppocr.json')))??installed);
   try {
     const m = JSON.parse(fs.readFileSync(path.join(dir, 'ppocr.json'), 'utf8')) as Partial<PpPack>;
     if (!m.runtime || !m.det || !m.rec || !m.dict) return null;
+    if(language==='english'){if(!m.englishRec||!m.englishDict)return null;m.rec=m.englishRec;m.dict=m.englishDict;}
     const fig = resolveFigModel(dir, m.fig);
     const pack: PpPack = { dir, runtime: path.resolve(dir, m.runtime), det: path.resolve(dir, m.det), rec: path.resolve(dir, m.rec), dict: path.resolve(dir, m.dict), ...(fig ? { fig } : {}) };
     return [pack.runtime, pack.det, pack.rec, pack.dict].every((f) => fs.existsSync(f)) ? pack : null;

@@ -165,7 +165,7 @@ const copy = (rel) => {
 // όλα τα πεδία του package.json (type: module, version, repository, homepage…) + το main του Electron
 fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ ...pkg, main: 'electron/main.cjs' }, null, 2) + '\n');
 for (const f of ['package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.json', 'CREDITS.md', 'LICENSE', 'PRIVACY.md', 'TERMS.md', 'electron/main.cjs', 'scripts/make-release-mac.mjs', 'scripts/mac-release-lib.mjs', 'installer/entitlements.mac.plist']) copy(f);
-for (const d of ['src', 'public', 'dist/web', 'licenses']) copy(d);
+for (const d of ['src', 'public', 'dist/web', 'licenses', 'scripts']) copy(d);
 // Native PDFKit/Vision OCR helper, built for the package architecture.
 const ocrHelper = path.join(tools, `macos-ocr-${arch}`);
 fs.mkdirSync(tools, { recursive: true });
@@ -195,6 +195,13 @@ fs.chmodSync(sevenZa, 0o755);
 // … το ts-fsrs της Τακτικής και το pdf.js (όπως στα Windows)
 for (const f of ['package.json', 'LICENSE', 'dist/index.mjs', 'dist/index.cjs', 'dist/index.d.ts']) copy(`node_modules/ts-fsrs/${f}`);
 for (const f of ['package.json', 'LICENSE', 'legacy/build/pdf.mjs', 'legacy/build/pdf.worker.mjs', 'legacy/image_decoders/pdf.image_decoders.mjs', 'cmaps', 'standard_fonts', 'wasm']) copy(`node_modules/pdfjs-dist/${f}`);
+
+// The fallback reader runs offline; ship only this architecture's CPU runtime.
+for(const name of ['onnxruntime-node','onnxruntime-common'])for(const f of ['package.json','dist'])copy(`node_modules/${name}/${f}`);
+copy(`node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}`);
+const {prepareBookOcr}=await import('./prepare-book-ocr.mjs');
+const bookOcr=await prepareBookOcr();
+fs.cpSync(bookOcr,path.join(app,'ocr/ppocr'),{recursive:true,filter:f=>!f.endsWith('.tmp')});
 
 const nodeDir = await ensureNode();
 const nodeBin = path.join(app, 'node', 'bin', 'node');

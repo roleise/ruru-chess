@@ -291,6 +291,15 @@ export function findBoards(img: Gray, minSide = 64, weak?: BoardBox[]): BoardBox
         }
       }
     }
+    // Coordinates inside an outer frame can enlarge a connected component by
+    // almost a whole square. Search inset seeds, but require a clear 8x8 grid.
+    if (!good(s)) {
+      outer:for(const inset of [.05,.075,.1])for(const fx of [0,.5,1])for(const fy of [0,.5,1]){
+        const side=Math.min(w,h)*(1-2*inset);
+        const t=align(dk,{x:c.x0+(w-side)*fx,y:c.y0+(h-side)*fy,side});
+        if(t.s.ok>=.92&&t.s.dark-t.s.light>=.1){({b,s}=t);break outer;}
+      }
+    }
     if (!good(s)) {
       if (weak && s.ok >= 0.7 && s.dark - s.light >= 0.05) weak.push({ x: c.x0, y: c.y0, side: w, h });
       continue;

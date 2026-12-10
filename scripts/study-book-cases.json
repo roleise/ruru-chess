@@ -1,0 +1,294 @@
+{
+  "books": [
+    {
+      "id": "hertan",
+      "name": "Forcing Chess Moves - Charles Hertan.pdf",
+      "file": "hertan.pdf",
+      "sha256": "bc8f190b5c79469a0962603273f88796e1f6cc9b4f6191b280954d57a6ae8275"
+    },
+    {
+      "id": "silicon",
+      "name": "The Silicon Road to Chess Improvement - Chess Engine.pdf",
+      "file": "silicon.pdf",
+      "sha256": "6b45062eab7f0d1215567fa8bb6747422124712ced7c862582e739b0c1c8bb6b"
+    },
+    {
+      "id": "king",
+      "name": "Wie man im Schach gewinnt 10 goldene Faustregeln (Daniel King).pdf",
+      "file": "king.pdf",
+      "sha256": "c4649135e3f48cc3aba5373cb117227ca39fc7dedb9711e1b7240cecfa265c12"
+    },
+    {
+      "id": "workbook",
+      "name": "Everyones-first-chess-workbook.pdf",
+      "file": "workbook.pdf",
+      "sha256": "f502bddf07890561f6c04dd844de187802f376bf597509906f9053db6c0e7471"
+    },
+    {
+      "id": "rozman",
+      "name": "How to Win at Chess_ The Ultimate Guide for Beginners and Beyond by Levy Rozman.epub",
+      "file": "rozman.pdf",
+      "sha256": "c5c3c99b2a1a70c3a86680e9442d401864b66a83080a483e0e4c1fafc783b338"
+    },
+    {
+      "id": "endings",
+      "name": "Practical_Chess_Endings_-_with_modern_chess_notation.epub",
+      "file": "endings.pdf",
+      "sha256": "ea6cdf2a44323ec8336b11c0d5e947b6e43bfb7a967f498850dce13fe27cfe73"
+    },
+    {
+      "id": "course",
+      "name": "The Complete Chess Course - From Beginning to Winning Chess - 21st Century Edition (2016).epub",
+      "file": "course.pdf",
+      "sha256": "bab4f695682d515850ac7c3b1f4bac001ea72b5b5e9de0f80014364e6e568e57"
+    },
+    {
+      "id": "polgar",
+      "name": "A World Champions Guide to Chess.pdf",
+      "file": "polgar.pdf",
+      "sha256": "e94f8025aa2831bbf7d1bc18e71949724d4591137b091b02207fe24071ec0521"
+    },
+    {
+      "id": "capa",
+      "name": "Capa_Matches.pdf",
+      "file": "capa.pdf",
+      "sha256": "7fefe5649da4fe482e282bdff50f3bb168776de938193cb6fcd0e9cabaeae68b"
+    },
+    {
+      "id": "harding",
+      "name": "Harding, Tim - Better Chess For Average Players.pdf",
+      "file": "harding.pdf",
+      "sha256": "e9e215deb4ca1d201340986a188f3792c0a73ad5814796d55d174f8f96f8a894"
+    },
+    {
+      "id": "kotov",
+      "name": "KOTOV - Play Like A Grandmaster.pdf",
+      "file": "kotov.pdf",
+      "sha256": "18874a38f9b481632694b335967466f8513b31e754b37569c6a2d2747badebc0"
+    },
+    {
+      "id": "fischer",
+      "name": "My 60 Memorable Games.pdf",
+      "file": "fischer.pdf",
+      "sha256": "ff88133a52df1f9b54ba0669148f1c438713c578f41ac36d39a08905e0c1461b"
+    },
+    {
+      "id": "woodpecker",
+      "name": "The Woodpecker Method 2.pdf",
+      "file": "woodpecker.pdf",
+      "sha256": "134935d0421081d43c7808e81c75e5909d0ae803d28dba041f973e8c40f53661"
+    }
+  ],
+  "cases": [
+    {
+      "book": "hertan",
+      "range": [
+        12,
+        16
+      ],
+      "minNodes": 214,
+      "graphSha256": "ab4a64291be6ce552ae3c2af7644d47c6be660aedb0792f078362ca052313bd4"
+    },
+    {
+      "book": "hertan",
+      "range": [
+        298,
+        301
+      ],
+      "minNodes": 49,
+      "graphSha256": "744e4757ee42b2e0bd8f7c33765891078f1c1a0e45f0d489ccf6cfc263b6f0ae"
+    },
+    {
+      "book": "silicon",
+      "range": [
+        198,
+        201
+      ],
+      "minNodes": 176,
+      "graphSha256": "8a7860c72bcb8f55171bcb4a0901bd3eda35c99fb549be5b683b9f7d33263e43"
+    },
+    {
+      "book": "silicon",
+      "range": [
+        449,
+        452
+      ],
+      "minNodes": 65,
+      "graphSha256": "2d447614a057084143f904346f904f18730e8c3d0c95f721e3cbd205f9f9212b"
+    },
+    {
+      "book": "king",
+      "range": [
+        35,
+        37
+      ],
+      "minNodes": 20,
+      "graphSha256": "5c50b3edba2bc9b3efdd6ecfc9adf350f7a12a10821aa85c07e2557dd8ac6d6f"
+    },
+    {
+      "book": "king",
+      "range": [
+        70,
+        72
+      ],
+      "minNodes": 10,
+      "graphSha256": "07f48611c462a5b63010349ac7cefcd1700029308c0c99338681199f069ef585"
+    },
+    {
+      "book": "workbook",
+      "range": [
+        40,
+        42
+      ],
+      "minNodes": 1,
+      "graphSha256": "70648fea8a74b8efbf488a592dc20d4703e370d1bcf06f8ae48130fe876077e7"
+    },
+    {
+      "book": "workbook",
+      "range": [
+        299,
+        302
+      ],
+      "minNodes": 0,
+      "graphSha256": "032d983653dcea95ff91fbd43c0aa5605038878af522cf4ab0b5327fa784fc2e"
+    },
+    {
+      "book": "rozman",
+      "range": [
+        38,
+        41
+      ],
+      "minNodes": 5,
+      "graphSha256": "da6f722f461d93619eb9dcefb2e6bc1f325debb28878c5874d73746284592bd3"
+    },
+    {
+      "book": "rozman",
+      "range": [
+        449,
+        452
+      ],
+      "minNodes": 0,
+      "graphSha256": "86c5c515f691006bbfe508a16f60a29f986a2a5f3601ce8b0ad52b5c4cf10f1c"
+    },
+    {
+      "book": "endings",
+      "range": [
+        9,
+        12
+      ],
+      "minNodes": 83,
+      "graphSha256": "a97d0e25283f6261942584be3a45b3041e963532d18d7d8917de0b995e21046a"
+    },
+    {
+      "book": "endings",
+      "range": [
+        399,
+        402
+      ],
+      "minNodes": 44,
+      "graphSha256": "735ab925934810a7fdf7e339fefe8564feb78601288b95cabcbfa01c600cec39"
+    },
+    {
+      "book": "course",
+      "range": [
+        77,
+        80
+      ],
+      "minNodes": 63,
+      "graphSha256": "17e45f067871e4ccc0c12b74b05f8b711a9ddb0fa2bdf364cb18a63b1a98b351"
+    },
+    {
+      "book": "course",
+      "range": [
+        499,
+        502
+      ],
+      "minNodes": 48,
+      "graphSha256": "8dbf890e19dbaae127cf6f09b93aac0c3f11c25a214aa083fd99786a650bc5ca"
+    },
+    {
+      "book": "polgar",
+      "range": [
+        80,
+        83
+      ]
+    },
+    {
+      "book": "polgar",
+      "range": [
+        320,
+        323
+      ]
+    },
+    {
+      "book": "capa",
+      "range": [
+        15,
+        18
+      ]
+    },
+    {
+      "book": "capa",
+      "range": [
+        60,
+        63
+      ]
+    },
+    {
+      "book": "harding",
+      "range": [
+        30,
+        33
+      ]
+    },
+    {
+      "book": "harding",
+      "range": [
+        90,
+        93
+      ]
+    },
+    {
+      "book": "kotov",
+      "range": [
+        25,
+        28
+      ]
+    },
+    {
+      "book": "kotov",
+      "range": [
+        80,
+        83
+      ]
+    },
+    {
+      "book": "fischer",
+      "range": [
+        50,
+        53
+      ]
+    },
+    {
+      "book": "fischer",
+      "range": [
+        350,
+        353
+      ]
+    },
+    {
+      "book": "woodpecker",
+      "range": [
+        80,
+        83
+      ]
+    },
+    {
+      "book": "woodpecker",
+      "range": [
+        550,
+        553
+      ]
+    }
+  ]
+}

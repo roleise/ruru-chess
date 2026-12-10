@@ -41,20 +41,20 @@ function piece(s: string): { type: number; files: number[] } | null {
   return { type: TYPE[m[2]], files: m[1] === 'K' ? [4, 5, 6, 7] : m[1] === 'Q' ? [0, 1, 2, 3] : [] };
 }
 
-/** Η κίνηση στη θέση `pos`· 0 όταν δεν υπάρχει ή δεν ξεχωρίζει μία. */
-export function descriptiveMove(pos: Position, text: string): number {
+/** Όλες οι νόμιμες υποψήφιες περιγραφικές κινήσεις. */
+export function descriptiveMoves(pos: Position, text: string): number[] {
   const t = text.replace(/\s+/g, '').replace(/Kt/g, 'N').replace(/[—–−]/g, '-').replace(/×/g, 'x').replace(/(?:ch|\+|†)+$/i, '').replace(/e\.?p\.?$/, '');
   const legal = pos.legalMoves();
   const castle = /^Castles(?:\(?([KQ])R?\)?)?$/i.exec(t);
   if (castle) {
     const cs = legal.filter((m) => m & F_CASTLE);
     const side = castle[1] ? cs.filter((m) => (moveTo(m) & 7) === (castle[1] === 'K' ? 6 : 2) || (castle[1] === 'K' ? (moveTo(m) & 7) > 4 : (moveTo(m) & 7) < 4)) : cs;
-    return side.length === 1 ? side[0] : 0;
+    return side;
   }
   const m = /^([KQRNBP]+)(?:\(([KQRNB]*[1-8])\)|\/([KQRNB]*[1-8]))?([-x])([KQRNBP]*[1-8]?)(?:\(([KQRNB]*[1-8])\)|\/([KQRNB]*[1-8]))?(?:=?\(?([QRNB])\)?)?$/.exec(t);
-  if (!m) return 0;
+  if (!m) return [];
   const who = piece(m[1]);
-  if (!who) return 0;
+  if (!who) return [];
   const absRank = (r: number) => (pos.turn === WHITE ? r : 9 - r) - 1;
   const origin = m[2] ?? m[3];
   const capture = m[4] === 'x';
@@ -86,7 +86,7 @@ export function descriptiveMove(pos: Position, text: string): number {
     }
   } else {
     const sq = square(m[5]);
-    if (!sq) return 0;
+    if (!sq) return [];
     cand = cand.filter((x) => sq.files.includes(x.to & 7) && x.to >> 4 === absRank(sq.rank));
     // «-» είναι κίνηση χωρίς αιχμαλωσία· αν όμως το OCR έχασε το «x», δεκτή και αιχμαλωσία
     const quiet = cand.filter((x) => x.captured === 0);
@@ -99,8 +99,12 @@ export function descriptiveMove(pos: Position, text: string): number {
   }
   if (promo) cand = cand.filter((x) => x.promo === promo);
   else if (cand.some((x) => x.promo)) cand = cand.filter((x) => !x.promo || x.promo === QUEEN);
-  return cand.length === 1 ? cand[0].mv : 0;
+  return cand.map(c=>c.mv);
 }
+
+/** Η κίνηση στη θέση `pos`· 0 όταν δεν υπάρχει ή δεν ξεχωρίζει μία. */
+/** Ambiguity is resolved by the book parser's printed continuation. */
+export function descriptiveMove(pos:Position,text:string):number{const moves=descriptiveMoves(pos,text);return moves.length===1?moves[0]:0;}
 
 /**
  * Τα κενά και οι παύλες του OCR μέσα σε περιγραφικές κινήσεις («P—K 4», «Kt — K B 3», «Q x P», «P XP», «P——Q 4»,

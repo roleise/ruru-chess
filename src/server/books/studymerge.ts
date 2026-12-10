@@ -1,6 +1,6 @@
 import {Game, type GameNode} from '../../core/game.ts';
 import {Position} from '../../core/chess.ts';
-import type {BookStats} from '../../core/bookparse.ts';
+import {sourceGameOf,type BookStats} from '../../core/bookparse.ts';
 const key=(fen:string)=>fen.split(' ').slice(0,4).join(' ');
 const time=(fen:string)=>{const f=fen.split(' ');return f[1]+' '+f[5];};
 const nodes=(root:GameNode):GameNode[]=>[root,...root.children.flatMap(nodes)];
@@ -12,7 +12,7 @@ export function mergeStudyGames(base:Game[],extra:Game[]):{games:Game[]; covered
  const games=base.filter(g=>g.root.children.length>0),coveredPlacements=new Set<string>();
  for(const source of extra){
   if(!source.root.children.length)continue;
-  const all=games.flatMap(game=>nodes(game.root).map(node=>({game,node})));
+  const all=games.filter(game=>!sourceGameOf(game)||!sourceGameOf(source)||sourceGameOf(game)===sourceGameOf(source)).flatMap(game=>nodes(game.root).map(node=>({game,node})));
   if(source.root.children.length&&all.some(({node})=>time(node.fen)===time(source.root.fen)&&(key(node.fen)===key(source.root.fen)||nodes(source.root).length>=5)&&covered(source.root,node))){coveredPlacements.add(source.root.fen.split(' ')[0]);continue;}
   const matches=all.filter(({node})=>key(node.fen)===key(source.root.fen));
   if(matches.length===1&&source.root.children[0]?.san===matches[0].node.children[0]?.san){

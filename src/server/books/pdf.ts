@@ -1,3 +1,5 @@
+import {DESC_SRC,squeezeDescriptive} from '../../core/descriptive.ts';
+import {GlyphNet} from './glyphnet.ts';
 import {corroborateScanPawns} from './scanconsensus.ts';
 /**
  * Κείμενο από PDF σκακιστικού βιβλίου (pdf.js της Mozilla, Apache-2.0): γραμμές και παράγραφοι με τη
@@ -26,7 +28,7 @@ import { findPpocr, PpOcr, type PpPack } from './ppocr.ts';
 import { findDiagramNet, readDiagrams } from './diagramnet.ts';
 import { retext } from './retext.ts';
 import { findVlm, VlmOcr, type VlmPack } from './vlm.ts';
-import { placements, readBoards, type BookBoards } from './pieces.ts';
+import { placements, readBoards, shapeOf, shapeDistance, pieceTemplates, type BookBoards } from './pieces.ts';
 import { symbolOf } from './symbols.ts';
 import { boardCells, findBoards, borderlessBoard, readBmp, resize, writeBmp, type BoardBox, type Cell, type Gray } from './vision.ts';
 
@@ -109,6 +111,8 @@ export interface ReadOptions {
   pictures?: boolean;
   /** Read image-only diagram labels in Study mode without replacing digital text. */
   captionOcr?: boolean;
+  /** Explicit fallback reader; native remains the default on macOS. */
+  ocrEngine?: 'native' | 'paddle';
   /** μοντέλο ανάγνωσης για τις σκαναρισμένες σελίδες (`vlm.ts`): προεπιλογή όποιο είναι εγκατεστημένο, `null` κανένα */
   vlm?: VlmPack | null;
   /** ο αναγνώστης σελίδων από την εικόνα τους (`ppocr.ts`): προεπιλογή όποιος είναι εγκατεστημένος, `null` κανένας */
@@ -203,7 +207,7 @@ export function textQuality(items: Item[]): 'good' | 'garbage' | 'none' {
 }
 
 /** Μια εικόνα του pdf.js (αποκωδικοποιημένη) σε γκρι. */
-function grayOf(o: { width: number; height: number; kind?: number; data?: Uint8Array | Uint8ClampedArray }): Gray | null {
+export function grayOf(o: { width: number; height: number; kind?: number; data?: Uint8Array | Uint8ClampedArray }): Gray | null {
   const { width: w, height: h, data } = o;
   if (!data || !w || !h) return null;
   const px = new Uint8Array(w * h);
@@ -214,7 +218,10 @@ function grayOf(o: { width: number; height: number; kind?: number; data?: Uint8A
   } else {
     const ch = Math.round(data.length / (w * h));
     if (ch < 1) return null;
-    for (let k = 0; k < w * h; k++) px[k] = ch >= 3 ? (data[k * ch] * 77 + data[k * ch + 1] * 150 + data[k * ch + 2] * 29) >> 8 : data[k * ch];
+    for (let k = 0; k < w * h; k++) {
+      const gray=ch>=3?(data[k*ch]*77+data[k*ch+1]*150+data[k*ch+2]*29)>>8:data[k*ch];
+      px[k]=ch===4?Math.round(gray*data[k*ch+3]/255+255-data[k*ch+3]):gray;
+    }
   }
   return { w, h, px };
 }
@@ -307,8 +314,9 @@ export const SYMBOL_FONT = '#symbol';
  * Τα σύμβολα αξιολόγησης μιας σελίδας που είναι μικρές εικόνες μέσα στο κείμενο (βλ. symbols.ts), ως κομμάτια
  * κειμένου στη θέση τους (η βάση της εικόνας στη γραμμή βάσης του κειμένου).
  */
-async function symbolItems(lib: NonNullable<typeof pdfjs>, page: Parameters<typeof pageImages>[1], view: Mat, pageH: number): Promise<Item[]> {
+async function symbolItems(lib: NonNullable<typeof pdfjs>, page: Parameters<typeof pageImages>[1], view: Mat, pageH: number,net?:GlyphNet): Promise<Item[]> {
   const out: Item[] = [];
+  const printed=textItems(lib,await page.getTextContent().catch(()=>null),view,pageH);
   const cache = new Map<string, string | null>();
   for (const im of await pageImages(lib, page)) {
     const m = im.ctm;
@@ -319,13 +327,74 @@ async function symbolItems(lib: NonNullable<typeof pdfjs>, page: Parameters<type
     const g = await im.get();
     if (!g) continue;
     const fr = frameOf(g, m, view);
-    const key = `${fr.img.w}x${fr.img.h}:${Buffer.from(fr.img.px).toString('base64')}`;
+    const y=pageH-(fr.y0+fr.h);
+    const next=printed.find(it=>it.x>=fr.x0+fr.w-fr.h*.3&&it.x<=fr.x0+fr.w+fr.h*1.5&&Math.abs(it.y-y)<Math.max(it.size,fr.h)*.8&&AFTER_FIG_SQ_RE.test(it.str.trimStart()));
+    const figurine=Boolean(next);
+    const key = `${figurine}:${fr.img.w}x${fr.img.h}:${Buffer.from(fr.img.px).toString('base64')}`;
     let sym = cache.get(key);
-    if (sym === undefined) cache.set(key, (sym = symbolOf(fr.img)));
+    if (sym === undefined) {
+      const classification=net?await net.classify(fr.img):null;
+      // A confidently recognized piece remains a piece even when a PDF text
+      // item spans across the image. Non-piece icons need geometric evidence.
+      if(classification&&classification.piece!=='OTHER'&&classification.confidence>=.95&&classification.other<.03)sym=classification.piece;
+      else sym=figurine&&(!classification||classification.other<.65)?imagePiece(fr.img):null;
+      sym??=symbolOf(fr.img);
+      cache.set(key,sym);
+    }
     if (!sym) continue;
-    out.push({ str: sym, x: fr.x0, y: pageH - (fr.y0 + fr.h), w: fr.w, size: fr.h, font: SYMBOL_FONT });
+    out.push({ str: sym, x: fr.x0, y: pageH - (fr.y0 + fr.h), w: fr.w, size: fr.h, font: /^[KQRBN]$/.test(sym)?'#piece':SYMBOL_FONT });
   }
   return out;
+}
+
+/** Printed inline figurines may be image XObjects rather than font glyphs. */
+export function imagePiece(img:Gray,trim=false):string|null {
+  if(img.w<5||img.h<7||img.w>100||img.h>100)return null;
+  let x0=trim?img.w:0,y0=trim?img.h:0,x1=trim?-1:img.w-1,y1=trim?-1:img.h-1;
+  if(trim)for(let y=0;y<img.h;y++)for(let x=0;x<img.w;x++)if(img.px[y*img.w+x]<220){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
+  if(x1<x0||y1<y0)return null;
+  const tight=cropGray(img,x0,y0,x1+1,y1+1);
+  const G=64,h=48,w=Math.min(56,Math.round(h*tight.w/tight.h)),scaled=resize(tight,w,h);
+  const distances=new Map<string,number>();
+  for(const threshold of [160,190,210,230]){
+    const mask=new Uint8Array(G*G);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(scaled.px[y*w+x]<threshold)mask[(y+8)*G+x+Math.floor((G-w)/2)]=1;
+    const shape=shapeOf(mask,G);if(!shape)continue;
+    for(const t of pieceTemplates())distances.set(t.type,Math.min(distances.get(t.type)??Infinity,shapeDistance(shape,t.shape)));
+  }
+  const ranked=[...distances].sort((a,b)=>a[1]-b[1]);
+  return ranked[0]?.[0]!=='P'&&ranked[0]?.[1]<.34&&ranked[1][1]-ranked[0][1]>.02?ranked[0][0]:null;
+}
+
+async function repairUnreadableFigureWords(o:OcrPage,img:Gray,ocr:SystemOcr,prefix:string,net?:GlyphNet):Promise<void>{
+  const ws=o.lines.flat();let count=0;
+  for(const w of ws){
+    if(count>=12||!/^\d{2,4}$/.test(w.text)||!ws.some(n=>n!==w&&/^\d{1,3}$/.test(n.text)&&n.x<w.x&&w.x-n.x<n.h*4&&Math.abs(n.y-w.y)<w.h*.5))continue;
+    let cut=-1;
+    const ink=(x:number)=>{let n=0;for(let y=Math.max(0,Math.floor(w.y));y<Math.min(img.h,w.y+w.h);y++)if(img.px[y*img.w+x]<200)n++;return n;};
+    for(let x=Math.floor(w.x+w.h*.55);x<Math.min(img.w-1,w.x+w.w*.8);x++)if(!ink(x)&&!ink(x+1)){cut=x+1;break;}
+    if(cut<0||w.x+w.w-cut<w.h*.25)continue;
+    let piece=imagePiece(cropGray(img,w.x-2,w.y-2,cut,w.y+w.h+2),true);if(!piece&&net){const c=await net.classify(cropGray(img,w.x-2,w.y-2,cut,w.y+w.h+2));if(c&&c.piece!=='OTHER'&&c.confidence>.92&&c.other<.05)piece=c.piece;}if(!piece)continue;
+    const tail=cropGray(img,cut,w.y-3,w.x+w.w+3,w.y+w.h+3),big=resize(tail,tail.w*3,tail.h*3);
+    const bmp=prefix+'-figure.bmp';fs.writeFileSync(bmp,writeBmp(big));const r=await ocr.ocr(o.page,bmp);fs.rmSync(bmp,{force:true});count++;
+    const text=r.lines.flat().map(n=>n.text).join('').replace(/[lI]$/,'1').replace(/[^a-h1-8x+#]/g,'');
+    if(/^[a-h]?[1-8]?x?[a-h][1-8][+#]?$/.test(text))w.text=piece+text;
+  }
+}
+
+/** Recover an inline figurine that Vision returned as a foreign letter. */
+export async function recoverOcrFigurines(o:OcrPage,img:Gray,net?:GlyphNet):Promise<void>{
+  for(const row of o.lines)for(const word of row){
+    const m=/^([^KQRBN])([a-h]?[1-8]?[x×]?[a-h][1-8][+#†‡!?]*)$/u.exec(word.text);
+    if(!m||word.h<7)continue;
+    let cut=word.x+Math.min(word.w*.7,word.h*1.35);
+    const ink=(x:number)=>{let n=0;for(let y=Math.max(0,Math.floor(word.y));y<Math.min(img.h,word.y+word.h);y++)if(img.px[y*img.w+x]<200)n++;return n;};
+    for(let x=Math.floor(word.x+word.h*.55);x<Math.min(img.w-1,word.x+word.w*.85,word.x+word.h*1.6);x++)if(!ink(x)&&!ink(x+1)){cut=x+1;break;}
+    const crop=cropGray(img,word.x-2,word.y-2,cut,word.y+word.h+2);
+    let piece=imagePiece(crop,true);
+    if(!piece&&net){const c=await net.classify(crop);if(c&&c.piece!=='OTHER'&&c.confidence>=.9&&c.other<.08)piece=c.piece;}
+    if(piece)word.text=piece+m[2];
+  }
 }
 
 /** Κινήσεις που έλειψαν στο OCR: διαδοχικοί αριθμοί κινήσεων χωρίς τίποτα ανάμεσα («5 6 Bg5», «8 9 h6»). */
@@ -621,8 +690,12 @@ const TALL_CH_RE = /[0-9A-Zbdfhklt!?#\uE000-\uF8FF]/g;
 /** τετράγωνο κίνησης πιονιού 2 χαρακτήρων («c5», «e4»): εξαιρείται από το γενικό `digits` για 2-γράμματες λέξεις πρόζας */
 const PAWN_SQ_RE = /^[a-h][1-8]$/;
 /** λέξη-κίνηση από OCR (μετά την αφαίρεση τελικών σημείων αξιολόγησης/στίξης, χωρίς `)` / `;` υπο-βαριάντας) */
-const OCR_BOLD_MOVE_RE = /^(?:\d{1,3}(?:\.{1,3}|…))?(?:[KQRBN\uE000-\uF8FF]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN\uE000-\uF8FF])?|[0O]-[0O](?:-[0O])?)$/;
-const isOcrMove = (t: string): boolean => OCR_BOLD_MOVE_RE.test(t.trim().replace(/[+#†‡!?.,:±∓⩲⩱∞]+$/u, ''));
+const OCR_BOLD_MOVE_RE = /^(?:\d{1,3}(?:\.{1,3}|…))?(?:[KQRBN\u2654-\u265F\uE000-\uF8FF]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN\uE000-\uF8FF])?|[0O]-[0O](?:-[0O])?)$/;
+const OCR_DESC_RE=new RegExp('^(?:'+DESC_SRC+')[+#†‡!?]*$');
+const isOcrMove = (t: string): boolean => {
+  const text=t.trim().replace(/[+#†‡!?.,:±∓⩲⩱∞]+$/u,'');
+  return OCR_BOLD_MOVE_RE.test(text)||OCR_DESC_RE.test(squeezeDescriptive(text.replace(/[—–−]/g,'-')));
+};
 const isOcrMoveOrNum = (t: string): boolean => isOcrMove(t) || /^\d{1,3}(?:\.{1,3}|…)?$/.test(t.trim());
 
 /**
@@ -913,6 +986,7 @@ async function finishBoards(
 export async function readPdfLines(file: string, opts: ReadOptions = {}): Promise<{ title: string; author: string; pages: number; lines: Line[]; ocrPages: number; boards: BookBoards | null; warnings: BookWarning[] }> {
   const { signal, onPage, onOcr } = opts;
   const images = opts.images !== false;
+  const glyphNet=new GlyphNet();
   const lib = await loadPdfjs();
   const task = openDocument(lib, file);
   const byPage = new Map<number, Line[]>();
@@ -932,7 +1006,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
   // (`scanned` 'auto': σελίδα με κείμενο που ξαναδιαβάζεται από την εικόνα της· από τη μεγάλη εικόνα του PDF αν καλύπτει
   // τη σελίδα, αλλιώς όπως τη ζωγραφίζουν τα Windows)
   const ocrJobs: OcrJob[] = [];
-  const pack = images ? (opts.ppocr === undefined ? findPpocr() : opts.ppocr) : null;
+  const pack = images && (process.platform!=='darwin'||opts.ocrEngine==='paddle'||opts.ppocr!==undefined) ? (opts.ppocr === undefined ? findPpocr() : opts.ppocr) : null;
   const geo = new Map<number, { view: Mat; pw: number; ph: number }>();
   let ocrPages = 0;
   const warnings: BookWarning[] = [];
@@ -978,7 +1052,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       } else {
         let syms: Item[] = [];
         if (symbolPages !== 'no' && quality === 'good' && rest.length) {
-          syms = await symbolItems(lib, page, view, vp.height).catch(() => []);
+          syms = await symbolItems(lib, page, view, vp.height,glyphNet).catch(() => []);
           symbolsSeen += syms.length;
           if (symbolPages === 'probe' && (symbolsSeen >= 3 ? (symbolPages = 'yes') : ++probed >= 40)) symbolPages = symbolsSeen >= 3 ? 'yes' : 'no';
         }
@@ -1034,7 +1108,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         if (boards.length) {
           const tc = await page.getTextContent().catch(() => null);
           const { diagrams, rest } = findDiagrams(textItems(lib, tc, view, vp.height));
-          const syms = symbolPages !== 'no' && rest.length ? await symbolItems(lib, page, view, vp.height).catch(() => []) : [];
+          const syms = symbolPages !== 'no' && rest.length ? await symbolItems(lib, page, view, vp.height,glyphNet).catch(() => []) : [];
           byPage.set(p, pageLines([...annotateDiagrams(boards, rest), ...diagrams, ...boards, ...syms], p));
         }
         page.cleanup();
@@ -1177,10 +1251,12 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         const { cluster } = decideFigurines(cands);
         const figs = new Map<string, { figs: Map<number, string>; spans: Map<number, number> }>();
         cands.forEach((c, i) => {
-          if (cluster[i] < 0) return;
+          const probs=c.probs;const best=probs?Math.max(...probs.slice(0,5)):0;const pi=probs?Array.from(probs).indexOf(best):-1;
+          const certain=probs&&best>=.95&&probs[5]<.03&&!/^[KQRBN]$/.test(c.ch??'')&&(c.move||best>=.99);
+          if (cluster[i] < 0&&!certain) return;
           const key = `${c.page}:${c.line}`;
           const m = figs.get(key) ?? { figs: new Map<number, string>(), spans: new Map<number, number>() };
-          m.figs.set(c.glyph, figChar(cluster[i]));
+          m.figs.set(c.glyph,certain?(['♘','♗','♖','♕','♔'][pi]):figChar(cluster[i]));
           if (c.span > 1) m.spans.set(c.glyph, c.span);
           figs.set(key, m);
         });
@@ -1285,6 +1361,20 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
               res = await ocr.render(job.page, width, bmp, true);
               frame = { img: fs.existsSync(bmp) ? readBmp(fs.readFileSync(bmp)) : { w: 1, h: 1, px: new Uint8Array(1) }, x0: 0, y0: 0, w: job.pw, h: job.ph };
             }
+            // Some otherwise readable scan PDFs produce a blank PDFKit page.
+            // Retry the decoded PDF image before treating that page as empty.
+            if (nativePdf && (res.error || !frame.img.px.some(v=>v<240))) {
+              const source = await scanFrame(job.page);
+              if (source) {
+                const k=Math.min(3,2400/Math.max(1,Math.min(source.img.w,source.img.h)));
+                frame={...source,img:k>1?resize(source.img,Math.round(source.img.w*k),Math.round(source.img.h*k)):source.img};
+                fs.writeFileSync(bmp,writeBmp(frame.img));
+                res=await ocr.ocr(job.page,bmp);
+              }
+              if (!res.error && !res.lines.length) warnings.push({page:job.page,text:'Η σελίδα δεν διαβάστηκε από το OCR / OCR did not read this page; review the source.'});
+            }
+            if(nativePdf&&!res.error)await repairUnreadableFigureWords(res,frame.img,ocr,bmp,glyphNet);
+            if(!res.error)await recoverOcrFigurines(res,frame.img,glyphNet);
             fs.rmSync(bmp, { force: true });
             if (res.error) warnings.push({ page: job.page, text: res.error });
             const { items: boards, areas } = res.error ? { items: [], areas: [] } : job.boards?.items.length ? job.boards : imageBoards(frame, job.ph, cells, job.pw, 1400, false, crops);
@@ -1295,7 +1385,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
               boards.push(...extra.items);
               areas.push(...extra.areas);
             }
-            const inBoard = (x: number, y: number) => areas.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+            const inBoard = (x: number, y: number) => areas.some(([x0,y0,x1,y1])=>x>=x0&&x<=x1&&y>=y0&&y<=y1);
             let words = res.error ? [] : ocrItems(res, frame, job.ph, inBoard);
             if (alt) words = mergeWords(words, ocrItems(alt.res, alt.frame, job.ph, inBoard));
             // λέξεις που έλειψαν και από τα δύο: τα κενά με μελάνι ξαναδιαβάζονται μόνα τους
@@ -1358,8 +1448,11 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       }
     }
     const boards = await finishBoards(lines, cells, net, crops, signal, ocrPageSet, warnings);
-    return { title: meta?.Title?.trim() ?? '', author: meta?.Author?.trim() ?? '', pages: doc.numPages, lines, ocrPages, boards, warnings };
+    const title=(meta?.Title??'').replace(/[\u0000-\u001f]/g,'').trim();
+    const author=(meta?.Author??'').replace(/[\u0000-\u001f]/g,'').trim();
+    return { title:/^\d+\.(?:jpe?g|png)$/i.test(title)?'':title,author,pages:doc.numPages,lines,ocrPages,boards,warnings };
   } finally {
+    await glyphNet.close();
     await task.destroy();
   }
 }
@@ -1628,6 +1721,15 @@ export function pageLines(items: Item[], page: number, depth = 0, hint?: GutterH
   // (αναδρομικά, ως δύο φορές: σκαναρισμένες διπλές σελίδες με δύο στήλες η καθεμιά)
   const g = depth < 2 ? (gutterOf(items) ?? narrowOcrGutter(items) ?? (hint ? hintedGutter(items, hint) : null)) : null;
   if (!g) return groupLines(items, page);
+  if(depth>0){
+    const rows=groupLines(items,page);let pairs=0;
+    for(const row of rows){
+      const left=row.segs.filter(s=>s.end<=g.right).map(s=>s.text).join(' ').trim();
+      const right=row.segs.filter(s=>s.x>=g.left).map(s=>s.text).join(' ').trim();
+      if(/^\d{1,3}\s+\S+/.test(left)&&left.split(/\s+/).length<=3&&isOcrMove(right))pairs++;
+    }
+    if(pairs>=3)return rows;
+  }
   const mid = (g.left + g.right) / 2;
   const ocrSizes = items.filter((it) => !it.diagram && it.str.trim()).map((it) => it.size).sort((a,b) => a-b);
   const bodySize = ocrSizes[ocrSizes.length >> 1] ?? 10;
@@ -2103,6 +2205,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
   // παλιές figurine γραμματοσειρές με Latin-1 / PUA σύμβολα: συλλέγουμε τα (font, char) που εμφανίζονται ως κομμάτια
   // (πριν από τετράγωνο ή σε προαγωγή) και τα χαρτογραφούμε σταθερά σε `DIGITAL_FIG_BASE` (U+F100–U+F1FF) σε όλο το έγγραφο
   const figChars = new Set<string>();
+  const repeatedFigPositions=new Map<string,number>();
   for (const l of lines) {
     for (let i = 0; i < l.segs.length; i++) {
       const s = l.segs[i];
@@ -2112,6 +2215,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       for (let m = FONT_FIG_RE.exec(s.text); m; m = FONT_FIG_RE.exec(s.text)) {
         const ch = m[0];
         if (!isMappableFig(ch)) continue;
+        if(isFigPos(l.segs,i,l.size,ch,m.index)) {const key=s.font+'\0'+ch;repeatedFigPositions.set(key,(repeatedFigPositions.get(key)??0)+1);}
         if (pieceFont) {
           if (FIGURINE_FONT_RE.test(s.font) || isFigPos(l.segs, i, l.size, ch, m.index)) figChars.add(`${s.font}\0${ch}`);
         } else if (/\p{Co}/u.test(ch) && isFigPos(l.segs, i, l.size, ch, m.index)) {
@@ -2120,6 +2224,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       }
     }
   }
+  for(const [key,n]of repeatedFigPositions)if(n>=3&&!/[²³¹×÷]/.test(key.slice(-1)))figChars.add(key);
   const figs = new Map<string, string>();
   const mapFig = (font: string, ch: string): string => {
     const key = `${font}\0${ch}`;
@@ -2399,11 +2504,66 @@ export function normalizePdfNotation(paragraphs: Paragraph[]): Paragraph[] {
   });
 }
 
+export function recoverMoveTableRows(lines:Line[]):void{
+  for(const l of lines){
+    if(l.diagram||!l.segs.every(s=>s.font.startsWith('ocr')))continue;
+    let text=l.segs.map(s=>s.text).join(' ').trim();
+    if(!/^\d{1,3}\s*\.?\s*(?:Castles|Kt|[KQRBPO])/.test(text))continue;
+    text=squeezeDescriptive(text.replace(/[—–−]/g,'-').replace(/×/g,'x').replace(/(^|\s)(OR|O|0)(?=-)/g,(_m,a,b)=>a+(b==='OR'?'QR':'Q')));
+    const matches=[...text.matchAll(new RegExp(DESC_SRC,'g'))];
+    if(matches.length<2||text.replace(new RegExp(DESC_SRC,'g'),'').replace(/\([a-z]\)|[\d.#!?+,;\s-]/g,'').trim())continue;
+    text=text.replace(/^(\d{1,3})\s*\.?\s*/,'$1. ');
+    l.segs=[{text,x:l.segs[0].x,end:l.segs.at(-1)!.end,font:'ocr-b'}];
+  }
+  const rows=lines.filter(l=>!l.diagram&&l.segs.every(s=>s.font.startsWith('ocr'))&&/^\d{1,3}\s+/.test(l.segs.map(s=>s.text).join(' '))&&l.segs.length<=4);
+  const groups:Line[][]=[];
+  for(const row of rows){const g=groups.find(g=>g[0].page===row.page&&Math.abs(g[0].x-row.x)<row.size*1.5);if(g)g.push(row);else groups.push([row]);}
+  for(const group of groups){
+    const pairs=group.filter(l=>l.segs.length>=3&&l.segs.slice(1).every(s=>isOcrMove(s.text)));
+    if(pairs.length<3)continue;
+    const xs=pairs.map(l=>l.segs[1].x).sort((a,b)=>a-b),zs=pairs.map(l=>l.segs.at(-1)!.x).sort((a,b)=>a-b);
+    const white=xs[xs.length>>1],black=zs[zs.length>>1];if(black-white<group[0].size*3)continue;
+    for(const l of group){if(!l.segs.slice(1).every(s=>isOcrMove(s.text)))continue;const n=l.segs[0];if(!/^\d{1,3}$/.test(n.text.trim()))continue;
+      n.text=n.text.trim()+(l.segs[1].x>(white+black)/2?'...':'.');
+      for(const s of l.segs)s.font='ocr-b';
+    }
+  }
+}
+
+/** Numbered exercise questions can precede a board across a page break. */
+export function linkQuestionPrompts(paragraphs:Paragraph[]):Paragraph[]{
+  for(let i=0;i<paragraphs.length;i++){
+    const p=paragraphs[i];if(p.diagram)continue;
+    const m=/^(\d{1,4})[.)]\s+((?:White|Black)\b.*(?:move|play).*)$/i.exec(p.text.trim());if(!m)continue;
+    const next=paragraphs.slice(i+1,i+4).find(q=>q.diagram);
+    if(!next?.diagram||next.diagram.label||next.page>p.page+1)continue;
+    Object.assign(next.diagram,{label:m[1],labelExplicit:true,caption:m[2],turn:turnOf(m[2])});
+    p.text='';p.runs=[];
+  }
+  return paragraphs;
+}
+
 /** Ολόκληρο το βιβλίο σε παραγράφους. */
 export async function readPdfBook(file: string, opts: ReadOptions = {}): Promise<PdfBook> {
   const { title, author, pages, lines, ocrPages, boards, warnings } = await readPdfLines(file, opts);
+  recoverMoveTableRows(lines);
   const fonts = fontRoles(lines);
-  return { title, author, pages, paragraphs: recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))), fonts, ocrPages, boards, warnings };
+  const paragraphs=linkQuestionPrompts(recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))));
+  // In older books move tables use the same weight as the prose. Geometry and
+  // complete descriptive tokens, rather than a font-wide bold guess, identify them.
+  for(const p of paragraphs){
+    if(!p.ocr||p.diagram)continue;
+    const text=squeezeDescriptive(p.text.replace(/[—–−]/g,'-').replace(/×/g,'x'));
+    const moves=[...text.matchAll(new RegExp(DESC_SRC,'g'))];
+    if(moves.length<2||!/(?:^|\s)\d{1,3}\.\s*/.test(text))continue;
+    const rest=text.replace(new RegExp(DESC_SRC,'g'),'').replace(/\([a-z]\)|[\d.#!?+,;\s—–−-]/g,' ').trim().split(/\s+/).filter(Boolean);
+    const headers=/^White\s+Black/i.test(text)&&moves.length>=4;
+    if(rest.length>(headers?8:Math.min(10,moves.length/2)))continue;
+    p.text=text;p.heading=false;p.caption=false;p.runs=[{text,main:true}];
+  }
+  const ordinals=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
+  for(const p of paragraphs){const m=/^(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+game[. ]*$/i.exec(p.text.trim());if(m){p.text='Game '+(ordinals.indexOf(m[1].toLowerCase())+1);p.heading=true;p.runs=[{text:p.text,main:false}];}}
+  return { title, author, pages, paragraphs, fonts, ocrPages, boards, warnings };
 }
 
 /** Ένα ορθογώνιο μιας σελίδας («Απόκομμα»): σε κλάσματα της σελίδας όπως φαίνεται, 0–1 από πάνω αριστερά. */
@@ -2434,6 +2594,7 @@ export function insideBox(box: PdfClip['box'], pw: number, ph: number): (it: Ite
  * διαβάζονται (σύμβολα κομματιών χωρίς ToUnicode, κείμενο από OCR του Acrobat/ABBYY): επίσης `null`.
  */
 export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<ReadOptions, 'signal' | 'diagramNet' | 'ppocr'> = {}): Promise<PdfBook | null> {
+  const glyphNet=new GlyphNet();
   const lib = await loadPdfjs();
   const task = openDocument(lib, file);
   const net = opts.diagramNet === undefined ? findDiagramNet() : opts.diagramNet;
@@ -2469,7 +2630,7 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
           const mt = moveTokens(rest.map((it) => it.str).join(' '));
           scan.squares += mt.squares;
           scan.clean += mt.clean;
-          const syms = await symbolItems(lib, page, view, vp.height).catch(() => []);
+          const syms = await symbolItems(lib, page, view, vp.height,glyphNet).catch(() => []);
           const boards = (await pictureBoards(imgs, view, vp.width, vp.height, cells, crops)).items;
           // οι μεγάλες εικόνες (όχι σύμβολα στο μέγεθος γράμματος): σελίδα από σκανάρισμα σε λωρίδες, φόντο, διαγράμματα
           const pics = imgs.map((im) => imageRect(im.ctm, view)).filter((r) => r.w > 40 && r.h > 40);
@@ -2502,8 +2663,9 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
     if (pack && badMoves(scan, 12)) return null;
     const fonts = fontRoles(whole);
     const boards = await finishBoards(lines, cells, net, crops, opts.signal);
-    return { title: '', author: '', pages: doc.numPages, paragraphs: recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))), fonts, ocrPages: 0, boards };
+    return { title: '', author: '', pages: doc.numPages, paragraphs: linkQuestionPrompts(recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts)))), fonts, ocrPages: 0, boards };
   } finally {
+    await glyphNet.close();
     await task.destroy();
   }
 }

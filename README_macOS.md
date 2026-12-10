@@ -59,3 +59,35 @@ local books, including Daniel King scans, plus synthetic positive/negative tests
 These checks validate selected source anchors and legal PGN replay; they are
 not a guarantee that every printed variation or every uncorroborated piece is
 correct. Original book contents and private lesson data are not test fixtures.
+
+## Book import regression checks
+
+Study a book now keeps explicit game identities when combining readings, so a
+short game is not discarded merely because another game starts with the same
+moves. Directly printed sibling replies and independent openings introduced in
+the prose retain their source branches. Numbered questions and solutions can
+cross page boundaries. Inline figurines use the bundled local classifier;
+transparent image pixels are composited onto white paper.
+
+Scans with unresolved moves can retry the existing PP-OCR reader, with an English
+recognition model when the source language supports that choice. The native
+reading remains the default. The release includes the verified model files and
+CPU runtime; no book content is sent to a service. The additional CPU runtime
+requires macOS 13.4 or newer; the native reader remains the fallback on older
+systems. Model downloads and licenses are pinned by SHA-256 in
+`scripts/book-ocr-models.json`.
+
+The local, opt-in acceptance command reads licensed books outside the repository,
+checks their hashes, calls the real session/page endpoint without opening a
+personal database, and tests legal replay plus selected printed source anchors:
+
+```sh
+node scripts/prepare-book-ocr.mjs
+node scripts/check-study-books.mjs --fixtures /path/to/local/book-fixtures --out /path/to/results
+```
+
+The fixture names and 26 page ranges are recorded in
+`scripts/study-book-cases.json`; the private PDFs and OCR text are not committed.
+Passing these source anchors is not a claim that every variation in every book
+has been recognized. Unresolved moves and uncorroborated diagrams remain visible
+for review.

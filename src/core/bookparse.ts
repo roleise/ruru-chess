@@ -14,9 +14,13 @@
  * μεγάλες κινήσεις της κύριας γραμμής και οι υπότιτλοι («Others:») δεν είναι επικεφαλίδες.
  */
 import { BLACK, WHITE, F_CAPTURE, F_NULL, NULL_MOVE, Position, START_FEN, parseSquare } from './chess.ts';
-import { DESC_SRC, descriptiveMove, squeezeDescriptive } from './descriptive.ts';
+import { DESC_SRC, descriptiveMove, descriptiveMoves, squeezeDescriptive } from './descriptive.ts';
 import { Game, GameNode, type Shape } from './game.ts';
 import { writeGame } from './pgn.ts';
+
+const sourceGames=new WeakMap<Game,string>();
+/** Explicit printed game/example identity, retained while combining readings. */
+export const sourceGameOf=(game:Game):string|undefined=>sourceGames.get(game);
 
 export interface BookRun {
   text: string;
@@ -600,7 +604,14 @@ function sanIn(pos: Position, san: string, ahead: string[] = [], far?: () => str
     return pos.parseSan(san);
   }
   const desc = descText.get(ph);
-  if (desc) return descriptiveMove(pos, desc);
+  if (desc) {
+    const direct=descriptiveMove(pos,desc);if(direct)return direct;
+    const printed=far?.()??ahead;
+    if(printed.length>=3){const scored=descriptiveMoves(pos,desc).map(move=>{const next=pos.clone();next.makeMove(move);return {move,fit:playable(next,printed,true)};}).sort((a,b)=>b.fit-a.fit);
+      if(scored.length>1&&scored[0].fit>=3&&scored[0].fit>scored[1].fit)return scored[0].move;
+    }
+    return 0;
+  }
   const g = glyphText.get(ph) ?? '';
   const hint = glyphHint(g);
   const learned = learnedOf(g);
@@ -2552,6 +2563,12 @@ class Builder {
         continue;
       }
       if (t.k === 'label') {
+        // A parenthesized letter in a printed descriptive move table is a
+        // footnote reference, not a variation label that may steal the reply.
+        if(t.main&&last&&this.mainNodes.has(last)&&/^\([a-z]\)/.test(t.raw)){
+          let j=i-1;while(j>=0&&toks[j].k==='text'&&!toks[j].raw.trim())j--;
+          const prev=toks[j];if(prev?.k==='move'&&descText.has(prev.san[0])){pending+=t.raw;continue;}
+        }
         labelNext = t.name;
         this.hints = this.labelHints(t.name);
         seq = false;
@@ -2774,6 +2791,13 @@ class Builder {
           }
         }
         this.paraProbes = probes;
+      }
+      // An immediately printed reply belongs to the preceding explicit move.
+      // Do not move it to an older sibling just because later prose fits there.
+      if (!spot && !t.main && t.num === null && last && this.cursor === last && !pending.trim()) {
+        let j=i-1;while(j>=0&&toks[j].k==='text'&&!toks[j].raw.trim())j--;
+        const prev=toks[j];
+        if(prev?.k==='move'&&prev.num!==null&&!PUA_RE.test(prev.san)&&!PUA_RE.test(t.san)&&last.ply===ply-1){const move=this.legal(last,t.san,t.check);if(move)spot={parent:last,move};}
       }
       spot ??= this.where(ply, t.san, tokMain, Boolean(label) || tokMain || Boolean(labelNext), !stack.length && !joined, false, t.check);
       this.seq = [];
@@ -4683,6 +4707,43 @@ function pageHeaders(paragraphs: BookParagraph[]): void {
 }
 
 export function parseBook(paragraphs: BookParagraph[], opts: BookOptions): BookResult {
+  if(!learned.has(paragraphs)){
+    let example=0;
+    for(let i=0;i<paragraphs.length;i++){
+      let p=paragraphs[i],extra=0;if(p.diagram)continue;
+      const intro=/\b(?:the\s+(?:next|following)\s+(?:short\s+)?(?:example|game))\b(?!\s+(?:segment|fragment|continuation|position|plan))/i.exec(p.text);
+      if(!intro)continue;
+      const firstMove=/(?<!\d)1(?!\d)\s*\.?\s*(?=[KQRBN♔-♟a-h\uE000-\uF8FF])/;
+      let first=firstMove.exec(p.text.slice(intro.index));
+      while(!first&&extra<3){const next=paragraphs[i+extra+1];if(!next||next.diagram||next.heading)break;p={...p,text:p.text+' '+next.text,runs:[...p.runs,{text:' ',main:false},...next.runs],lineStarts:undefined};extra++;first=firstMove.exec(p.text.slice(intro.index));}
+
+      if(!first||first.index>500)continue;
+      const at=intro.index+first.index,tokens=tokenize([{text:p.text.slice(at),main:true}],true).filter((t):t is Extract<Token,{k:'move'}>=>t.k==='move');
+      if(tokens.length<6)continue;
+      const pos=Position.fromFen(START_FEN);let legal=0;
+      for(const t of tokens.slice(0,6)){let san=t.san;const ph=PUA_RE.exec(san)?.[0],hint=ph?glyphHint(glyphText.get(ph)??ph):null;if(ph&&hint)san=san.replace(ph,hint);let move=ph&&descText.has(ph)?descriptiveMove(pos,descText.get(ph)!):pos.parseSan(san);if(!move&&ph){const choices=[...new Set(PIECES.map(piece=>pos.parseSan(t.san.replace(ph,piece))).filter(Boolean))];if(choices.length===1)move=choices[0];}if(!move)break;pos.makeMove(move);legal++;}
+      if(legal<4)continue;
+      const title='Game '+(++example),head={...p,heading:true,caption:false,text:title,runs:[{text:title,main:false}],lineStarts:undefined};
+      const prefix={...p,heading:false,text:p.text.slice(0,intro.index),runs:runsUpTo(p.runs,intro.index),lineStarts:undefined};
+      const lead={...p,heading:false,text:p.text.slice(intro.index,at),runs:runsUpTo(sliceRuns(p.runs,intro.index),at-intro.index),lineStarts:undefined};
+      const tail=sliceRuns(p.runs,at);
+      const moves={...p,heading:false,text:tail.map(r=>r.text).join(''),runs:tail,lineStarts:undefined};
+      const parts=[...(prefix.text.trim()?[prefix]:[]),head,lead,moves];paragraphs.splice(i,1+extra,...parts);i+=parts.length-1;
+    }
+  }
+  // PDF layout may join a complete numbered solution list into one paragraph.
+  // Split only an ascending prose list under an explicit Solutions heading.
+  if(!learned.has(paragraphs)){
+    let inSolutions=false;
+    for(let i=0;i<paragraphs.length;i++){
+      const p=paragraphs[i];if(p.heading){inSolutions=/^solutions?$/i.test(p.text.trim());continue;}
+      if(!inSolutions||p.diagram)continue;
+      const ms=[...p.text.matchAll(/(?:^|\s)(\d{1,4})[.)]\s+(?=[A-Z\d])/g)];
+      if(ms.length<3||!ms.every((m,j)=>j===0||+m[1]===+ms[j-1][1]+1))continue;
+      const parts=ms.map((m,j)=>{const a=m.index+(m[0].startsWith(' ')?1:0),b=ms[j+1]?.index??p.text.length;return {...p,text:p.text.slice(a,b).trim(),runs:runsUpTo(sliceRuns(p.runs,a),b-a),lineStarts:undefined};});
+      paragraphs.splice(i,1,...parts);i+=parts.length-1;
+    }
+  }
   let book = learned.get(paragraphs);
   if (!book) {
     const explicit = paragraphs.some((p) => p.ocr !== undefined || p.runs.some((r) => r.ocr !== undefined));
@@ -5025,6 +5086,7 @@ function parseBookOnce(paragraphs: BookParagraph[], opts: BookOptions): BookResu
   const start = (white: string, black: string, section = false) => {
     finish();
     builder = new Builder(headersFor(white, black), bare);
+    if(gameChapter&&chapterNo)sourceGames.set(builder.game,chapterNo);
     builder.section = section;
     builder.seeds = games.slice(-6).reverse();
     if (black === 'Εισαγωγή') {
@@ -5432,7 +5494,7 @@ function parseBookOnce(paragraphs: BookParagraph[], opts: BookOptions): BookResu
       }
     }
     if (ocrText && !p.heading && !p.diagram) {
-      if (shortLine(text) && (headCount.get(headKey(text)) ?? 0) >= 4) continue;
+      if (shortLine(text) && !GAME_RE.test(text) && chapterOf(text)===null && (headCount.get(headKey(text)) ?? 0) >= 4) continue;
     }
     if (!bare && p.heading && ocrText) {
       // βιβλίο από OCR: η αρχική γραμμή του κεφαλαίου σε μεγάλα γράμματα («1.d4 Nf6 2.c4 g6») είναι κινήσεις της κύριας
@@ -5443,7 +5505,7 @@ function parseBookOnce(paragraphs: BookParagraph[], opts: BookOptions): BookResu
       const moves = /\d\s?\.\S*[a-h][1-8]|\dO-O/.test(norm);
       if (MOVE_HEAD_RE.test(norm) || (LABEL_RE.test(text) && moves)) p = { ...p, heading: false, runs: p.runs.map((r) => ({ ...r, main: true })) };
       else if (/�/.test(text) || (!LABEL_RE.test(text) && !moves && (text.match(/\p{L}/gu)?.length ?? 0) < text.replace(/\s/g, '').length * 0.6)) continue;
-      else if (!/^variation index$/i.test(text) && (headCount.get(headKey(text)) ?? 0) >= 4) continue;
+      else if (!/^variation index$/i.test(text) && !GAME_RE.test(text) && chapterOf(text)===null && (headCount.get(headKey(text)) ?? 0) >= 4) continue;
     }
     if (p.heading && TOC_RE.test(text)) {
       // περιεχόμενα: στην αρχή του βιβλίου ως το πρώτο κεφάλαιο, στο τέλος ως το τέλος

@@ -121,7 +121,20 @@ export function annotateDiagrams(diagrams: Item[], items: Item[], used = new Set
   // το συνηθισμένο μέγεθος γραμμάτων της σελίδας
   const sizes = items.map((it) => it.size).sort((a, b) => a - b);
   const textSize = sizes.length ? sizes[sizes.length >> 1] : 0;
+  // Reserve numbered questions above boards before considering captions below
+  // the preceding board. A question may describe the *next* exercise.
+  const questionsAbove=new Set<Item>();
+  for(const d of diagrams){
+    const nearby=items.filter(it=>!used.has(it)&&it.y>d.y&&it.y<d.y+d.size*2.5&&it.x+it.w>d.x&&it.x<d.x+d.w);
+    for(const it of nearby){
+      const row=nearby.filter(o=>Math.abs(o.y-it.y)<d.size*.35).sort((a,b)=>a.x-b.x);
+      const text=row.map(o=>o.str).join(' ').trim();const m=/^(\d{1,4})[.)]\s+((?:White|Black)\b.*(?:move|play).*)$/i.exec(text);
+      if(!m)continue;
+      d.diagram!.label=m[1];d.diagram!.labelExplicit=true;d.diagram!.caption=m[2];d.diagram!.turn=turnOf(m[2]);questionsAbove.add(d);for(const o of row)used.add(o);break;
+    }
+  }
   for (const d of diagrams) {
+    if(questionsAbove.has(d))continue;
     const cell = d.size;
     const left = d.x;
     const right = d.x + d.w;
@@ -131,7 +144,7 @@ export function annotateDiagrams(diagrams: Item[], items: Item[], used = new Set
     // διάγραμμα-εικόνα: ο αριθμός συχνά κάτω από τη σκακιέρα, με τη σειρά («19. White to move»)· η σειρά και από
     // μια γραμμή «Position after White's 26th move» λίγο πάνω ή κάτω
     if (d.diagram?.id !== undefined) {
-      if (below(d, near, used)) continue;
+      if (!questionsAbove.size && below(d, near, used)) continue;
       const around = near.filter((it) => it.y > d.y - 8 * cell - cell * 2 && it.y < d.y + cell * 2 && it.x + it.w > d.x - cell && it.x < d.x + d.w + cell);
       for (const y0 of [...new Set(around.map((it) => Math.round(it.y)))]) {
         const line = around.filter((it) => Math.abs(it.y - y0) < cell * 0.4).sort((a, b) => a.x - b.x);

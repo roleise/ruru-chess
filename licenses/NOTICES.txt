@@ -147,3 +147,11 @@ License texts included in the packaged runtime: LICENSE.electron.txt and LICENSE
 == Endgame lesson texts (CC BY-SA 4.0) ==
 Adapted from English Wikipedia articles; each lesson names its article and revision.
 https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Book OCR additions for macOS:
+- ONNX Runtime 1.23.2 (Microsoft), MIT; see ONNXRuntime-MIT.txt and
+  ONNXRuntime-ThirdPartyNotices.txt for the full bundled notices.
+- PaddlePaddle PP-OCRv6_small_det, PP-OCRv6_small_rec and
+  en_PP-OCRv5_mobile_rec, unmodified model files, Apache License 2.0.
+  Their complete license and SHA-256 provenance are included in ocr/ppocr
+  in the macOS package. Source: https://github.com/PaddlePaddle/PaddleOCR
