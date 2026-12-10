@@ -13,6 +13,7 @@
  * αναλυτής (`core/bookparse.ts`, `learnGlyphs`) το μαθαίνει από τις κινήσεις όπου μόνο ένα κομμάτι είναι νόμιμο.
  */
 import { resize, type Gray } from './vision.ts';
+import {repairMarker} from './ocrwords.ts';
 
 /** πλευρά της εικόνας-προτύπου κάθε γλύφου */
 export const V = 32;
@@ -52,6 +53,7 @@ export interface RecChar {
   x: number;
   /** σιγουριά του μοντέλου */
   p: number;
+  alternatives?: Array<{ch:string;p:number}>;
 }
 
 export interface Box {
@@ -86,6 +88,7 @@ export interface PLine {
   glyphs: Glyph[];
   /** χαρακτήρας → γλύφος (-1: κενό) */
   assign: Int32Array;
+  wordRepairs?: Array<{from:number;to:number;choices:string[];literal?:string}>;
 }
 
 export interface Cand {
@@ -769,6 +772,10 @@ function lineCells(l: PLine, figs: Map<number, string>, spans: Map<number, numbe
       return;
     }
     flush(g);
+    // Recognition may omit a space across a column gutter. Word bounds must
+    // respect the visible empty ink band, otherwise that phantom wide word
+    // prevents the PDF layout stage from separating the columns.
+    if(prevG>=0&&g!==prevG&&g>=0&&last()!==' '&&l.glyphs[g].x0-l.glyphs[prevG].x1>=l.em*.8)cells.push({s:' ',g:-1});
     // «23.a4!N a6»: το «N» (νέα κίνηση) κολλημένο σε κίνηση, και μετά κενό στο μελάνι που το μοντέλο δεν έγραψε
     if (prevG >= 0 && g !== prevG && /[a-h]/.test(ch.ch) && /[KQRBN]/.test(last()) && /[!?+#\d]/.test(cells[cells.length - 2]?.s ?? '') && l.glyphs[g].x0 - l.glyphs[prevG].x1 >= 0.15 * l.em) {
       cells.push({ s: ' ', g: -1 });
@@ -833,6 +840,12 @@ export interface PWord {
 /** Οι λέξεις μιας γραμμής με τη θέση τους στη σελίδα (από τους γλύφους τους). */
 export function lineWords(l: PLine, figs: Map<number, string> = new Map(), spans: Map<number, number> = new Map()): PWord[] {
   const cells = lineCells(l, figs, spans);
+  for(const repair of [...(l.wordRepairs??[])].sort((a,b)=>b.from-a.from)){
+    let start=cells.findIndex(c=>c.g>=repair.from);
+    if(start<0)start=cells.length;
+    let end=start;while(end<cells.length&&(cells[end].g<0||cells[end].g<=repair.to))end++;
+    cells.splice(start,end-start,{s:' ',g:-1},{s:repair.literal??repairMarker(repair.choices),g:repair.from},{s:'',g:repair.to},{s:' ',g:-1});
+  }
   const words: PWord[] = [];
   let cur: Cell[] = [];
   const end = () => {

@@ -1,6 +1,7 @@
 import {reconstructDescriptiveTables,normalizeDescriptiveOcr,splitDescriptivePair} from './booktables.ts';
 import {DESC_SRC,squeezeDescriptive} from '../../core/descriptive.ts';
 import {GlyphNet} from './glyphnet.ts';
+import {visibleOcrWord,deduplicateOcrWords} from './ocrwords.ts';
 import {corroborateScanPawns} from './scanconsensus.ts';
 /**
  * Κείμενο από PDF σκακιστικού βιβλίου (pdf.js της Mozilla, Apache-2.0): γραμμές και παράγραφοι με τη
@@ -54,12 +55,14 @@ export interface Line {
   /** Explicitly recognized printed move-table row; independent of font weight. */
   moveTable?: boolean;
   systemOcr?: boolean;
+  sourceBare?: boolean;
   /** διάγραμμα (γραμματοσειρά σκακιού ή εικόνα) στη θέση αυτής της «γραμμής» */
   diagram?: BookDiagram;
 }
 
 /** Κομμάτι παραγράφου με τον ρόλο του (η κύρια γραμμή ή κείμενο/βαριάντες). */
 export interface Run {
+  bare?: boolean;
   text: string;
   main: boolean;
   /** η κύρια γραμμή του κεφαλαίου (βλ. FontRole 'top'): πάντα και `main` */
@@ -699,7 +702,7 @@ const PAWN_SQ_RE = /^[a-h][1-8]$/;
 const OCR_BOLD_MOVE_RE = /^(?:\d{1,3}(?:\.{1,3}|…))?(?:[KQRBN\u2654-\u265F\uE000-\uF8FF]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN\uE000-\uF8FF])?|[0O]-[0O](?:-[0O])?)$/;
 const OCR_DESC_RE=new RegExp('^(?:'+DESC_SRC+')[+#†‡!?]*$');
 const isOcrMove = (t: string): boolean => {
-  const text=t.trim().replace(/[+#†‡!?.,:±∓⩲⩱∞]+$/u,'');
+  const text=visibleOcrWord(t).trim().replace(/[+#†‡!?.,:±∓⩲⩱∞]+$/u,'');
   return OCR_BOLD_MOVE_RE.test(text)||OCR_DESC_RE.test(squeezeDescriptive(text.replace(/[—–−]/g,'-')));
 };
 const isOcrMoveOrNum = (t: string): boolean => isOcrMove(t) || /^\d{1,3}(?:\.{1,3}|…)?$/.test(t.trim());
@@ -1272,6 +1275,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             h.words[li] = lineWords(l, m?.figs, m?.spans);
           }
           h.pending = [];
+          if(h.words.some(ws=>ws.some(w=>w.text.includes('⟦'))))h.words=deduplicateOcrWords(h.words);
         });
         const bodyPt = ppBodyPt(held);
         const weight = ppWeight(held, bodyPt);
@@ -1468,7 +1472,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
  * της σελίδας, όπου δεν περνά σχεδόν καμία γραμμή (μόνο τίτλοι σε όλο το πλάτος). Χωρίς αυτό οι γραμμές των δύο
  * στηλών ενώνονταν.
  */
-function gutterOf(items: Item[]): { left: number; right: number; loose?: boolean; band?: boolean } | null {
+export function gutterOf(items: Item[], sparse=false): { left: number; right: number; loose?: boolean; band?: boolean } | null {
   const text = items.filter((it) => it.str.trim() && it.w > 0);
   if (text.length < 20) return null;
   const minX = Math.min(...text.map((it) => it.x));
@@ -1525,13 +1529,14 @@ function gutterOf(items: Item[]): { left: number; right: number; loose?: boolean
   const right = minX + best[1];
   const l = text.filter((it) => it.x + it.w <= right).length;
   const r = text.filter((it) => it.x >= right - 1).length;
-  if (l < text.length * 0.25 || r < text.length * 0.25) return null;
+  if (l < text.length * (sparse ? .12 : .25) || r < text.length * (sparse ? .12 : .25)) return null;
   // λίγες γραμμές περνούν όλο το κενό (σε πραγματικές στήλες μόνο οι τίτλοι)
   const crossing = new Set(byY.flatMap((it, i) => (it.x < right - 1 && it.x + it.w > left + 1 ? [rowOf[i]] : []))).size;
   if (crossing * 2 > rows) return null;
   // το κενό είναι πιο φαρδύ από ένα κενό λέξης: σε μία στήλη με κοντές γραμμές (λύσεις ασκήσεων, ένα διάγραμμα στη
   // μέση) το «κενό» μπορεί να είναι απλώς το διάστημα ανάμεσα σε δύο λέξεις των λίγων μεγάλων γραμμών
   const size = [...text.map((it) => it.size)].sort((a, b) => a - b)[text.length >> 1];
+  if(sparse&&crossing===0&&right-left>=size*3&&rows>=16)return {left,right,loose:false};
   const narrow = right - left < 0.75 * size;
   if (right - left < 0.5 * size) return null;
   // η δεξιά στήλη έχει δικό της περιθώριο: οι γραμμές της ξεκινούν στο ίδιο x, στη δεξιά άκρη του κενού. Σε μία στήλη
@@ -1735,7 +1740,7 @@ export function mixedOcrGutter(items:Item[]):{left:number;right:number;loose:boo
  const lo=Math.min(...text.map(it=>it.x)),width=Math.max(...text.map(it=>it.x+it.w))-lo;
  const g=bandGutter(text,byY,rowOf,lo,width);if(!g)return null;
  const crossing=new Set(byY.flatMap((it,i)=>it.x<g.left&&it.x+it.w>g.right?[rowOf[i]]:[])).size;
- if(crossing<2||crossing>rows*.35)return null;
+ if(crossing<1||crossing>rows*.35)return null;
  const starts=new Map<number,number>();byY.forEach((it,i)=>{if(it.x>=g.right-1)starts.set(rowOf[i],Math.min(starts.get(rowOf[i])??Infinity,it.x));});
  const size=[...text.map(it=>it.size)].sort((a,b)=>a-b)[text.length>>1];
  const aligned=[...starts.values()].filter(x=>Math.abs(x-g.right)<size*.6).length;
@@ -1744,7 +1749,8 @@ export function mixedOcrGutter(items:Item[]):{left:number;right:number;loose:boo
 
 export function pageLines(items: Item[], page: number, depth = 0, hint?: GutterHint): Line[] {
   // (αναδρομικά, ως δύο φορές: σκαναρισμένες διπλές σελίδες με δύο στήλες η καθεμιά)
-  const g = depth < 2 ? (gutterOf(items) ?? narrowOcrGutter(items) ?? (depth===1?mixedOcrGutter(items):null) ?? (hint ? hintedGutter(items, hint) : null)) : null;
+  const gutterItems=depth<2&&items.some(it=>it.str.includes('⟦'))?items.filter(it=>!it.diagram):items;
+  const g = depth < 2 ? (gutterOf(gutterItems,items.some(it=>it.str.includes('⟦'))) ?? narrowOcrGutter(items) ?? (depth===1?mixedOcrGutter(items):null) ?? (hint ? hintedGutter(items, hint) : null)) : null;
   if (!g) return groupLines(items, page);
   if(depth>0){
     const rows=groupLines(items,page);let pairs=0;
@@ -2152,6 +2158,18 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     bottom.set(l.page, Math.min(bottom.get(l.page) ?? Infinity, l.y));
   }
   const edge = (l: Line) => l.y >= top.get(l.page)! - 1 || l.y <= bottom.get(l.page)! + 1;
+  const spreadFolios=new Set<Line>();
+  if(all.some(l=>l.segs.some(s=>s.text.includes('⟦')))){
+    const candidates=lines.flatMap(l=>{
+      if(l.y<top.get(l.page)!-3*base||l.segs.some(s=>s.text.includes('⟦')))return [];
+      const t=textOf(l),m=/^(\d{1,4})(?=\D)|(?<=\D)(\d{1,4})$/.exec(t);
+      if(!m||t.length>=80||!/\p{L}{3}/u.test(t)||/(?:^|\s)[KQRBN]?[a-h][1-8]/.test(l.segs.map(s=>s.text).join(' ')))return [];
+      return [{line:l,offset:Number(m[1]??m[2])-2*l.page}];
+    });
+    const offsets=new Map<number,Set<number>>();
+    for(const c of candidates){if(!offsets.has(c.offset))offsets.set(c.offset,new Set());offsets.get(c.offset)!.add(c.line.page);}
+    for(const c of candidates)if(offsets.get(c.offset)!.size>=3)spreadFolios.add(c.line);
+  }
   const repeated = new Map<string, number>();
   for (const l of lines) if (edge(l)) repeated.set(textOf(l).replace(/\d+/g, '#'), (repeated.get(textOf(l).replace(/\d+/g, '#')) ?? 0) + 1);
   // κεφαλίδα με τον αριθμό της σελίδας, και σε λίγες σελίδες («Solutions to Advanced Exercises 351», «348 Chapter
@@ -2363,6 +2381,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     }
     const t = textOf(l);
     if (!t) continue;
+    if(spreadFolios.has(l))continue;
     // αριθμός σελίδας ή κεφαλίδα που επαναλαμβάνεται
     if (/^\d{1,4}$/.test(t) || (pages > 8 && edge(l) && (repeated.get(t.replace(/\d+/g, '#')) ?? 0) > pages * 0.3 && t.length < 80)) continue;
     if (edge(l) && (folios.get(folio(l) ?? '') ?? 0) >= 3) continue;
@@ -2398,7 +2417,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     // γραμμές (παίκτες, τόπος-χρονιά, κινήσεις) να ξεχωρίζουν και να διαβάζονται από το `gameHeadOf`
     const gameLine = (x: Line | null) =>
       x !== null && !x.diagram && scannedLine(x) && /^game\s*\d{1,3}(?:$|\s*[:–—■-]\s*\S|\s+\p{Lu}\p{Ll}?\.\p{Lu})/iu.test(rowText(x));
-    if (moveLine(l)||l.moveTable) for (const r of runsHere) r.main = true;
+    if (moveLine(l)||l.moveTable) for (const r of runsHere){r.main = true;if(l.sourceBare)r.bare=true;}
     // σελίδα από εικόνα: γραμμή μόνο με αριθμό και μία-δύο κινήσεις όπου ένα κομμάτι της βγήκε έντονο είναι όλη κύρια
     // γραμμή (το πάχος μιας μόνης λέξης δύο γραμμάτων, «c6», δεν μετριέται πάντα: «3 … c6» έχανε την κίνηση)
     // (ή καμία έντονη, αλλά με την εσοχή των κινήσεων της παρτίδας)
@@ -2545,7 +2564,7 @@ export function recoverMoveTableRows(lines:Line[]):void{
   }
   const rows=lines.filter(l=>!l.diagram&&l.segs.every(s=>s.font.startsWith('ocr'))&&/^\d{1,3}\s+/.test(l.segs.map(s=>s.text).join(' '))&&l.segs.length<=4);
   const groups:Line[][]=[];
-  for(const row of rows){const g=groups.find(g=>g[0].page===row.page&&Math.abs(g[0].x-row.x)<row.size*1.5);if(g)g.push(row);else groups.push([row]);}
+  for(const row of rows){const g=groups.find(g=>g[0].page===row.page&&Math.abs(g[0].segs[0].x-row.segs[0].x)<row.size*1.5);if(g)g.push(row);else groups.push([row]);}
   for(const group of groups){
     const algebraic=(s:string)=>isOcrMove(s.replace(/×/g,'x'))||/^(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)$/.test(s.trim());
     const pairs=group.filter(l=>l.segs.length===3&&l.segs.slice(1).every(s=>algebraic(s.text)));
@@ -2556,6 +2575,7 @@ export function recoverMoveTableRows(lines:Line[]):void{
       const moves=l.segs.slice(1).filter(s=>!/^\.{2,3}$/.test(s.text.trim()));
       if(!moves.length||moves.length>2||!moves.every(s=>algebraic(s.text)))continue;
       const n=l.segs[0];if(!/^\d{1,3}$/.test(n.text.trim()))continue;
+      l.sourceBare=true;
       n.text=n.text.trim()+(l.segs.some(s=>/^\.{2,3}$/.test(s.text.trim()))||moves[0].x>(white+black)/2?'...':'.');
       for(const s of moves)if(/^(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)$/.test(s.text.trim()))s.text=s.text.trim()[0]+'x'+s.text.trim()[1];
       l.segs=[n,...moves];
@@ -2578,6 +2598,32 @@ export function linkQuestionPrompts(paragraphs:Paragraph[]):Paragraph[]{
   return paragraphs;
 }
 
+/** A printed move number can be separated from its move by a page or column
+ * break. Transfer only an explicitly introduced pending number, never a folio. */
+export function bridgeOcrMoveNumbers(paragraphs:Paragraph[]):void{
+  for(let i=1;i<paragraphs.length;i++){
+    const prev=paragraphs[i-1],next=paragraphs[i];
+    if(!prev.ocr||!next.ocr||prev.diagram||next.diagram||next.heading||next.page-prev.page>1||!next.runs.length)continue;
+    let number=/\b(?:clearly|error|move|played|plays)\s+(\d{1,3})\s*$/i.exec(prev.text)?.[1];
+    if(!number){
+      const end=prev.text.trimEnd();
+      for(let digits=1;digits<=3;digits++){
+        const n=end.slice(-digits);if(!/^\d+$/.test(n))continue;
+        const prefix=end.slice(0,-digits);
+        if(!/(?:⟦[^⟧]+⟧|[KQRBN♔-♟\uE000-\uF8FF][a-h1-8]?[x×]?[a-h][1-8])[+#!?]*\s*$/.test(prefix))continue;
+        const last=tokenize([{text:prefix,main:true}],true).filter(t=>t.k==='move').at(-1);
+        if(last?.num!==null&&last?.num!==undefined&&last.black&&Number(n)===last.num+1){number=n;break;}
+      }
+    }
+    if(!number||!/^\s*(?:(?:\.\s*){2,3}|…|⟦|[KQRBN♔-♟\uE000-\uF8FF][a-h1-8x×])/.test(next.text))continue;
+    const cut=prev.text.lastIndexOf(number);let length=cut;
+    prev.runs=prev.runs.flatMap(r=>{const n=Math.min(length,r.text.length);length-=n;return n?[{...r,text:r.text.slice(0,n)}]:[];});
+    prev.text=prev.text.slice(0,cut);
+    next.runs[0]={...next.runs[0],text:number+' '+next.runs[0].text.trimStart(),bare:true};
+    next.text=next.runs.map(r=>r.text).join('');
+  }
+}
+
 /** Ολόκληρο το βιβλίο σε παραγράφους. */
 export async function readPdfBook(file: string, opts: ReadOptions = {}): Promise<PdfBook> {
   return pdfBookFromLines(await readPdfLines(file,opts));
@@ -2591,6 +2637,13 @@ export function pdfBookFromLines(reading:Awaited<ReturnType<typeof readPdfLines>
   recoverMoveTableRows(lines);
   const fonts = fontRoles(lines);
   const paragraphs=linkQuestionPrompts(recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))));
+  if(paragraphs.some(p=>p.text.includes('⟦')))bridgeOcrMoveNumbers(paragraphs);
+  if(paragraphs.some(p=>p.text.includes('⟦'))){
+    const firstDiagram=paragraphs.findIndex(p=>p.diagram);
+    const prefix=paragraphs.slice(0,firstDiagram<0?paragraphs.length:firstDiagram);
+    const numbered=prefix.flatMap(p=>tokenize(p.runs,true).flatMap(t=>t.k==='move'&&t.num!==null?[{page:p.page,move:t}]:[]));
+    if(numbered.length&&numbered[0].move.num!>1)warnings.push({page:numbered[0].page,text:'Απόσπασμα πριν από το πρώτο διάγραμμα / Opening fragment has no starting position in this page range; review the preceding pages.'});
+  }
   // In older books move tables use the same weight as the prose. Geometry and
   // complete descriptive tokens, rather than a font-wide bold guess, identify them.
   for(const p of paragraphs){
@@ -2602,6 +2655,42 @@ export function pdfBookFromLines(reading:Awaited<ReturnType<typeof readPdfLines>
     const headers=/^White\s+Black/i.test(text)&&moves.length>=4;
     if(rest.length>(headers?8:Math.min(10,moves.length/2)))continue;
     p.text=text;p.heading=false;p.caption=false;p.runs=[{text,main:true}];
+  }
+  for(const p of paragraphs){
+    if(!p.ocr||p.diagram||!p.text.includes('⟦'))continue;
+    const ts=tokenize([{text:p.text,main:true}],true),moves=ts.filter(t=>t.k==='move');
+    const prose=ts.filter(t=>t.k==='text').map(t=>t.raw).join('').replace(/[\s\d.,;:!?+−–—…-]/g,'');
+    if(moves.length>=4&&moves.filter(t=>t.num!==null).length>=2&&!prose){p.heading=false;p.caption=false;p.runs=[{text:p.text,main:true,bare:true}];}
+    else {
+      const lead=/^\s*\d{1,3}\s+(?:⟦[^⟧]+⟧[!?]*)/.exec(p.text);
+      if(lead){p.heading=false;p.caption=false;p.runs=[{text:lead[0],main:true,bare:true},{text:p.text.slice(lead[0].length),main:false,bare:true}];}
+    }
+  }
+  // Numbered illustrations referenced by the surrounding explanation are not
+  // exercise IDs. Keep their display number without splitting the discussion.
+  if(paragraphs.some(p=>p.text.includes('⟦'))){
+    const labels=new Set(paragraphs.flatMap(p=>p.diagram?.label?[p.diagram.label]:[])),refs=new Set<string>();
+    for(const p of paragraphs)for(const m of p.text.matchAll(/\bdiagram\s*(\d{1,4})|\((\d{1,4})\)/gi)){const n=m[1]??m[2];if(labels.has(n))refs.add(n);}
+    for(const p of paragraphs)if(p.diagram?.label&&refs.has(p.diagram.label)){p.diagram.displayLabel=p.diagram.label;p.diagram.inlineIllustration=paragraphs.some(q=>q.text.includes('('+p.diagram!.label+')'));p.diagram.illustration=true;p.diagram.label=null;p.diagram.labelExplicit=false;}
+    const used=new Set(paragraphs.flatMap(p=>p.diagram?.displayLabel?[p.diagram.displayLabel]:[]));
+    for(let i=0;i<paragraphs.length;i++){
+      const d=paragraphs[i].diagram;if(!d||d.label||d.displayLabel)continue;
+      const nearby=paragraphs.slice(i+1,i+4).filter(p=>p.page===paragraphs[i].page&&!p.diagram).map(p=>p.text).join(' ');
+      const m=/\bposition\s*\(\s*(\d{1,4})\s*\)/i.exec(nearby);
+      if(m&&!used.has(m[1])){d.displayLabel=m[1];d.illustration=true;d.inlineIllustration=false;used.add(m[1]);}
+    }
+    for(let i=0;i<paragraphs.length;i++){
+      const range=/\bdiagrams?\s+(\d{1,4})\s*[-–—]\s*(\d{1,4})/i.exec(paragraphs[i].text);if(!range)continue;
+      const first=+range[1],count=+range[2]-first+1;if(count<4||count>20)continue;
+      const grid=paragraphs.slice(i+1).filter(p=>p.diagram&&p.page<=paragraphs[i].page+1).slice(0,count);
+      if(grid.length!==count||new Set(grid.map(p=>p.page)).size!==1||grid.some(p=>!p.diagram!.label))continue;
+      const xs=grid.map(p=>p.diagram!.x??0),lo=Math.min(...xs),hi=Math.max(...xs);if(hi-lo<30)continue;
+      const col=(p:Paragraph)=>Math.round(((p.diagram!.x??0)-lo)/(hi-lo));
+      grid.sort((a,b)=>col(a)-col(b)||(b.diagram!.y??0)-(a.diagram!.y??0));
+      const matches=grid.filter((p,j)=>Number(p.diagram!.label)===first+j).length;
+      if(matches<count-1)continue;
+      grid.forEach((p,j)=>{if(Number(p.diagram!.label)!==first+j){const old=p.diagram!.label;p.diagram!.label=String(first+j);warnings.push({page:p.page,text:`Ανάκτηση αριθμού διαγράμματος ${old} → ${first+j} / Diagram number recovered from printed range and grid.`});}});
+    }
   }
   const ordinals=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
   for(const p of paragraphs){const m=/^(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+game[. ]*$/i.exec(p.text.trim());if(m){p.text='Game '+(ordinals.indexOf(m[1].toLowerCase())+1);p.heading=true;p.runs=[{text:p.text,main:false}];}}

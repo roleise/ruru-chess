@@ -36,6 +36,17 @@ function anchors(book,range,data,games){
  if(id==='capa-60-63'){check('French opening from printed table',prefix('e4 e6 d4 d5 Nc3 Bb4 exd5 exd5 Bd3 Nc6'));check('four game boundaries',games.filter(g=>g.root.children.length).length>=4);}
  if(id==='harding-30-33'){check('first independent opening',prefix('e4 c5 Nf3 d6 d4 cxd4'));check('second independent opening',prefix('e4 e5 Nf3 Nc6 Bc4 Bc5'));}
  if(id==='kotov-25-28')check('correct turn, number and printed fragment',games.some(g=>g.root.fen.split(' ')[1]==='b'&&g.root.fen.split(' ')[5]==='12'&&g.mainline().slice(0,3).map(n=>n.san).join(' ')==='Rd8 Nf1 d5'));
+ if(id==='kotov-25-28'){
+  const euwe=games.find(g=>g.root.fen.startsWith('3q1r2/p4p1k'));
+  check('actual 22.a3 with recommended siblings retained',euwe?.root.children[0]?.san==='a3'&&['b3','Rxe6'].every(s=>euwe.root.children.some(n=>n.san===s)));
+ }
+ if(id==='kotov-80-83'){
+  const reti=games.find(g=>g.root.fen.startsWith('r5k1/1N3pp1/5n2')),
+   rc4=reti?.mainline().find(n=>n.san==='Rc4'),refuted=rc4?.children.find(n=>n.san==='Nxd2');
+  check('Reti refutation stays on its own branch',refuted?.children.some(n=>n.san==='Nxd2')&&!refuted?.children.some(n=>n.san==='Bg2'));
+  check('inline mate is represented on the source variation',games.some(g=>walk(g.root).some(n=>n.san==='Nb6#'&&Position.fromFen(n.fen).isCheckmate())));
+  for(let n=175;n<=182;n++)check('unsolved exercise '+n,games.some(g=>new RegExp('^'+n+'(?:\\s|$)').test(g.headers.Event??'')&&g.root.children.length===0));
+ }
  if(id==='fischer-50-53')check('opening figurines',prefix('e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6 c4 Qc7'));
  if(id==='woodpecker-80-83'){const g=games.find(g=>g.root.fen.split(' ')[5]==='9'),n=g?.root.children.find(n=>n.san==='Nf3'),b=g?.root.children.find(n=>n.san==='Be3');check('printed sibling replies',n?.children.some(n=>n.san==='Bg4')&&b?.children.some(n=>n.san==='e5')&&!n?.children.some(n=>n.san==='e5'));}
  if(id==='woodpecker-550-553'){const expected=['Rc8','Bb4 Re2 Bc3','Bxf4 Bxb2 Rb1 Bg7','Bc3 c6 Nxb6 axb6 Rf2','Rxc3 Qxc3 Nc4 b5 Qa3 f6 Rc1','dxe5 Ng4 Qxa5 bxa5 Re1','f4'];check('seven printed mainlines',JSON.stringify(games.map(g=>g.mainline().map(n=>n.san).join(' ')))===JSON.stringify(expected));}

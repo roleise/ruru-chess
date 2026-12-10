@@ -100,6 +100,16 @@ in a recognized numbered score context. Mixed full-width prose and two-column
 continuations within scan spreads are handled separately from score tables.
 Printed game introductions are kept separate from unnamed openings when readings
 are merged. `scripts/study-source-scores.json` adds complete source score anchors
-for four Capablanca–Alekhine tables and the recovered Harding examples, plus the
-rankless-capture fragment from Kotov. These anchors supplement the unchanged
-older move-tree fingerprints; Kotov's damaged scan text still needs review.
+for four Capablanca–Alekhine tables, the recovered Harding examples and twelve
+Kotov study continuations. These anchors supplement the unchanged older
+move-tree fingerprints.
+
+Damaged scan words can be reread locally as separate figurines and move tails.
+Only alternatives supported by the image recognizer are considered; printed
+checks, origin files and legal continuations constrain their interpretation.
+Sparse scan spreads retain their physical reading columns. Explicit author cues
+keep the actual game separate from recommendations and refutations, including
+continuations across page breaks. Intermediate illustrations do not start new
+games. Missing starting positions at range boundaries remain explicit warnings;
+unsolved exercise diagrams remain unsolved when their answers are outside the
+selected pages. Source review is still required for uncertain scans.

@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Cand, PLine } from './figurines.ts';
+import type { Cand, PLine, RecChar } from './figurines.ts';
 import type { Gray } from './vision.ts';
 import { appLocalDir } from '../rename.ts';
 
@@ -28,6 +28,8 @@ export interface PpPack {
   dict: string;
   englishRec?: string;
   englishDict?: string;
+  wordRec?: string;
+  wordDict?: string;
   /** προαιρετικό τοπικό μοντέλο ONNX ταξινόμησης συμβόλων κομματιών (N/B/R/Q/K/OTHER) */
   fig?: string;
 }
@@ -59,9 +61,9 @@ export function findPpocr(language?:'english'): PpPack | null {
   try {
     const m = JSON.parse(fs.readFileSync(path.join(dir, 'ppocr.json'), 'utf8')) as Partial<PpPack>;
     if (!m.runtime || !m.det || !m.rec || !m.dict) return null;
-    if(language==='english'){if(!m.englishRec||!m.englishDict)return null;m.rec=m.englishRec;m.dict=m.englishDict;}
+    if(language==='english'){if(!m.englishRec||!m.englishDict)return null;m.wordRec=m.rec;m.wordDict=m.dict;m.rec=m.englishRec;m.dict=m.englishDict;}
     const fig = resolveFigModel(dir, m.fig);
-    const pack: PpPack = { dir, runtime: path.resolve(dir, m.runtime), det: path.resolve(dir, m.det), rec: path.resolve(dir, m.rec), dict: path.resolve(dir, m.dict), ...(fig ? { fig } : {}) };
+    const pack: PpPack = { dir, runtime: path.resolve(dir, m.runtime), det: path.resolve(dir, m.det), rec: path.resolve(dir, m.rec), dict: path.resolve(dir, m.dict), ...(fig ? { fig } : {}),...(m.wordRec&&m.wordDict?{wordRec:path.resolve(dir,m.wordRec),wordDict:path.resolve(dir,m.wordDict)}:{}) };
     return [pack.runtime, pack.det, pack.rec, pack.dict].every((f) => fs.existsSync(f)) ? pack : null;
   } catch {
     return null;
@@ -75,7 +77,7 @@ export interface PpPage {
   ms: number;
 }
 
-type Reply = { id: number; error?: string } & Partial<PpPage>;
+type Reply = { id: number; error?: string; chars?: RecChar[] } & Partial<PpPage>;
 
 export class PpOcr {
   private p: ChildProcess;
@@ -103,7 +105,7 @@ export class PpOcr {
     });
     this.p.on('error', (e) => fail(new Error(`Ο αναγνώστης δεν ξεκίνησε: ${e.message}`)));
     this.p.on('exit', () => fail(new Error('Ο αναγνώστης σταμάτησε')));
-    this.ready = this.send({ init: { runtime: pack.runtime, det: pack.det, rec: pack.rec, dict: pack.dict, ...(pack.fig ? { fig: pack.fig } : {}), threads, detSide } }).then((r) => {
+    this.ready = this.send({ init: { runtime: pack.runtime, det: pack.det, rec: pack.rec, dict: pack.dict, ...(pack.fig ? { fig: pack.fig } : {}),wordRec:pack.wordRec,wordDict:pack.wordDict, threads, detSide } }).then((r) => {
       if (r.error) throw new Error(`Ο αναγνώστης δεν φόρτωσε τα μοντέλα: ${r.error}`);
     });
     // (χωρίς αυτό, ένα σφάλμα φόρτωσης που δεν το περιμένει κανείς ακόμη θα έριχνε τον server)
@@ -129,6 +131,14 @@ export class PpOcr {
     const r = await this.send({ page, w: img.w, h: img.h, px: img.px });
     if (r.error) throw new Error(r.error);
     return { lines: r.lines ?? [], cands: r.cands ?? [], ms: r.ms ?? 0 };
+  }
+
+  /** Read an already located word without another text-detection pass. */
+  async recognize(img: Gray): Promise<RecChar[]> {
+    await this.ready;
+    const r = await this.send({ recognize: true, w: img.w, h: img.h, px: img.px });
+    if (r.error) throw new Error(r.error);
+    return r.chars ?? [];
   }
 
   /** Τερματισμός (πάντα με kill: βλ. την κεφαλίδα). */

@@ -12,7 +12,8 @@
  */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { analyseLine, isDotLine, moveDots, V, type Box, type Cand, type PLine, type RecChar } from './figurines.ts';
+import { analyseLine, glyphRaw, blurVec, isDotLine, moveDots, V, type Box, type Cand, type PLine, type RecChar } from './figurines.ts';
+import {scoreGlyphWords,moveSuffixes,isolateInlineGlyph,splitInkLines} from './ocrwords.ts';
 import { resize, type Gray } from './vision.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,6 +25,8 @@ interface Init {
   rec: string;
   dict: string;
   fig?: string;
+  wordRec?: string;
+  wordDict?: string;
   threads: number;
   /** η μεγαλύτερη πλευρά της εικόνας στον εντοπισμό γραμμών */
   detSide: number;
@@ -131,7 +134,7 @@ async function findLines(ort: Ort, s: Ort, img: Gray, side: number): Promise<Box
 }
 
 /** Μία γραμμή κειμένου (απόκομμα): οι χαρακτήρες με τη θέση (0..1 του πλάτους) και τη σιγουριά τους. */
-async function readLine(ort: Ort, s: Ort, dict: string[], img: Gray): Promise<RecChar[]> {
+async function readLine(ort: Ort, s: Ort, dict: string[], img: Gray, alternatives=false): Promise<RecChar[]> {
   const H = 48;
   const rw = Math.min(3200, Math.max(1, Math.ceil((H * img.w) / img.h)));
   const W = Math.max(320, rw);
@@ -161,7 +164,10 @@ async function readLine(ort: Ort, s: Ort, dict: string[], img: Gray): Promise<Re
         best = c;
       }
     }
-    if (best !== 0 && best !== prev) chars.push({ ch: dict[best], x: Math.min(1, ((t + 0.5) / T) * (W / rw)), p: bp });
+    if (best !== 0 && best !== prev) {
+      const alts=alternatives?dict.flatMap((ch,c)=>/^[a-h1-8x+#!?]$/.test(ch)?[{ch,p:d[off+c]}]:[]).sort((a,b)=>b.p-a.p).slice(0,5):undefined;
+      chars.push({ ch: dict[best], x: Math.min(1, ((t + 0.5) / T) * (W / rw)), p: bp,...(alts?{alternatives:alts}:{}) });
+    }
     prev = best;
   }
   return chars;
@@ -173,6 +179,9 @@ let rec: Ort = null;
 let fig: Ort = null;
 let dict: string[] = [];
 let detSide = 1600;
+let alternate:Promise<{rec:Ort;dict:string[]}>|null=null;
+let alternatePaths:Pick<Init,'wordRec'|'wordDict'>={};
+let sessionOptions:object={};
 
 /** Ομαδική ταξινόμηση όλων των υποψήφιων συμβόλων της σελίδας σε μία κλήση ONNX (`[N,1,32,32]` -> softmax `[N,6]`). */
 async function classifyCands(o: Ort, s: Ort, cands: Cand[]): Promise<void> {
@@ -205,6 +214,7 @@ async function classifyCands(o: Ort, s: Ort, cands: Cand[]): Promise<void> {
 async function init(m: Init): Promise<void> {
   ort = createRequire(import.meta.url)(m.runtime);
   const opts = { intraOpNumThreads: m.threads, interOpNumThreads: 1, logSeverityLevel: 3 };
+  sessionOptions=opts;alternatePaths={wordRec:m.wordRec,wordDict:m.wordDict};
   det = await ort.InferenceSession.create(m.det, opts);
   rec = await ort.InferenceSession.create(m.rec, opts);
   fig = null;
@@ -233,7 +243,31 @@ async function readPage(page: number, img: Gray): Promise<{ lines: PLine[]; cand
     lines.push(res.l);
     cands.push(...res.cands);
   }
+  if((lines.map(l=>l.chars.map(c=>c.ch).join('')).join(' ').match(/\b(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)\b/g)??[]).length>=2){
+    const records=lines.map((l,i)=>({l,cands:cands.filter(c=>c.line===i)}));
+    lines.length=0;cands.length=0;
+    for(const record of records){
+      const {l}=record,c=crop(img,l.box);let replacements:Array<{l:PLine;cands:Cand[]}>|null=null;
+      // Low-resolution detection may join several skewed rows/columns into one
+      // tall box. Retry that small region at its original raster resolution.
+      if(c.h>l.em*1.7&&c.w>l.em*7&&l.glyphs.length>20){
+        const cuts=splitInkLines(c,l.em);
+        const boxes=cuts.length?cuts:(await findLines(ort,det,c,Math.min(1800,detSide))).filter(b=>b.y1-b.y0<c.h*.8&&b.x1-b.x0>l.em*1.5);
+        let ink=0,covered=0;
+        for(let y=0;y<c.h;y++)for(let x=0;x<c.w;x++)if(c.px[y*c.w+x]<160){ink++;if(boxes.some(b=>x>=b.x0&&x<b.x1&&y>=b.y0&&y<b.y1))covered++;}
+        if(boxes.length>=2&&ink&&covered/ink>=.98){
+          replacements=[];
+          for(const b of boxes){const patch=crop(c,b),chars=await readLine(ort,rec,dict,patch);if(!chars.length){replacements=null;break;}
+            const box={x0:l.box.x0+b.x0,x1:l.box.x0+b.x1,y0:l.box.y0+b.y0,y1:l.box.y0+b.y1};
+            replacements.push(analyseLine(patch,chars,box,patch.h/1.05,page,0));
+          }
+        }
+      }
+      for(const r of replacements??[record]){for(const cand of r.cands)cand.line=lines.length;lines.push(r.l);cands.push(...r.cands);}
+    }
+  }
   if (fig && cands.length) await classifyCands(ort, fig, cands);
+  if(fig)await repairScoreWords(page,img,lines,cands);
   // το unblurred patch χρειάζεται μόνο στον ταξινομητή· δεν περνά στο IPC
   for (const c of cands) delete c.raw;
   // και όσες δεν βρήκε καθόλου ο εντοπισμός
@@ -241,14 +275,81 @@ async function readPage(page: number, img: Gray): Promise<{ lines: PLine[]; cand
   return { lines, cands };
 }
 
+/** Local word retries keep the figurine out of the text reader's input. Neither
+ * a missing rank nor a confused file is invented: alternatives come from pixel
+ * recognition and are retained until the legal game position is available. */
+async function repairScoreWords(page:number,img:Gray,lines:PLine[],detected:Cand[]):Promise<void>{
+  const words=scoreGlyphWords(lines),eligible=new Set(words.map(w=>w.line));
+  // A move may share an OCR word with the next move number. The detector's
+  // figurine candidates still locate its prefix; its recognized destination
+  // rank locates the end without consuming the following number or move.
+  for(const cand of detected){
+    if(!eligible.has(cand.line))continue;
+    const l=lines[cand.line],indices=l.chars.map((_c,i)=>i).filter(i=>l.assign[i]>=cand.glyph+cand.span);
+    const after=indices.slice(0,10).map(i=>l.chars[i].ch).join('');
+    const m=/^\s*[a-h]??[1-8]??[x×]?[a-h][1-8lI]/.exec(after);if(!m)continue;
+    const to=l.assign[indices[m[0].length-1]];
+    if(to<cand.glyph+cand.span||l.glyphs[to].x1-l.glyphs[cand.glyph].x0>l.em*6)continue;
+    if(!words.some(w=>w.line===cand.line&&w.from===cand.glyph&&w.to===to&&w.span===cand.span))words.push({line:cand.line,from:cand.glyph,to,span:cand.span,supplemental:true});
+  }
+  words.splice(1000);
+  const boxes=words.map(w=>{
+    const l=lines[w.line],gs=l.glyphs.slice(w.from,w.from+w.span);
+    return {x0:l.box.x0+Math.min(...gs.map(g=>g.x0)),x1:l.box.x0+Math.max(...gs.map(g=>g.x1))+1,y0:l.box.y0+Math.min(...gs.map(g=>g.y0)),y1:l.box.y0+Math.max(...gs.map(g=>g.y1))+1};
+  });
+  const cands:Cand[]=boxes.map((b,i)=>{const clean=isolateInlineGlyph(crop(img,b)),raw=glyphRaw(clean,{x0:0,y0:0,x1:clean.w-1,y1:clean.h-1});return {page,line:words[i].line,glyph:words[i].from,span:words[i].span,vec:blurVec(raw),raw,ch:'',p:0,move:true};});
+  await classifyCands(ort,fig,cands);
+  for(let i=0;i<words.length;i++){
+    const w=words[i],l=lines[w.line],ps=cands[i].probs!;
+    if(w.supplemental&&l.wordRepairs?.some(r=>r.from<w.from+w.span&&r.to>=w.from))continue;
+    const retryPlain=async()=>{
+      if(!w.plain)return;
+      const gs=l.glyphs.slice(w.from,w.to+1),b={x0:l.box.x0+Math.min(...gs.map(g=>g.x0)),x1:l.box.x0+Math.max(...gs.map(g=>g.x1))+1,y0:l.box.y0+Math.min(...gs.map(g=>g.y0)),y1:l.box.y0+Math.max(...gs.map(g=>g.y1))+1};
+      const texts:string[]=[];
+      for(const pad of [2,5]){const box={x0:Math.max(0,b.x0-pad),y0:Math.max(0,b.y0-pad),x1:Math.min(img.w,b.x1+pad),y1:Math.min(img.h,b.y1+pad)};
+        const cs=await readLine(ort,rec,dict,crop(img,box));
+        if(cs.some(c=>c.p<.85))return;
+        texts.push(cs.map(c=>c.ch).join(''));
+      }
+      if(texts[0]!==texts[1]||!(/^[a-h][1-8]$/.test(texts[0])||/^\d{1,3}$/.test(texts[0])))return;
+      (l.wordRepairs??=[]).push({from:w.from,to:w.to,choices:[],literal:texts[0]});
+    };
+    const best=Math.max(...ps.slice(0,5));if(best<.5||ps[5]>=.35){await retryPlain();continue;}
+    const pieces=['N','B','R','Q','K'].filter((_p,j)=>ps[j]>=Math.max(.1,best*.25));
+    const tail=l.glyphs.slice(w.from+w.span,w.to+1);if(!tail.length)continue;
+    const b={x0:l.box.x0+Math.min(...tail.map(g=>g.x0)),x1:l.box.x0+Math.max(...tail.map(g=>g.x1))+1,y0:l.box.y0+Math.min(...tail.map(g=>g.y0)),y1:l.box.y0+Math.max(...tail.map(g=>g.y1))+1};
+    const padded=(b:Box,n:number):Box=>({x0:Math.max(0,b.x0-n),y0:Math.max(0,b.y0-n),x1:Math.min(img.w,b.x1+n),y1:Math.min(img.h,b.y1+n)});
+    const whole={x0:boxes[i].x0,x1:b.x1,y0:Math.min(boxes[i].y0,b.y0),y1:Math.max(boxes[i].y1,b.y1)};
+    const suffixes=new Set<string>();
+    for(const [box,isWhole]of [[padded(b,3),false],[padded(whole,2),true]] as const){
+      const cs=await readLine(ort,rec,dict,crop(img,box),true);
+      for(const s of moveSuffixes(cs,isWhole))suffixes.add(s);
+    }
+    if(!suffixes.size&&alternatePaths.wordRec&&alternatePaths.wordDict&&fs.existsSync(alternatePaths.wordRec)&&fs.existsSync(alternatePaths.wordDict)){
+      alternate??=(async()=>({rec:await ort.InferenceSession.create(alternatePaths.wordRec,sessionOptions),dict:loadDict(alternatePaths.wordDict!)}))();
+      const alt=await alternate;
+      for(const [box,isWhole]of [[padded(b,3),false],[padded(whole,2),true],[padded(whole,5),true]] as const){
+        const cs=await readLine(ort,alt.rec,alt.dict,crop(img,box),true);
+        for(const s of moveSuffixes(cs,isWhole))suffixes.add(s);
+      }
+    }
+    if(!suffixes.size){await retryPlain();continue;}
+    const choices=pieces.flatMap(p=>[...suffixes].map(s=>p+s));
+    (l.wordRepairs??=[]).push({from:w.from,to:w.to,choices});
+  }
+}
+
 if (process.send) {
   let queue: Promise<void> = Promise.resolve();
-  process.on('message', (m: { id: number; init?: Init; page?: number; w?: number; h?: number; px?: Uint8Array }) => {
+  process.on('message', (m: { id: number; init?: Init; recognize?: boolean; page?: number; w?: number; h?: number; px?: Uint8Array }) => {
     queue = queue.then(async () => {
       try {
         if (m.init) {
           await init(m.init);
           process.send!({ id: m.id });
+        } else if (m.recognize) {
+          const chars = await readLine(ort, rec, dict, { w: m.w!, h: m.h!, px: m.px! },true);
+          process.send!({ id: m.id, chars });
         } else {
           const t0 = Date.now();
           const res = await readPage(m.page!, { w: m.w!, h: m.h!, px: m.px! });
