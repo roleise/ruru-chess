@@ -42,14 +42,16 @@ function piece(s: string): { type: number; files: number[] } | null {
 }
 
 /** Όλες οι νόμιμες υποψήφιες περιγραφικές κινήσεις. */
-export function descriptiveMoves(pos: Position, text: string): number[] {
-  const t = text.replace(/\s+/g, '').replace(/Kt/g, 'N').replace(/[—–−]/g, '-').replace(/×/g, 'x').replace(/(?:ch|\+|†)+$/i, '').replace(/e\.?p\.?$/, '');
+export function descriptiveMoves(pos: Position, text: string,check?:'+'|'#'): number[] {
+  const printedCheck=check??(/(?:#|‡)\.?$/.test(text)?'#':/(?:ch|\+|†)\.?$/i.test(text)?'+':undefined);
+  const matchingCheck=(moves:number[])=>printedCheck?moves.filter(move=>{const san=pos.san(move);return printedCheck==='#'?san.endsWith('#'):/[+#]$/.test(san);}):moves;
+  const t = text.replace(/\s+/g, '').replace(/Kt/g, 'N').replace(/[—–−]/g, '-').replace(/×/g, 'x').replace(/(?:ch|[+#†‡])+\.?$/i, '').replace(/e\.?p\.?$/, '');
   const legal = pos.legalMoves();
   const castle = /^Castles(?:\(?([KQ])R?\)?)?$/i.exec(t);
   if (castle) {
     const cs = legal.filter((m) => m & F_CASTLE);
     const side = castle[1] ? cs.filter((m) => (moveTo(m) & 7) === (castle[1] === 'K' ? 6 : 2) || (castle[1] === 'K' ? (moveTo(m) & 7) > 4 : (moveTo(m) & 7) < 4)) : cs;
-    return side;
+    return matchingCheck(side);
   }
   const m = /^([KQRNBP]+)(?:\(([KQRNB]*[1-8])\)|\/([KQRNB]*[1-8]))?([-x])([KQRNBP]*[1-8]?)(?:\(([KQRNB]*[1-8])\)|\/([KQRNB]*[1-8]))?(?:=?\(?([QRNB])\)?)?$/.exec(t);
   if (!m) return [];
@@ -99,12 +101,12 @@ export function descriptiveMoves(pos: Position, text: string): number[] {
   }
   if (promo) cand = cand.filter((x) => x.promo === promo);
   else if (cand.some((x) => x.promo)) cand = cand.filter((x) => !x.promo || x.promo === QUEEN);
-  return cand.map(c=>c.mv);
+  return matchingCheck(cand.map(c=>c.mv));
 }
 
 /** Η κίνηση στη θέση `pos`· 0 όταν δεν υπάρχει ή δεν ξεχωρίζει μία. */
 /** Ambiguity is resolved by the book parser's printed continuation. */
-export function descriptiveMove(pos:Position,text:string):number{const moves=descriptiveMoves(pos,text);return moves.length===1?moves[0]:0;}
+export function descriptiveMove(pos:Position,text:string,check?:'+'|'#'):number{const moves=descriptiveMoves(pos,text,check);return moves.length===1?moves[0]:0;}
 
 /**
  * Τα κενά και οι παύλες του OCR μέσα σε περιγραφικές κινήσεις («P—K 4», «Kt — K B 3», «Q x P», «P XP», «P——Q 4»,
@@ -112,11 +114,11 @@ export function descriptiveMove(pos:Position,text:string):number{const moves=des
  */
 export function squeezeDescriptive(s: string): string {
   const piece = String.raw`(?:[KQ]\s?(?:R|Kt|N|B)\s?P|[KQ]\s?(?:R|Kt|N|B)|(?:R|Kt|N|B)\s?P|K|Q|R|B|Kt|N|P)`;
-  const sq = String.raw`(?:[KQ]\s?(?:R|Kt|N|B)?|R|Kt|N|B)\s?[1-8Il](?![A-Za-z0-9])`;
+  const sq = String.raw`(?:[KQ]\s?(?:R|Kt|N|B)?|R|Kt|N|B)\s?[1-8Iil](?![A-Za-z0-9]|\.{2}|…)`;
   const re = new RegExp(String.raw`(^|[\s(\[.…,;:])(${piece})\s?(-{1,2}|[—–]{1,2}|x|X|×)\s?(${sq}|${piece}(?![a-z]))`, 'g');
   return s.replace(re, (_m, pre: string, a: string, op: string, b: string) => {
     const capture = /^[xX×]$/.test(op);
-    const target = b.replace(/\s/g, '').replace(/[Il]$/, '1');
+    const target = b.replace(/\s/g, '').replace(/[Iil]$/, '1');
     return `${pre}${a.replace(/\s/g, '')}${capture ? 'x' : '-'}${target}`;
   });
 }

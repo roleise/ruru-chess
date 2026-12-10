@@ -11,6 +11,7 @@ const args=process.argv.slice(2),option=(name,fallback)=>{const i=args.indexOf(n
 const fixtures=option('--fixtures',process.env.RURU_STUDY_FIXTURES),out=option('--out',null);
 if(!fixtures)throw Error('Use --fixtures <directory containing the local book-id.pdf files>');
 if(out)fs.mkdirSync(out,{recursive:true});
+const sourceScores=JSON.parse(fs.readFileSync(new URL('./study-source-scores.json',import.meta.url)));
 const manifest=JSON.parse(fs.readFileSync(new URL('./study-book-cases.json',import.meta.url)));
 const router=new Router();registerBooks(router,{});
 const server=await router.listen(0,'127.0.0.1'),base=`http://127.0.0.1:${server.address().port}`,results=[];
@@ -20,6 +21,7 @@ function anchors(book,range,data,games){
  const prefix=s=>games.some(g=>g.mainline().map(n=>n.san).slice(0,s.split(' ').length).join(' ')===s);
  const placement=s=>games.some(g=>g.root.fen.split(' ')[0]===s);
  const id=book+'-'+range.join('-');
+ for(const [i,score]of (sourceScores[id]??[]).entries())check('source score '+(i+1),prefix(score));
  if(id==='king-35-37')check('complete printed opening',prefix('e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O dxc3'));
  if(id==='king-70-72'){check('all nine diagrams',data.stats?.diagrams===9&&games.length===9);check('pawn g2',placement('8/p5b1/6kp/6p1/5p2/6B1/P4PPP/6K1'));}
  if(id==='hertan-12-16')check('forcing fragment retained',prefix('e6 O-O Rxc5 Rxc5 exd7 Rxg5'));

@@ -24,7 +24,7 @@ it('carries a numbered exercise prompt across a page break',()=>{
 });
 it('recovers explicit numbering for complete historical OCR table rows',()=>{
  const line={page:1,x:10,y:100,size:10,segs:[{text:'3 Kt—QB3 B-Kt5 (a)',x:10,end:150,font:'ocr'}]} as Line;
- recoverMoveTableRows([line]);expect(line.segs[0].text).toBe('3. Kt-QB3 B-Kt5 (a)');expect(line.segs[0].font).toBe('ocr-b');
+ recoverMoveTableRows([line]);expect(line.segs[0].text).toBe('3. Kt-QB3 3... B-Kt5 (a)');expect(line.segs[0].font).toBe('ocr-b');
 });
 it('splits ascending solutions without treating unrelated prose as a move list',()=>{
  const placement='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
@@ -60,4 +60,29 @@ it('preserves a book-wide bare-numbering convention when an independent game is 
  const text='The following short game: 1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 4 Ba4 Nf6 5 O-O Be7 6 Re1 b5 7 Bb3 d6 8 c3 O-O 9 h3 Nb8 10 d4 Nbd7 11 c4 c6 12 cxb5 axb5 13 Nc3 Bb7 14 Bg5 b4 15 Nb1 h6 16 Bh4 c5 17 dxe5 Nxe4 18 Bxe7 Qxe7 19 exd6 Qf6 20 Nbd2 Nxd6';
  const gs=parseBook([{...p(text,true),ocr:true}],{title:'test',author:''}).games.filter(g=>g.root.children.length);
  expect(gs[0].mainline()).toHaveLength(40);
+});
+it('keeps rankless pawn captures in their numbered position and leaves prose alone',()=>{
+ const board={...p(''),diagram:{placement:'r1b2rk1/2q1bppp/p2p1n2/npp1p3/3PP3/2P2N1P/PPBN1PP1/R1BQR1K1',turn:'b' as const,label:null,caption:'',id:0}};
+ const r=parseBook([board,p('12...Rd8 13.Nf1 d5 14.ed ed 15.cd Nxd5. He will be ready.',true)],{title:'test',author:'',trusted:()=>true,fixed:()=>true});
+ expect(r.games[0].mainline().map(n=>n.san)).toEqual(['Rd8','Nf1','d5','exd5','exd4','cxd4','Nxd5']);
+ expect(r.pgn).toContain('He will be ready');
+});
+it('does not make diagram moves from unnumbered prose square references',()=>{
+ const board={...p(''),ocr:true,diagram:{placement:'rr2b1n1/p3q1kp/4p1p1/4Pp2/2pP1P2/2P2N2/2BQ2PP/R3R1K1',turn:'w' as const,label:null,caption:'',id:0}};
+ const r=parseBook([board,{...p('The a7 pawn would be strong, but it is simply a weakness.'),ocr:true}],{title:'test',author:'',trusted:()=>true,fixed:()=>true});
+ expect(r.games.every(g=>!g.root.children.length)).toBe(true);
+});
+it('starts an OCR game introduced by a diagram caption across bare-numbered rows',()=>{
+ const intro={...p('Diagram 25.3 arose by 1 c4 g6'),ocr:true,caption:true};
+ const row={...p('2 Nc3 Bg7 3 g3 d6 4 Bg2 c6'),ocr:true,heading:true};
+ const context=p('1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 4 Ba4 Nf6 5 O-O Be7 6 Re1 b5 7 Bb3 d6 8 c3 O-O 9 h3 Nb8 10 d4 Nbd7 11 c4 c6 12 cxb5 axb5 13 Nc3 Bb7 14 Bg5 b4 15 Nb1 h6 16 Bh4 c5 17 dxe5 Nxe4 18 Bxe7 Qxe7 19 exd6 Qf6 20 Nbd2 Nxd6',true);
+ const r=parseBook([context,intro,row],{title:'test',author:''});
+ expect(r.games.some(g=>g.mainline().map(n=>n.san).join(' ')==='c4 g6 Nc3 Bg7 g3 d6 Bg2 c6')).toBe(true);
+});
+it('never merges a separately introduced printed game into an unnamed opening sharing its first moves',async()=>{
+ const {mergeStudyGames}=await import('../src/server/books/studymerge.ts');
+ const ordinary=parseBook([p('1.c4 g6 2.Nc3 Bg7 3.d4 d6',true)],{title:'test',author:''}).games;
+ const named=parseBook([{...p('Game 2'),heading:true},p('1.c4 g6 2.Nc3 Bg7 3.g3 d6',true)],{title:'test',author:''}).games;
+ const r=mergeStudyGames(ordinary,named);
+ expect(r.games).toHaveLength(2);expect(r.games.map(g=>g.mainline()[4].san)).toEqual(['d4','g3']);
 });

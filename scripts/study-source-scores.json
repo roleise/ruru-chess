@@ -1,0 +1,16 @@
+{
+  "capa-60-63": [
+    "e4 e6 d4 d5 Nc3 Bb4 exd5 exd5 Bd3 Nc6 Ne2 Nge7 O-O Bf5 Bxf5 Nxf5 Qd3 Qd7 Nd1 O-O Ne3 Nxe3 Bxe3 Rfe8 Nf4 Bd6 Rfe1 Nb4 Qb3 Qf5 Rac1 Nxc2 Rxc2 Qxf4 g3 Qf5 Rce2 b6 Qb5 h5 h4 Re4 Bd2 Rxd4 Bc3 Rd3 Be5 Rd8 Bxd6 Rxd6 Re5 Qf3 Rxh5 Qxh5 Re8+ Kh7 Qxd3+ Qg6 Qd1 Re6 Ra8 Re5 Rxa7 c5 Rd7 Qe6 Qd3+ g6 Rd8 d4 a4 Re1+ Kg2 Qc6+ f3 Re3 Qd1 Qe6 g4 Re2+ Kh3 Qe3 Qh1 Qf4 h5 Rf2",
+    "d4 Nf6 c4 e6 Nc3 d5 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Qc2 a6 cxd5 Nxd5 Bxe7 Qxe7 Be2 Re8 O-O Nxc3 Qxc3 e5 Rfd1 exd4 Nxd4 Nf6 Bf3 Bg4 Bxg4 Nxg4 Nf5 Qf6 Qxf6 Nxf6",
+    "d4 Nf6 Nf3 b6 g3 Bb7 Bg2 c5 O-O cxd4 Nxd4 Bxg2 Kxg2 d5 c4 e6 Qa4+ Qd7 Nb5 Nc6 cxd5 exd5 Bf4 Rc8 Rc1 Bc5 b4 Bxb4 Rxc6 Rxc6 Qxb4 Ne4 Nd2 Nxd2 Qxd2 O-O Rd1 Rc5 Nd4 Re8 Nb3 Rcc8 e3 Qa4 Qxd5 Rc2 Rd2 Rxa2 Rxa2 Qxa2 Qc6 Rf8 Nd4 Kh8 Be5 f6 Ne6 Rg8 Bd4 h6 h4 Qb1 Nxg7 Qg6 h5 Qf7 Nf5 Kh7 Qe4 Re8 Qf4 Qf8 Nd6 Re7 Bxf6 Qa8+ e4 Rg7 Bxg7 Kxg7 Nf5+ Kf7 Qc7+",
+    "d4 Nf6 c4 e6 Nc3 d5 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 a3 a6 Qc2 Re8 Bd3 h6 Bf4 dxc4 Bxc4 b5 Ba2 Bb7 O-O c5 dxc5 Nxc5 Rfd1 Qb6 Be5 Rac8 Qe2 Nce4 Bd4 Bc5 Nxe4 Bxd4 Nxd4 Bxe4 Bb1 Rxc1 Rxc1 Bxb1 Rxb1 Rc8 Qe1 Qc7 h3 Ne4 Ne2 Qe5 Rc1 Rxc1 Qxc1 Qc5 Qxc5 Nxc5 Nd4 Kf8 b4 Na4 Kf1 Nb6 Nb3 Nc4 Nc5 Nxa3 Nxa6 Ke7 Ke2 Kd6 Kd3 Nc4 Nc5 f5 Kc3 Kd5 Na6 Kd6 Nc5 Nb6 Nd3 e5 Kb3 Nc4 Kc3 Kd5 Nc5 Nb6 Kd3 g6 Na6 e4+ Kc3 Kc6"
+  ],
+  "harding-90-93": [
+    "c4 g6 Nc3 Bg7 d4 d6 e4 e5 d5 Nd7 Be3 Bh6 Qd2 Bxe3 Qxe3 a6 b4 f5 exf5 gxf5 Nf3 Ngf6 Be2 Qe7 g3 Nf8 Nh4 Ng6 Qg5 Nxd5 Qxe7+ Ndxe7",
+    "e4 g6 d4 Bg7 Nc3 c6 f4 d5 e5 h5 Nf3 Nh6 Be3 Bg4 Be2 e6 Qd2 Nd7 O-O-O b5 h3 Bxf3 Bxf3 h4 Bf2 Bf8 Ne2 Nf5 Kb1 Nb6 Bg4 Nc4 Qe1 a5 Bxf5 gxf5 Ng1 Bb4 Qe2 a4 Nf3",
+    "c4 g6 Nc3 Bg7 g3 d6 Bg2 c6 e4 e5 Nge2 Be6 d3 Qd7 h3 Ne7 Qa4 Na6 b4 O-O a3 Nc7 Bd2"
+  ],
+  "kotov-25-28": [
+    "Rd8 Nf1 d5 exd5 exd4 cxd4 Nxd5"
+  ]
+}

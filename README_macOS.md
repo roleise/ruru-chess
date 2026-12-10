@@ -91,3 +91,15 @@ The fixture names and 26 page ranges are recorded in
 Passing these source anchors is not a claim that every variation in every book
 has been recognized. Unresolved moves and uncorroborated diagrams remain visible
 for review.
+
+Historical score tables are reconstructed from repeated number columns and word
+baselines before paragraph analysis. Side-by-side table halves stay in move
+order; attached footnote letters and printed check marks remain constraints.
+Short pawn captures such as `ed`/`cd` are resolved only against the legal position
+in a recognized numbered score context. Mixed full-width prose and two-column
+continuations within scan spreads are handled separately from score tables.
+Printed game introductions are kept separate from unnamed openings when readings
+are merged. `scripts/study-source-scores.json` adds complete source score anchors
+for four Capablanca–Alekhine tables and the recovered Harding examples, plus the
+rankless-capture fragment from Kotov. These anchors supplement the unchanged
+older move-tree fingerprints; Kotov's damaged scan text still needs review.

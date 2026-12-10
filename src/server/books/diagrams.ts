@@ -6,7 +6,7 @@
  */
 import type { BookDiagram } from '../../core/bookparse.ts';
 
-export type Item = { str: string; x: number; y: number; w: number; size: number; font: string; systemOcr?: boolean; diagram?: BookDiagram };
+export type Item = { inkY?: number; str: string; x: number; y: number; w: number; size: number; font: string; systemOcr?: boolean; diagram?: BookDiagram };
 
 /** Η αντιστοίχιση των γραμματοσειρών Alpha/Merida: πεζά σε λευκό τετράγωνο, κεφαλαία σε μαύρο. */
 const PIECE: Record<string, string> = { p: 'P', n: 'N', b: 'B', r: 'R', q: 'Q', k: 'K', o: 'p', m: 'n', v: 'b', t: 'r', w: 'q', l: 'k' };

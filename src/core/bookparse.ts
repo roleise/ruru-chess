@@ -257,13 +257,15 @@ const adjacentFiles = (f: string, to: string): boolean => Math.abs(f.charCodeAt(
 function hasShortCaptures(paragraphs: BookParagraph[], image = false): boolean {
   let short = 0;
   let full = 0;
+  let rankless = 0;
   for (const p of paragraphs) {
     const t = image ? imageRepair(p.text) : p.text;
+    rankless += ranklessScores(t).count;
     for (const m of t.matchAll(SHORT_CAPTURE_COUNT_RE)) if (adjacentFiles(m[2], m[3])) short++;
     full += t.match(/(?:^|[\s(.…,;:[])[a-h]x[a-h][1-8]/g)?.length ?? 0;
   }
   const pages = new Set(paragraphs.map((p) => p.page)).size;
-  return (short >= 20 && short >= 3 * full) || (pages <= 10 && short >= 3 && short >= 3 * full) || (pages <= 3 && short >= 2 && full === 0);
+  return (rankless >= 3 && rankless >= 3 * full) || (short >= 20 && short >= 3 * full) || (pages <= 10 && short >= 3 && short >= 3 * full) || (pages <= 3 && short >= 2 && full === 0);
 }
 /** σύμβολο κομματιού από εικόνα που δεν ανήκει σε ομάδα σχήματος (όπως το `FIG_LONE` του αναγνώστη εικόνας) */
 const IMG_LONE = '';
@@ -272,6 +274,18 @@ const isImgLone = (g: string): boolean => g.length === 1 && g.charCodeAt(0) >= 0
 const IMG_SAN_SRC = String.raw`(?:(?:[-]|[KQRBN])?[a-h]?[1-8]?x?[a-h][1-8]|[0O]-[0O](?:-[0O])?)[+#†‡]?[!?]{0,2}`;
 /** δύο κινήσεις κολλημένες, χωρίς το κενό ανάμεσα («21.g5hg5», «24.h5♗f6», «1.e4c52.♘f3», και χωρίς τελεία «1 e4e5») */
 const IDEO_DOTS_RE = new RegExp(String.raw`(^|[\s(])(\d{1,3}) ?[㐀-鿿]{2,3} ?(?=${IMG_SAN_SRC})`, 'g');
+// Rankless pawn captures belong to numbered score clusters, never ordinary prose ("he", "be").
+const RANKLESS_CAPTURE_SRC = String.raw`(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)`;
+const RANKLESS_SCORE_RE = new RegExp(String.raw`(^|[\s(])(\d{1,3}\s*(?:\.{1,3}|…)?\s*)(${IMG_SAN_SRC}|${RANKLESS_CAPTURE_SRC})(?:[ \t]+(${IMG_SAN_SRC}|${RANKLESS_CAPTURE_SRC}))?(?![A-Za-z0-9])`, 'g');
+function ranklessScores(text:string, convert=false):{text:string;count:number}{
+ let count=0;
+ text=text.replace(RANKLESS_SCORE_RE,(all,pre:string,num:string,a:string,b:string|undefined)=>{
+  const capture=(s:string)=>{if(!new RegExp('^'+RANKLESS_CAPTURE_SRC+'$').test(s))return s;count++;return convert?s[0]+'x'+s[1]:s;};
+  const first=capture(a),second=b?capture(b):undefined;
+  return pre+num+first+(second?' '+second:'');
+ });
+ return {text,count};
+}
 const GLUED_RE = new RegExp(String.raw`((?:^|[\s(])\d{1,3}(?:\.\s?|\s)${IMG_SAN_SRC})(?=${IMG_SAN_SRC}(?:\d{1,3}\.|[\s,;:.)∞±∓=²³⩲⩱□→↑⇄⇆]|$))`, 'g');
 
 /**
@@ -427,7 +441,7 @@ function ocrRepair(s: string): string {
  * Περιγραφική σημειογραφία («P-K4», βλ. descriptive.ts): κάθε κίνηση γίνεται χαρακτήρας ιδιωτικής χρήσης (U+E800…)
  * με ψεύτικο τετράγωνο («a1»), ώστε να περνά από την ανάγνωση σαν κίνηση· η `sanIn` τη λύνει στη θέση.
  */
-const DESC_RE = new RegExp(String.raw`(^|[\s(\[.…,;:])(${DESC_SRC})(\s?(?:dis\.?\s?|dbl\.?\s?)?ch(?![a-z])|\+)?(?=$|[\s,;:.!?)\]])`, 'g');
+const DESC_RE = new RegExp(String.raw`(^|[\s(\[.…,;:])(${DESC_SRC})(\s?(?:dis\.?\s?|dbl\.?\s?)?ch(?![a-z])|\+)?(?=$|[\s(\[,;:.!?)\]])`, 'g');
 const descCode = new Map<string, string>();
 const descText = new Map<string, string>();
 
@@ -605,9 +619,9 @@ function sanIn(pos: Position, san: string, ahead: string[] = [], far?: () => str
   }
   const desc = descText.get(ph);
   if (desc) {
-    const direct=descriptiveMove(pos,desc);if(direct)return direct;
+    const direct=descriptiveMove(pos,desc,check);if(direct)return direct;
     const printed=far?.()??ahead;
-    if(printed.length>=3){const scored=descriptiveMoves(pos,desc).map(move=>{const next=pos.clone();next.makeMove(move);return {move,fit:playable(next,printed,true)};}).sort((a,b)=>b.fit-a.fit);
+    if(printed.length>=3){const scored=descriptiveMoves(pos,desc,check).map(move=>{const next=pos.clone();next.makeMove(move);return {move,fit:playable(next,printed,true)};}).sort((a,b)=>b.fit-a.fit);
       if(scored.length>1&&scored[0].fit>=3&&scored[0].fit>scored[1].fit)return scored[0].move;
     }
     return 0;
@@ -865,7 +879,11 @@ export function normalizeBookText(s: string, scanned = ocrText): string {
       // σύμβολο που διαβάστηκε ως στήλη («ae7», «axc3»): δεν είναι κίνηση πιονιού αν οι στήλες δεν είναι διπλανές
       .replace(/(^|[\s([.…,;])([a-h])(?=x?([a-h])[1-8](?![a-z\d]))/g, (m, pre: string, f: string, to: string) => (Math.abs(f.charCodeAt(0) - to.charCodeAt(0)) !== 1 ? pre + glyphChar(f) : m));
   }
-  if (shortCaptures) s = s.replace(SHORT_CAPTURE_RE, (m, pre: string, f: string, to: string) => (adjacentFiles(f, to) ? `${pre}${f}x${to}` : m));
+  if (shortCaptures) {
+    s = s.replace(SHORT_CAPTURE_RE, (m, pre: string, f: string, to: string) => (adjacentFiles(f, to) ? `${pre}${f}x${to}` : m));
+    s = ranklessScores(s,true).text;
+
+  }
   return s
     // Editorial parenthesized move annotations are not variation brackets.
     .replace(/([a-h][1-8](?:=?[QRBN])?[+#†‡]?)\s*\(([!?]{1,2})\)/g, '$1$2')
@@ -2557,6 +2575,14 @@ class Builder {
     let altDemoted = false;
     for (let i = 0; i < toks.length; i++) {
       const t = toks[i];
+      if(t.k==='move'&&t.num===null&&!t.main&&!seq){
+        const following=toks.slice(i+1,i+5).map(q=>q.k==='text'?q.raw:'|').join('');
+        const target=/([a-h][1-8])[+#]?$/.exec(t.san)?.[1];
+        const literalPiece=target&&new RegExp('[KQRBN♔-♟\\uE000-\\uF8FF][a-h]?[1-8]?[x×]?'+target).test(p.text);
+        if(target&&!literalPiece&&/^\s*(?:pawn|square|file|rank)s?\b/i.test(following)){
+          pending+=t.raw;continue;
+        }
+      }
       if (t.k === 'text') {
         pending += t.raw;
         if (t.raw !== ' ' && !/^[,;]$/.test(t.raw)) seq = afterVar = false;
@@ -2575,6 +2601,15 @@ class Builder {
         continue;
       }
       if (t.k === 'open') {
+        // A table's footnote between the white move and its printed reply must
+        // not interrupt their sequence (e.g. "Kt-Q1 (c) Castles KR").
+        const letter=toks[i+1],close=toks[i+2];
+        if(t.main&&last&&this.mainNodes.has(last)&&letter?.k==='text'&&/^[a-z]$/.test(letter.raw)&&close?.k==='close'&&close.ch===')'){
+          let j=i-1;while(j>=0&&toks[j].k==='text'&&!toks[j].raw.trim())j--;
+          let k=i+3;while(k<toks.length&&toks[k].k==='text'&&!toks[k].raw.trim())k++;
+          const prev=toks[j],next=toks[k];
+          if(prev?.k==='move'&&descText.has(prev.san[0])&&next?.k==='move'&&next.main&&next.num===null){pending+=t.raw+letter.raw+close.raw;i+=2;continue;}
+        }
         const isVar = bracketHasMove(i);
         bracketIsVar.push(isVar);
         if (!isVar) {
@@ -2731,7 +2766,7 @@ class Builder {
       const shortPiece = /^[KQRBN]x?[a-h][1-8]$/.test(t.san);
       this.ahead = PUA_RE.test(t.san) || imageText || shortPiece ? aheadOf(i, undefined, 12) : [];
       if (shortPiece && annotatedContinuation.length > this.ahead.length) this.ahead = annotatedContinuation;
-      if ((imageText || shortPiece) && t.main) {
+      if ((imageText || shortPiece || descText.has(t.san[0])) && t.main) {
         let memo: string[] | null = null;
         const near = this.ahead;
         const from = ply + this.base;
@@ -4711,11 +4746,12 @@ export function parseBook(paragraphs: BookParagraph[], opts: BookOptions): BookR
     let example=0;
     for(let i=0;i<paragraphs.length;i++){
       let p=paragraphs[i],extra=0;if(p.diagram)continue;
-      const intro=/\b(?:the\s+(?:next|following)\s+(?:short\s+)?(?:example|game))\b(?!\s+(?:segment|fragment|continuation|position|plan))/i.exec(p.text);
+      const intro=/\b(?:the\s+(?:next|following)\s+(?:short\s+)?(?:example|game))\b(?!\s+(?:segment|fragment|continuation|position|plan))/i.exec(p.text)
+        ?? (p.ocr?/\b(?:(?:the\s+)?position|diagram\s+\d+(?:\.\d+)?)\s+arose\s+(?:by|after)\s*/i.exec(p.text):null);
       if(!intro)continue;
       const firstMove=/(?<!\d)1(?!\d)\s*\.?\s*(?=[KQRBN♔-♟a-h\uE000-\uF8FF])/;
       let first=firstMove.exec(p.text.slice(intro.index));
-      while(!first&&extra<3){const next=paragraphs[i+extra+1];if(!next||next.diagram||next.heading)break;p={...p,text:p.text+' '+next.text,runs:[...p.runs,{text:' ',main:false},...next.runs],lineStarts:undefined};extra++;first=firstMove.exec(p.text.slice(intro.index));}
+      while((!first||tokenize([{text:p.text.slice(intro.index+(first?.index??0)),main:true}],true).filter(t=>t.k==='move').length<6)&&extra<3){const next=paragraphs[i+extra+1];if(!next||next.diagram||(next.heading&&!(/^\s*\d{1,3}\s/.test(next.text)&&tokenize([{text:next.text,main:true}],true).filter(t=>t.k==='move').length>=2)))break;p={...p,text:p.text+' '+next.text,runs:[...p.runs,{text:' ',main:false},...next.runs],lineStarts:undefined};extra++;first=firstMove.exec(p.text.slice(intro.index));}
 
       if(!first||first.index>500)continue;
       const at=intro.index+first.index,tokens=tokenize([{text:p.text.slice(at),main:true}],true).filter((t):t is Extract<Token,{k:'move'}>=>t.k==='move');
@@ -4726,8 +4762,8 @@ export function parseBook(paragraphs: BookParagraph[], opts: BookOptions): BookR
       const title='Game '+(++example),head={...p,heading:true,caption:false,text:title,runs:[{text:title,main:false}],lineStarts:undefined};
       const prefix={...p,heading:false,text:p.text.slice(0,intro.index),runs:runsUpTo(p.runs,intro.index),lineStarts:undefined};
       const lead={...p,heading:false,text:p.text.slice(intro.index,at),runs:runsUpTo(sliceRuns(p.runs,intro.index),at-intro.index),lineStarts:undefined};
-      const tail=sliceRuns(p.runs,at);
-      const moves={...p,heading:false,text:tail.map(r=>r.text).join(''),runs:tail,lineStarts:undefined};
+      const tail=sliceRuns(p.runs,at).map(r=>/arose|was\s+reached/i.test(intro[0])?{...r,main:true}:r);
+      const moves={...p,heading:false,caption:false,text:tail.map(r=>r.text).join(''),runs:tail,lineStarts:undefined};
       const parts=[...(prefix.text.trim()?[prefix]:[]),head,lead,moves];paragraphs.splice(i,1+extra,...parts);i+=parts.length-1;
     }
   }

@@ -1,3 +1,4 @@
+import {reconstructDescriptiveTables,normalizeDescriptiveOcr,splitDescriptivePair} from './booktables.ts';
 import {DESC_SRC,squeezeDescriptive} from '../../core/descriptive.ts';
 import {GlyphNet} from './glyphnet.ts';
 import {corroborateScanPawns} from './scanconsensus.ts';
@@ -36,6 +37,8 @@ import { boardCells, findBoards, borderlessBoard, readBmp, resize, writeBmp, typ
 export type FontRole = 'prose' | 'main' | 'top' | 'piece' | 'caption' | 'other';
 
 export interface Seg {
+  /** Baseline from the individual word ink, before line grouping. */
+  inkY?: number;
   text: string;
   font: string;
   x: number;
@@ -48,6 +51,9 @@ export interface Line {
   y: number;
   size: number;
   segs: Seg[];
+  /** Explicitly recognized printed move-table row; independent of font weight. */
+  moveTable?: boolean;
+  systemOcr?: boolean;
   /** διάγραμμα (γραμματοσειρά σκακιού ή εικόνα) στη θέση αυτής της «γραμμής» */
   diagram?: BookDiagram;
 }
@@ -777,7 +783,7 @@ export function ppItems(h: PpHeld, weight: number, bodyPt = 0, boldThr = 1.22): 
     line.forEach((w, i) => {
       if (wordInBoard(h, w, coord)) return;
       const x = h.fr.x0 + w.x0 * sx;
-      items.push({ str: w.text, x, y: h.job.ph - (h.fr.y0 + base * sy), w: (w.x1 - w.x0) * sx, size: em[li] * sy, font: `ocr${['', '-b', '-h'][cls[i]]}${scale}` });
+      items.push({ str: w.text, x, inkY:h.job.ph-(h.fr.y0+w.y1*sy),y: h.job.ph - (h.fr.y0 + base * sy), w: (w.x1 - w.x0) * sx, size: em[li] * sy, font: `ocr${['', '-b', '-h'][cls[i]]}${scale}` });
     });
   });
   return items;
@@ -1717,9 +1723,28 @@ function narrowOcrGutter(items: Item[]): {left: number; right: number; loose?: b
   return best ? {left:best.x-1,right:best.x+1} : null;
 }
 
+/** Mixed full-width introduction and two prose columns within a scanned spread.
+ * Require both crossing rows and a repeated independent right margin; ordinary
+ * ragged single-column text and score tables must not qualify. */
+export function mixedOcrGutter(items:Item[]):{left:number;right:number;loose:boolean;band:boolean}|null{
+ const text=items.filter(it=>!it.diagram&&it.str.trim()&&it.w>0);
+ if(text.length<80||!text.every(it=>it.font.startsWith('ocr')))return null;
+ const byY=[...text].sort((a,b)=>b.y-a.y||a.x-b.x),rowOf:number[]=[];
+ let rows=0,last=Infinity;
+ for(const it of byY){if(Math.abs(last-it.y)>Math.max(2,.35*it.size)){rows++;last=it.y;}rowOf.push(rows-1);}
+ const lo=Math.min(...text.map(it=>it.x)),width=Math.max(...text.map(it=>it.x+it.w))-lo;
+ const g=bandGutter(text,byY,rowOf,lo,width);if(!g)return null;
+ const crossing=new Set(byY.flatMap((it,i)=>it.x<g.left&&it.x+it.w>g.right?[rowOf[i]]:[])).size;
+ if(crossing<2||crossing>rows*.35)return null;
+ const starts=new Map<number,number>();byY.forEach((it,i)=>{if(it.x>=g.right-1)starts.set(rowOf[i],Math.min(starts.get(rowOf[i])??Infinity,it.x));});
+ const size=[...text.map(it=>it.size)].sort((a,b)=>a-b)[text.length>>1];
+ const aligned=[...starts.values()].filter(x=>Math.abs(x-g.right)<size*.6).length;
+ return aligned>=8&&aligned>=starts.size*.6?g:null;
+}
+
 export function pageLines(items: Item[], page: number, depth = 0, hint?: GutterHint): Line[] {
   // (αναδρομικά, ως δύο φορές: σκαναρισμένες διπλές σελίδες με δύο στήλες η καθεμιά)
-  const g = depth < 2 ? (gutterOf(items) ?? narrowOcrGutter(items) ?? (hint ? hintedGutter(items, hint) : null)) : null;
+  const g = depth < 2 ? (gutterOf(items) ?? narrowOcrGutter(items) ?? (depth===1?mixedOcrGutter(items):null) ?? (hint ? hintedGutter(items, hint) : null)) : null;
   if (!g) return groupLines(items, page);
   if(depth>0){
     const rows=groupLines(items,page);let pairs=0;
@@ -1799,11 +1824,11 @@ function groupLines(items: Item[], page: number): Line[] {
       continue;
     }
     const line = out.find((l) => !l.diagram && Math.abs(l.y - it.y) <= Math.max(2, 0.35 * Math.min(l.size, it.size)));
-    const seg: Seg = { text: it.str, font: it.font, x: it.x, end: it.x + it.w };
+    const seg: Seg = { text: it.str, font: it.font, x: it.x, end: it.x + it.w,...(it.inkY!==undefined?{inkY:it.inkY}:{}) };
     if (line) {
       line.segs.push(seg);
       line.size = Math.max(line.size, it.size);
-    } else out.push({ page, x: it.x, y: it.y, size: it.size, segs: [seg] });
+    } else out.push({ page, x: it.x, y: it.y, size: it.size, segs: [seg],...(it.systemOcr?{systemOcr:true}:{}) });
   }
   // εκθέτες («2nd», «3rd»: μικρά γράμματα λίγο πάνω από τη γραμμή βάσης) στη γραμμή τους, όχι γραμμή μόνοι τους
   // (χώριζαν μια επικεφαλίδα στα δύο: «…the development of the f1-» / «nd rd th» / «bishop (on the 2 , 3 or 4 move)»)
@@ -2351,15 +2376,16 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     const hasLetter = !scan || /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(rt);
     const midMove =
       scan &&
-      /^(?:(?:[2-9]|\d{2,3})\s?\.(?:\s?\.\.)?|1\s?(?:\.\.\.|…))\s?[KQRBNa-h-O0]/.test(rt) &&
+      /^(?:(?:[2-9]|\d{2,3})(?:\s?\.(?:\s?\.\.)?|\s+)|1\s?(?:\.\.\.|…))\s?[KQRBNa-h-O0]/.test(rt) &&
       /(?:[a-h][1-8]|[0O][-–][0O])/.test(rt) &&
       !/\b(?!O-O)[A-Za-z]{4,}\b/.test(rt)
-        ? (rt.match(/(?:^|\s)\d{1,3}\s?\.(?:\s?\.\.)?\s?[KQRBNa-h-O0]/g)?.length ?? 0) >= 2
+        ? (rt.match(/(?:^|\s)\d{1,3}(?:\s?\.(?:\s?\.\.)?\s?|\s+)[KQRBNa-h-O0]/g)?.length ?? 0) >= 2
           ? 'multi'
           : 'single'
         : false;
     const headScale = l.segs.every((s) => s.font === 'ocr') || midMove === 'single' ? 1.35 : 1.12;
-    const heading = /^partie(?:\s+\((?:schluß|schluss|fragment|fortsetzung)\))?\s+(?:Nr\.?\s*)?\d{1,3}\.?$/i.test(t.trim()) || hasLetter && midMove !== 'multi' && (capsLine(l) || l.size > (scan ? Math.max(base, pageBase.get(l.page) ?? base) : base) * headScale);
+    const proseContinuation=l.systemOcr&&scan&&rt.trim().split(/\s+/).length>=10&&l.size<=(pageBase.get(l.page)??base)*1.6&&!capsLine(l)&&!/^(?:chapter|unit|part|section)\b/i.test(rt.trim());
+    const heading = !l.moveTable && !proseContinuation && (/^partie(?:\s+\((?:schluß|schluss|fragment|fortsetzung)\))?\s+(?:Nr\.?\s*)?\d{1,3}\.?$/i.test(t.trim()) || hasLetter && midMove !== 'multi' && (capsLine(l) || l.size > (scan ? Math.max(base, pageBase.get(l.page) ?? base) : base) * headScale));
     // γραμμή μόνο με σύμβολα-εικόνες («⩲» που έπεσε στην επόμενη γραμμή μετά το «15.♕xa7»): συνέχεια της παραγράφου
     const symbolsOnly = l.segs.every((s) => s.font === SYMBOL_FONT || !s.text.trim()) && cur !== null && !cur.diagram && !cur.heading;
     const caption = !symbolsOnly && (l.segs.every((s) => role(s.font, s.text) === 'caption' || roles[s.font] === 'piece') || /^(position after|(analysis )?diagram)\b/i.test(t));
@@ -2372,7 +2398,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     // γραμμές (παίκτες, τόπος-χρονιά, κινήσεις) να ξεχωρίζουν και να διαβάζονται από το `gameHeadOf`
     const gameLine = (x: Line | null) =>
       x !== null && !x.diagram && scannedLine(x) && /^game\s*\d{1,3}(?:$|\s*[:–—■-]\s*\S|\s+\p{Lu}\p{Ll}?\.\p{Lu})/iu.test(rowText(x));
-    if (moveLine(l)) for (const r of runsHere) r.main = true;
+    if (moveLine(l)||l.moveTable) for (const r of runsHere) r.main = true;
     // σελίδα από εικόνα: γραμμή μόνο με αριθμό και μία-δύο κινήσεις όπου ένα κομμάτι της βγήκε έντονο είναι όλη κύρια
     // γραμμή (το πάχος μιας μόνης λέξης δύο γραμμάτων, «c6», δεν μετριέται πάντα: «3 … c6» έχανε την κίνηση)
     // (ή καμία έντονη, αλλά με την εσοχή των κινήσεων της παρτίδας)
@@ -2399,6 +2425,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     const newPara =
       !symbolsOnly &&
       (!cur ||
+      Boolean(l.moveTable) || Boolean(prev?.moveTable) ||
       Boolean(cur.diagram) ||
       centered(l) ||
       (prev !== null && centered(prev)) ||
@@ -2509,23 +2536,31 @@ export function recoverMoveTableRows(lines:Line[]):void{
     if(l.diagram||!l.segs.every(s=>s.font.startsWith('ocr')))continue;
     let text=l.segs.map(s=>s.text).join(' ').trim();
     if(!/^\d{1,3}\s*\.?\s*(?:Castles|Kt|[KQRBPO])/.test(text))continue;
-    text=squeezeDescriptive(text.replace(/[—–−]/g,'-').replace(/×/g,'x').replace(/(^|\s)(OR|O|0)(?=-)/g,(_m,a,b)=>a+(b==='OR'?'QR':'Q')));
+    text=splitDescriptivePair(normalizeDescriptiveOcr(text));
     const matches=[...text.matchAll(new RegExp(DESC_SRC,'g'))];
     if(matches.length<2||text.replace(new RegExp(DESC_SRC,'g'),'').replace(/\([a-z]\)|[\d.#!?+,;\s-]/g,'').trim())continue;
     text=text.replace(/^(\d{1,3})\s*\.?\s*/,'$1. ');
     l.segs=[{text,x:l.segs[0].x,end:l.segs.at(-1)!.end,font:'ocr-b'}];
+    l.moveTable=true;
   }
   const rows=lines.filter(l=>!l.diagram&&l.segs.every(s=>s.font.startsWith('ocr'))&&/^\d{1,3}\s+/.test(l.segs.map(s=>s.text).join(' '))&&l.segs.length<=4);
   const groups:Line[][]=[];
   for(const row of rows){const g=groups.find(g=>g[0].page===row.page&&Math.abs(g[0].x-row.x)<row.size*1.5);if(g)g.push(row);else groups.push([row]);}
   for(const group of groups){
-    const pairs=group.filter(l=>l.segs.length>=3&&l.segs.slice(1).every(s=>isOcrMove(s.text)));
+    const algebraic=(s:string)=>isOcrMove(s.replace(/×/g,'x'))||/^(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)$/.test(s.trim());
+    const pairs=group.filter(l=>l.segs.length===3&&l.segs.slice(1).every(s=>algebraic(s.text)));
     if(pairs.length<3)continue;
     const xs=pairs.map(l=>l.segs[1].x).sort((a,b)=>a-b),zs=pairs.map(l=>l.segs.at(-1)!.x).sort((a,b)=>a-b);
     const white=xs[xs.length>>1],black=zs[zs.length>>1];if(black-white<group[0].size*3)continue;
-    for(const l of group){if(!l.segs.slice(1).every(s=>isOcrMove(s.text)))continue;const n=l.segs[0];if(!/^\d{1,3}$/.test(n.text.trim()))continue;
-      n.text=n.text.trim()+(l.segs[1].x>(white+black)/2?'...':'.');
+    for(const l of group){
+      const moves=l.segs.slice(1).filter(s=>!/^\.{2,3}$/.test(s.text.trim()));
+      if(!moves.length||moves.length>2||!moves.every(s=>algebraic(s.text)))continue;
+      const n=l.segs[0];if(!/^\d{1,3}$/.test(n.text.trim()))continue;
+      n.text=n.text.trim()+(l.segs.some(s=>/^\.{2,3}$/.test(s.text.trim()))||moves[0].x>(white+black)/2?'...':'.');
+      for(const s of moves)if(/^(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)$/.test(s.text.trim()))s.text=s.text.trim()[0]+'x'+s.text.trim()[1];
+      l.segs=[n,...moves];
       for(const s of l.segs)s.font='ocr-b';
+      l.moveTable=true;
     }
   }
 }
@@ -2545,7 +2580,14 @@ export function linkQuestionPrompts(paragraphs:Paragraph[]):Paragraph[]{
 
 /** Ολόκληρο το βιβλίο σε παραγράφους. */
 export async function readPdfBook(file: string, opts: ReadOptions = {}): Promise<PdfBook> {
-  const { title, author, pages, lines, ocrPages, boards, warnings } = await readPdfLines(file, opts);
+  return pdfBookFromLines(await readPdfLines(file,opts));
+}
+
+/** Deterministic layout/notation stage, also reusable for extraction regressions. */
+export function pdfBookFromLines(reading:Awaited<ReturnType<typeof readPdfLines>>):PdfBook {
+  const { title, author, pages, ocrPages, boards } = reading;
+  const warnings=[...(reading.warnings??[])];
+  const lines=reconstructDescriptiveTables(reading.lines,(page,raw,corrected)=>warnings.push({page,text:`Ανάκτηση αριθμού κίνησης ${raw} → ${corrected} / Move number recovered from table order.`}));
   recoverMoveTableRows(lines);
   const fonts = fontRoles(lines);
   const paragraphs=linkQuestionPrompts(recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))));
