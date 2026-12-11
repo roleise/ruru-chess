@@ -10,10 +10,18 @@ can be rebuilt at a selected depth with a disk-size estimate.
 Global Screen Snip collects up to eight screenshots using the Electron overlay
 and floating toolbar. Captured PNGs and their DPI go directly to the existing
 local diagram/move reader. The upstream OCR image preprocessing, move-table
-fallback and all upstream 4.1 OCR/book-parser changes are excluded. The complete
-local book-reading runtime remains identical to accepted commit `3f512e0`.
+fallback and all upstream 4.1 OCR/book-parser changes are excluded. The shared
+local OCR and book parser remain at accepted commit `3f512e0`.
 Consequently this port does not claim the upstream 4.1 book-recognition upgrades.
 Screen capture requires macOS Screen Recording permission.
+
+Screen captures now carry an explicit `source: 'screen'` request marker. Only
+this path restores printed main-move weight from screenshot pixels and, when
+incomplete, retries the existing bundled local reader. Comments remain attached
+to the source variations. An uncertain result stays in the review dialog;
+cancelled or superseded imports cannot populate a later capture. Normal PDF,
+EPUB and PDF-snip imports retain their existing reader path. No upstream OCR or
+parser implementation was imported for this correction.
 
 `node scripts/check-macos-ui.mjs` verifies real temporary-database reindexing,
 settings persistence and multi-image transport with simulated captures. It does

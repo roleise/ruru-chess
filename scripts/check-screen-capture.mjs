@@ -9,21 +9,23 @@ import {EventEmitter} from 'node:events';
 
 const source=fs.readFileSync(new URL('../electron/main.cjs',import.meta.url),'utf8');
 const captureCode=source.slice(source.indexOf('let snipSessionReady ='),source.indexOf('let pdfPrintSessionReady ='));
-async function scenario(permission,selection){
+async function scenario(permission,selection,actions=[]){
+ const selections=Array.isArray(selection)?[...selection]:[selection];let sequence=0;
  const wins=[],crops=[],errors=[];let sourceCalls=0;
  const main={visible:true,isVisible(){return this.visible;},isDestroyed:()=>false,hide(){this.visible=false;},show(){this.visible=true;},focus(){},isMinimized:()=>false};
  const display={id:1,size:{width:800,height:600},bounds:{x:0,y:0,width:800,height:600},workArea:{x:0,y:0,width:800,height:600},scaleFactor:2};
  class Window extends EventEmitter{
-  constructor(){super();this.dead=false;this.webContents=new EventEmitter();this.webContents.setZoomFactor=()=>{};wins.push(this);}
+  constructor(){super();this.dead=false;this.webContents=new EventEmitter();this.webContents.setZoomFactor=()=>{};this.webContents.executeJavaScript=async()=>{};wins.push(this);}
   static getFocusedWindow(){return main;}
   static getAllWindows(){return [main,...wins];}
   isDestroyed(){return this.dead;}isVisible(){return false;}
   destroy(){this.dead=true;this.emit('closed');}
-  setBounds(){}setAlwaysOnTop(){}show(){}focus(){}
-  async loadFile(){queueMicrotask(()=>{this.emit('ready-to-show');this.emit('page-title-updated',{preventDefault(){}},selection);});}
+  setBounds(){}setAlwaysOnTop(){}show(){}focus(){}hide(){}setVisibleOnAllWorkspaces(){}
+  showInactive(){queueMicrotask(()=>this.emit('page-title-updated',{preventDefault(){}},'ruru-snipbar:'+(actions.shift()??'cancel')+':'+(++sequence)));}
+  async loadFile(file){queueMicrotask(()=>{this.emit('ready-to-show');this.webContents.emit('did-finish-load');if(!file.endsWith('snip-bar.html'))this.emit('page-title-updated',{preventDefault(){}},selections.shift()??'ruru-snip:cancel');});}
  }
  const thumb={isEmpty:()=>false,getSize:()=>({width:1600,height:1200}),toPNG:()=>Buffer.from('simulated-screen'),crop(rect){crops.push(rect);return {getSize:()=>({width:rect.width,height:rect.height}),toPNG:()=>Buffer.from(JSON.stringify(rect))};}};
- const context=vm.createContext({BrowserWindow:Window,desktopCapturer:{async getSources(){sourceCalls++;return [{display_id:'1',thumbnail:thumb}];}},screen:{getAllDisplays:()=>[display],getCursorScreenPoint:()=>({x:1,y:1}),getDisplayNearestPoint:()=>display},systemPreferences:{getMediaAccessStatus:()=>permission},session:{fromPartition:()=>({webRequest:{onBeforeRequest(){}}})},process:{platform:'darwin'},fs,os,path,Buffer,setTimeout:fn=>setTimeout(fn,0),logElectronError:(_label,e)=>errors.push(e)});
+ const context=vm.createContext({BrowserWindow:Window,desktopCapturer:{async getSources(){sourceCalls++;const frame=sourceCalls;return [{display_id:'1',thumbnail:{...thumb,crop(rect){const result=thumb.crop(rect);return {...result,toPNG:()=>Buffer.from(JSON.stringify({rect,frame}))};}}}];}},screen:{getAllDisplays:()=>[display],getCursorScreenPoint:()=>({x:1,y:1}),getDisplayNearestPoint:()=>display},systemPreferences:{getMediaAccessStatus:()=>permission},session:{fromPartition:()=>({webRequest:{onBeforeRequest(){}}})},process:{platform:'darwin'},fs,os,path,Buffer,setTimeout:fn=>setTimeout(fn,0),logElectronError:(_label,e)=>errors.push(e)});
  vm.runInContext(captureCode+'\nglobalThis.capture=captureScreenSnip;',context);
  let reply;await context.capture({id:'acceptance',lang:'en'},r=>reply=r);
  assert.deepEqual(errors,[]);assert(main.visible,'original window must be restored');assert(wins.every(w=>w.dead),'all overlay windows must close');
@@ -35,3 +37,10 @@ const retina=await scenario('granted','ruru-snip:done:0.25,0.1,0.5,0.5');
 assert.deepEqual(JSON.parse(JSON.stringify(retina.crops)),[{x:400,y:120,width:800,height:600}]);
 assert.equal(retina.reply.snip.width,800);assert.equal(retina.reply.snip.height,600);assert.equal(retina.reply.snip.dpi,288);
 console.log('PASS: capture permission denial, cancellation, Retina crop coordinates, DPI and window cleanup (simulated desktop)');
+
+const first='ruru-snip:done:0.1,0.1,0.2,0.2:multi',next='ruru-snip:done:0.2,0.2,0.3,0.3';
+const multi=await scenario('granted',[first,next,next],['next','undo','next','done']);
+assert.deepEqual(Array.from(multi.reply.snip.snips,s=>JSON.parse(Buffer.from(s.png,'base64').toString()).frame),[1,3]);
+const cancelBatch=await scenario('granted',[first],['cancel']);assert(cancelBatch.reply.snip.cancelled);
+const eight=await scenario('granted',[first,...Array(7).fill(next)],Array(7).fill('next'));assert.equal(eight.reply.snip.snips.length,8);assert.equal(eight.sourceCalls,8);
+console.log('PASS: floating toolbar next, undo, done, cancel, capture order and eight-image limit (simulated desktop)');

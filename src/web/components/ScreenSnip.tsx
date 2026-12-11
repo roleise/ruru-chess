@@ -225,6 +225,7 @@ export function ScreenSnipHost() {
 
   const closeDialog = useCallback(() => {
     cancelMoves();
+    snipJobId.current = null;
     setOpen(false);
     setSnips([]);
     setSelectedIdx(0);
@@ -239,6 +240,9 @@ export function ScreenSnipHost() {
   const captureOne = useCallback(
     async (append: boolean) => {
       if (capturing) return;
+      cancelMoves();
+      snipJobId.current = null;
+      setMovesBusy(null);
       setCapturing(true);
       try {
         const body = append
@@ -281,7 +285,7 @@ export function ScreenSnipHost() {
         setCapturing(false);
       }
     },
-    [capturing, toast],
+    [capturing, toast, cancelMoves],
   );
 
   useEffect(() => {
@@ -360,13 +364,15 @@ export function ScreenSnipHost() {
       const mode = hasBoard ? startMode : 'start';
       const body = {
         id,
+        source: 'screen',
         name: 'ScreenSnip',
         snips: snips.map((s, idx) => ({ page: idx + 1, png: s.png, dpi: s.dpi })),
         startMode: mode,
         ...(mode !== 'start' && currentBoardFen ? { startFen: currentBoardFen } : {}),
         ...(movesOnly ? { movesOnly: true } : {}),
       };
-      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean }>('/api/book/snip-import', body);
+      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean; recognition?: {review:boolean;unplaced:number} }>('/api/book/snip-import', body);
+      if (snipJobId.current !== id) return;
       if (res.cancelled) {
         setNote(L('Ακυρώθηκε.', 'Cancelled.'));
         return;
@@ -375,12 +381,16 @@ export function ScreenSnipHost() {
         setNote(L('Δεν βρέθηκαν κινήσεις στο απόκομμα. Αν είναι διάγραμμα, πάτησε «Διάγραμμα -> Σκακιέρα».', 'No moves were found in the snip. If it is a diagram, click "Diagram -> Board".'));
         return;
       }
-      if (res.games.length === 1) {
+      if (res.recognition?.review) {
+        setNote(L(`Η ανάγνωση χρειάζεται έλεγχο (${res.recognition.unplaced} προειδοποιήσεις). Έλεγξε την κύρια γραμμή και τις βαριάντες πριν ανοίξεις την παρτίδα.`, `Recognition needs review (${res.recognition.unplaced} warnings). Check the main line and variations before opening the game.`));
+        setGames(res.games);
+      } else if (res.games.length === 1) {
         openGamePgn(res.games[0], false);
       } else {
         setGames(res.games);
       }
     } catch (e) {
+      if (snipJobId.current !== id) return;
       setNote(L(`Η ανάγνωση απέτυχε: ${(e as Error).message}`, `Reading failed: ${(e as Error).message}`));
     } finally {
       if (snipJobId.current === id) {

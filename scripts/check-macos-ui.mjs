@@ -39,10 +39,10 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(8000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/window/caps',r=>r.fulfill({json:{caps:['screen-snip']}}));
- let captures=[],uploaded;
+ let captures=[],uploaded,hold=false,release,delivered=false,needsReview=false;
  await page.route('**/api/window/screen-snip',r=>r.fulfill({json:{snips:captures}}));
  const resultGame={title:'Screen acceptance',white:'Alpha',black:'Beta',moves:3,pgn:'[Event \"Screen acceptance\"]\n[Result \"*\"]\n\n1.e4 e5 2.Nf3 *'};
- await page.route('**/api/book/snip-import',r=>{uploaded=r.request().postDataJSON();return r.fulfill({json:{games:[resultGame,{...resultGame,title:'Second capture'}]}});});
+ await page.route('**/api/book/snip-import',async r=>{uploaded=r.request().postDataJSON();if(hold)await new Promise(resolve=>release=resolve);await r.fulfill({json:{games:[resultGame,{...resultGame,title:'Second capture'}],recognition:{review:needsReview,unplaced:needsReview?2:0}}});delivered=true;});
  await page.goto(base);
  captures=await page.evaluate(()=>['#fff','#ddd'].map(color=>{const c=document.createElement('canvas');c.width=320;c.height=200;const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,320,200);return {png:c.toDataURL('image/png').split(',')[1],width:320,height:200,dpi:144};}));
  await page.getByRole('button',{name:'Settings',exact:true}).click();
@@ -60,12 +60,31 @@ try{
  assert.equal(await modal.locator('.screen-snip-thumb').count(),2);
  await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
  await modal.locator('.screen-snip-games').waitFor();
+ assert.equal(uploaded.source,'screen');assert.equal(uploaded.movesOnly,undefined);
  assert.deepEqual(uploaded.snips,captures.map((s,i)=>({page:i+1,png:s.png,dpi:s.dpi})),'capture bytes, order and DPI must reach the unchanged reader');
  if(shots)await page.screenshot({path:path.join(shots,'screen-snip.png')});
  await modal.locator('.screen-snip-game-row').first().getByRole('button',{name:'Open',exact:true}).click();
  await page.locator('section.window.active svg.board').waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS: two captured images pass unchanged to the existing reader and its PGN opens on the board');
+ // A response arriving after cancellation must never overwrite a later capture.
+ hold=true;delivered=false;
+ await page.getByRole('button',{name:'Screen snip',exact:true}).click();await modal.waitFor();
+ await modal.getByRole('checkbox',{name:'Moves only (no comments)',exact:true}).check();
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await until(()=>Boolean(release),'deferred import');assert.equal(uploaded.movesOnly,true);
+ await page.getByRole('dialog').filter({has:modal}).getByRole('button',{name:'Close',exact:true}).first().click();
+ await page.getByRole('button',{name:'Screen snip',exact:true}).click();await modal.waitFor();
+ release();await until(()=>delivered,'late response delivered');
+ await page.waitForTimeout(100);
+ assert(await modal.isVisible(),'late import must not close the new capture');
+ assert.equal(await modal.locator('.screen-snip-games').count(),0,'late results must not populate the new capture');
+ hold=false;needsReview=true;
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await modal.getByText('Recognition needs review', {exact:false}).waitFor();
+ assert(await modal.locator('.screen-snip-games').isVisible());assert.deepEqual(errors,[]);
+ console.log('PASS: both checkbox states, cancelled/late response isolation and explicit review for incomplete recognition');
+
 }catch(e){console.error(serverLog);throw e;}finally{
  await browser?.close();server.kill();
  await new Promise(resolve=>server.exitCode!==null?resolve():server.once('exit',resolve));

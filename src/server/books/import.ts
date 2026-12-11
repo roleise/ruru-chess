@@ -31,6 +31,7 @@ import { mergeStudyGames, studyStats, representedPositions } from './studymerge.
 import { findPpocr } from './ppocr.ts';
 import { ocrRuntimeAvailable } from './ocr.ts';
 import { resolveStartParse, snipDpi, snipPdf, stoppedEarly, type StartMode } from './snip.ts';
+import { readScreenSnips } from './screensnip.ts';
 
 export interface BookImport {
   id: string;
@@ -586,6 +587,7 @@ export function registerBooks(r: Router, lib: Library): void {
   // σελίδων»· `box`: κλάσματα της σελίδας, 0–1 από πάνω αριστερά· `movesOnly`: χωρίς τα σχόλια.
   const snipping = new Map<string, AbortController>();
   r.post('/api/book/snip-import', async (req) => {
+    const screenSnip = req.body?.source === 'screen';
     const id = String(req.body?.id ?? '');
     if (!/^[\w-]{1,64}$/.test(id)) throw new HttpError(400, 'Λείπει η ταυτότητα της εισαγωγής');
     const list: unknown = req.body?.snips;
@@ -634,8 +636,7 @@ export function registerBooks(r: Router, lib: Library): void {
     };
     const name = String(req.body?.name ?? '');
     const title = path.basename(name, path.extname(name)).trim();
-    const gamesOf = (book: PdfBook) => {
-      const parsed = resolveStartParse(book.paragraphs, book.boards, { title, author: '', shapes: false, startFen, startMode });
+    const gamesOf = (book: PdfBook, parsed = resolveStartParse(book.paragraphs, book.boards, { title, author: '', shapes: false, startFen, startMode })) => {
       // (πριν από το «Μόνο κινήσεις», που σβήνει τα σχόλια)
       return { games: pageGames(parsed.res.games, title, movesOnly), ...parsed.score, usedBoard: parsed.usedBoard };
     };
@@ -645,6 +646,7 @@ export function registerBooks(r: Router, lib: Library): void {
       // κινήσεις σταμάτησαν νωρίς και η συνέχεια έμεινε στα σχόλια (σύμβολα κομματιών που δεν διαβάζονται, λίγο κείμενο
       // για να μάθει τη γραμματοσειρά): τότε μένει η ανάγνωση με τις περισσότερες κινήσεις
       let book: PdfBook | null = null;
+      let screenRead: Awaited<ReturnType<typeof readScreenSnips>> | undefined;
       let read: ReturnType<typeof gamesOf> = { games: [], plies: 0, stray: 0, usedBoard: false };
       if (pdfSession && clips.every(Boolean)) {
         pdfSession.last = Date.now();
@@ -659,12 +661,15 @@ export function registerBooks(r: Router, lib: Library): void {
         const pdf = path.join(dir, 'snips.pdf');
         fs.writeFileSync(pdf, snipPdf(snips));
         // (δεύτερη δοκιμή μετά από κινήσεις του κειμένου: αν η εικόνα δεν διαβάζεται, μένουν εκείνες)
-        const image = await readPdfBook(pdf, { signal: abort.signal, onPage: (p, n) => emit('reading', p, n), onOcr: (done, n) => emit('ocr', done, n) }).catch((e: unknown) => {
+        const progress = { signal: abort.signal, onPage: (p:number, n:number) => emit('reading', p, n), onOcr: (done:number, n:number) => emit('ocr', done, n) };
+        const image = await (screenSnip
+          ? readScreenSnips(pdf, snips, { ...progress, title, startFen, startMode }).then(result => { screenRead=result; return result.book; })
+          : readPdfBook(pdf, progress)).catch((e: unknown) => {
           if (textMoves) return null;
           throw e;
         });
         if (abort.signal.aborted) return { cancelled: true, games: [] };
-        const again = image && gamesOf(image);
+        const again = image && gamesOf(image, screenRead?.parsed);
         if (image && again && (!textMoves || again.plies > read.plies)) {
           book = image;
           read = again;
@@ -677,7 +682,7 @@ export function registerBooks(r: Router, lib: Library): void {
         const positions = diagramPositions(book.paragraphs, title);
         games = positions.length ? positions : read.usedBoard ? [] : games;
       }
-      return { games, usedBoard: read.usedBoard };
+      return { games, usedBoard: read.usedBoard, ...(screenRead ? { recognition: screenRead.recognition } : {}) };
     } catch (e) {
       if (abort.signal.aborted) return { cancelled: true, games: [] };
       throw new HttpError(400, (e as Error).message);
