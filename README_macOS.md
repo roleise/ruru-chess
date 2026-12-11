@@ -36,6 +36,13 @@ These checks do not establish reliable recognition for every book: selected
 Kotov snippets with rankless notation and some German analysis references still
 need source review.
 
+Numbered moves that remain in a comment can be played directly from the notation
+when their number, side and exact SAN match the comment position or the user's
+current continuation. Clicking plays the move and adds it to the game if needed;
+no intervening moves are invented. Training views keep these links disabled.
+Screen-snip results with numbered move references still in comments are shown for
+review, including when the user chose to remove comments.
+
 A screen-only fallback can recover an uninterrupted numbered score starting at
 move one when OCR identifies a four-digit printed example number. It rejects
 prose, diagrams, variants, incomplete numbering and illegal continuations. For

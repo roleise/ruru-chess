@@ -5,6 +5,7 @@ import { L } from '../i18n.ts';
 import type { GameNode } from '../../core/game.ts';
 import { NAG_QUALITY, isMoveNag, isPrefixNag, nagSymbol, qualityNag } from '../../core/nag.ts';
 import { type GameController, useController } from '../gameModel.ts';
+import { commentMoveLinks } from './commentMoves.ts';
 
 export type NotationStyle = 'figurine' | 'letters' | 'greek';
 
@@ -59,6 +60,22 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
   };
   const size = (n: GameNode): number => n.children.reduce((s, c) => s + size(c), 1);
 
+  const commentText=(text:string,anchor:GameNode):ReactNode=>{
+    // Training views must not expose future moves through commentary links.
+    if(hideFuture||revealPly!==undefined)return text;
+    const links=commentMoveLinks(text,anchor,current);if(!links.length)return text;
+    const parts:ReactNode[]=[];let offset=0;
+    for(const link of links){
+      parts.push(text.slice(offset,link.start));
+      parts.push(<button type="button" className="comment-move-ref" key={link.start}
+        title={L('Παίξε αυτή την κίνηση στη σκακιέρα', 'Play this move on the board')}
+        onClick={(event)=>{event.stopPropagation();ctrl.goTo(link.base);ctrl.play(link.move);}}
+        onDoubleClick={event=>event.stopPropagation()}>{text.slice(link.start,link.end)}</button>);
+      offset=link.end;
+    }
+    parts.push(text.slice(offset));return parts;
+  };
+
   useEffect(() => {
     const el = ref.current?.querySelector('.move.current');
     el?.scrollIntoView({ block: 'nearest' });
@@ -77,7 +94,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
       <Fragment key={n.id}>
         {n.preComment && (
           <span className="comment pre" onDoubleClick={() => onEditComment?.(n, true)}>
-            {n.preComment}{' '}
+            {commentText(n.preComment,n.parent ?? game.root)}{' '}
           </span>
         )}
         {preNags.map((g) => (
@@ -115,7 +132,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
           <span className="comment" onDoubleClick={() => onEditComment?.(n, false)}>
             {showEvals && n.evalText && <span className="eval-tag">{formatEvalTag(n.evalText)}</span>}
             {showClocks && n.clock && <span className="clock-tag">⏱ {n.clock}</span>}
-            {n.comment}
+            {commentText(n.comment,n)}
           </span>
         )}{' '}
       </Fragment>
@@ -190,7 +207,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
     <div className="notation" ref={ref}>
       {game.root.comment && (
         <div className="comment game-comment" onDoubleClick={() => onEditComment?.(game.root, false)}>
-          {game.root.comment}
+          {commentText(game.root.comment,game.root)}
         </div>
       )}
       <div className="mainline">

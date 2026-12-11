@@ -5,12 +5,27 @@ import { cropGray, pdfBookFromLines, readPdfLines, normalizePdfNotation, recover
 import { GlyphNet } from './glyphnet.ts';
 import type { BookParagraph } from '../../core/bookparse.ts';
 import { parseGames, writeGame } from '../../core/pgn.ts';
+import type { Game, GameNode } from '../../core/game.ts';
 import { findPpocr } from './ppocr.ts';
 import { isStartFen, resolveStartParse, snipPdf, type StartMode } from './snip.ts';
 import { resize, type Gray } from './vision.ts';
 
 type Reading = Awaited<ReturnType<typeof readPdfLines>>;
 type Image = { img: Gray; dpi: number };
+
+/** Numbered moves still inside prose are not playable PGN nodes. They may be
+ * incomplete plans rather than full variations, so surface them for review
+ * instead of guessing the missing intervening moves or their parent. */
+export function countCommentMoveReferences(games: Game[]): number {
+  let count=0;
+  const walk=(node:GameNode)=>{
+    for(const text of [node.preComment,node.comment]){
+      count+=(text.match(/(?:^|[^\p{L}\d])(\d{1,3})\s*(?:\.{1,3}|…|\u2026)\s*(?:[O0][-–][O0](?:[-–][O0])?|[KQRBNDTSL♔-♟]?[a-h]?[1-8]?[-x×]?[a-h][1-8])(?:[+#?!])?/gu)??[]).length;
+    }
+    node.children.forEach(walk);
+  };
+  games.forEach(g=>walk(g.root));return count;
+}
 const scoreLineText=(line:Line)=>line.segs.reduce((out,seg,i)=>{
   const prev=line.segs[i-1];return out+(prev&&seg.x-prev.end>line.size*.13&&!/\s$/.test(out)?' ':'')+seg.text;
 },'');
@@ -276,9 +291,10 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
   const textPixels=median(best.book.paragraphs.length?native.lines.filter(l=>!l.diagram&&l.segs.some(s=>/\p{L}/u.test(s.text))).map(l=>l.size*(images[l.page-1]?.dpi??144)/72):[]);
   const lowResolution=textPixels>0&&textPixels<12;
   const unresolvedNotation=(best.parsed.res.pgn.match(/\b\d+\.(?:\s*\.)*\s*,?\s*[DSTL][a-h]?[1-8]?x?[a-h][1-8]/g)??[]).length;
+  const commentMoveReferences=countCommentMoveReferences(best.parsed.res.games);
   const printed=native.lines.map(l=>l.segs.map(s=>s.text).join(' ')).join(' ');
   const firstNumber=/(?:^|\s)(\d{1,3})\s*[.…]+\s*(?:[KQRBNDTSL♔-♟]?[a-h]?[1-8]?[-x×]?[a-h][1-8]|[0O][-–][0O])/u.exec(printed);
   const needsPosition=!best.parsed.score.plies&&(!startFen||isStartFen(startFen))&&Number(firstNumber?.[1]??0)>1&&!best.book.paragraphs.some(p=>p.diagram);
-  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,textPixels:Math.round(textPixels*10)/10,lowResolution,needsPosition,scoreRecovered:Boolean(recovered),review:Boolean(recovered)||lowResolution||unresolvedNotation>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
+  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,commentMoveReferences,textPixels:Math.round(textPixels*10)/10,lowResolution,needsPosition,scoreRecovered:Boolean(recovered),review:Boolean(recovered)||lowResolution||unresolvedNotation>0||commentMoveReferences>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
   } finally { await net.close(); }
 }

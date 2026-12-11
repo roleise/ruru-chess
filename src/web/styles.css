@@ -2194,6 +2194,18 @@ button:focus-visible,
   font-style: normal;
 }
 
+.notation .comment-move-ref {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .notation .game-comment {
   margin-bottom: 8px;
   padding: 6px 8px;

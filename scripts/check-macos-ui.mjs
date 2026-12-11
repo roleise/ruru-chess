@@ -39,10 +39,10 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(8000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/window/caps',r=>r.fulfill({json:{caps:['screen-snip']}}));
- let captures=[],uploaded,hold=false,release,delivered=false,needsReview=false,lowResolution=false,scoreRecovered=false,needsPosition=false;
+ let captures=[],uploaded,hold=false,release,delivered=false,needsReview=false,lowResolution=false,scoreRecovered=false,needsPosition=false,commentMoveReferences=0;
  await page.route('**/api/window/screen-snip',r=>r.fulfill({json:{snips:captures}}));
- const resultGame={title:'Screen acceptance',white:'Alpha',black:'Beta',moves:3,pgn:'[Event \"Screen acceptance\"]\n[Result \"*\"]\n\n1.e4 e5 2.Nf3 *'};
- await page.route('**/api/book/snip-import',async r=>{uploaded=r.request().postDataJSON();if(hold)await new Promise(resolve=>release=resolve);await r.fulfill({json:{games:needsPosition?[]:[resultGame,{...resultGame,title:'Second capture'}],recognition:{review:needsReview,unplaced:needsReview?2:0,lowResolution,scoreRecovered,needsPosition}}});delivered=true;});
+ let resultGame={title:'Screen acceptance',white:'Alpha',black:'Beta',moves:3,pgn:'[Event \"Screen acceptance\"]\n[Result \"*\"]\n\n1.e4 e5 2.Nf3 *'};
+ await page.route('**/api/book/snip-import',async r=>{uploaded=r.request().postDataJSON();if(hold)await new Promise(resolve=>release=resolve);await r.fulfill({json:{games:needsPosition?[]:[resultGame,{...resultGame,title:'Second capture'}],recognition:{review:needsReview,unplaced:needsReview?2:0,lowResolution,scoreRecovered,needsPosition,commentMoveReferences}}});delivered=true;});
  await page.goto(base);
  captures=await page.evaluate(()=>['#fff','#ddd'].map(color=>{const c=document.createElement('canvas');c.width=320;c.height=200;const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,320,200);return {png:c.toDataURL('image/png').split(',')[1],width:320,height:200,dpi:144};}));
  await page.getByRole('button',{name:'Settings',exact:true}).click();
@@ -102,6 +102,36 @@ try{
  await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
  await modal.getByText('The captured text is very small.',{exact:false}).waitFor();
  console.log('PASS: low-resolution results remain visibly reviewable');
+ lowResolution=false;commentMoveReferences=2;
+ await modal.getByRole('checkbox',{name:'Moves only (no comments)',exact:true}).uncheck();
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await modal.getByText('Some moves remain in comments.',{exact:false}).waitFor();
+ await modal.getByRole('checkbox',{name:'Moves only (no comments)',exact:true}).check();
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await modal.getByText('Some move references were in comments',{exact:false}).waitFor();
+ console.log('PASS: non-clickable comment moves are explicitly identified in both checkbox states');
+ // A numbered comment line is playable only from its actual position.
+ resultGame={title:'Comment interaction',white:'Alpha',black:'Beta',moves:2,pgn:option('--comment-pgn','') ? fs.readFileSync(option('--comment-pgn',''),'utf8') : '[Event \"Comment interaction\"]\n[Result \"*\"]\n\n1.e4 e5 2.Nf3 Nc6 {Falls Weiß mit 3. Sxe5erobern will, folgt 3...., Sxe5.} *'};
+ await modal.getByRole('checkbox',{name:'Moves only (no comments)',exact:true}).uncheck();
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await modal.locator('.screen-snip-game-row').first().getByRole('button',{name:'Open',exact:true}).click();
+ const notation=page.locator('section.window.active .notation');
+ const firstRef=notation.locator('.comment-move-ref').filter({hasText:'3. Sxe5'});await firstRef.waitFor();
+ assert.equal(await notation.locator('.comment-move-ref').count(),1);
+ assert.equal(await notation.locator('.move[data-node-id]').count(),4);
+ await firstRef.click();
+ await until(async()=>(await page.locator('section.window.active svg.board').getAttribute('aria-label'))?.includes('r1bqkbnr/pppp1ppp/2n5/4N3/4P3/8/PPPP1PPP/RNBQKB1R b KQkq - 0 3'),'white comment move on board');
+ const whiteId=await notation.locator('.move.current').getAttribute('data-node-id');
+ assert((await notation.locator('.move.current .san').innerText()).includes('xe5'));
+ const secondRef=notation.locator('.comment-move-ref').filter({hasText:'3...., Sxe5'});await secondRef.waitFor();
+ await secondRef.click();
+ await until(async()=>(await page.locator('section.window.active svg.board').getAttribute('aria-label'))?.includes('r1bqkbnr/pppp1ppp/8/4n3/4P3/8/PPPP1PPP/RNBQKB1R w KQkq - 0 4'),'black comment move on board');
+ const blackId=await notation.locator('.move.current').getAttribute('data-node-id');
+ assert(whiteId&&blackId&&whiteId!==blackId);
+ assert((await notation.locator('.move.current .san').innerText()).includes('xe5'));
+ assert.deepEqual(errors,[]);
+ console.log('PASS: numbered German comment moves become playable in sequence without guessing missing moves');
+
 
 }catch(e){console.error(serverLog);throw e;}finally{
  await browser?.close();server.kill();

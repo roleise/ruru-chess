@@ -134,3 +134,12 @@ it('reads figurine notation and rejects unsupported move-number patterns',async(
  const s=reading('4522 1 e4 e5');s.lines.push({...s.lines[0],segs:[{text:'♘f63',font:'ocr',x:0,end:20},{text:'♗d67',font:'ocr',x:21,end:40}]});
  expect(splitScreenScoreNumbers(s)).toBe(2);expect(s.lines[1].segs.map(x=>x.text)).toEqual(['♘f6 ','3 ','♗d6 ','7 ']);
 });
+
+it('flags numbered moves left in comments instead of silently treating them as playable',async()=>{
+ const {countCommentMoveReferences}=await import('../src/server/books/screensnip.ts');
+ const {parseGames}=await import('../src/core/pgn.ts');
+ const parsed=parseGames('[Event "review"]\n\n1.e4 {A plan: 1...c5, then 2.Nf3.} e5 2.Nf3 Nc6 *');
+ expect(countCommentMoveReferences([parsed[0].game])).toBe(2);
+ const plain=parseGames('[Event "ordinary"]\n\n1.e4 {The game continued on page 25.} e5 *');
+ expect(countCommentMoveReferences([plain[0].game])).toBe(0);
+});
