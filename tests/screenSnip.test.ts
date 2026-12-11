@@ -87,3 +87,28 @@ it('requests a larger capture when the actual letter height is small',async()=>{
  const r=await readScreenSnips('capture.pdf',[{...images[0],dpi:72}],opts);
  expect(r.recognition.lowResolution).toBe(true);expect(r.recognition.review).toBe(true);
 });
+
+it('recovers a complete numbered screen score without treating prose as moves',async()=>{
+ const {readSimpleScreenScore}=await import('../src/server/books/screensnip.ts');
+ const r=reading('4522 1 e4 e5 2 Nf3 Nf6 3 Nxe5 d6 4 Nf3 Ne4 5 d4 d5 6 Bd3 Bd6 7 c4 Bb4+ 8 Kf1 0-0 9 cxd5 Qxd5 10 Qc2 Re8 11 Nc3 Nxc3 12 bxc3');
+ const g=readSimpleScreenScore(r,'','start');expect(g?.mainline()).toHaveLength(23);
+ expect(g?.mainline()[7].san).toBe('Nxe4');
+ for(const t of ['4522 1 e4 e5 2 Nf3 Nc6 3 Bb5 because a6','4522 1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 (3 Bc4)','4522 1 e4 e5 2 Nf3 Nc6 3 Bb5 Qh5','4522 1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 5 Ba4 Nf6']){
+  expect(readSimpleScreenScore(reading(t),'','start')).toBeNull();
+ }
+ expect(readSimpleScreenScore(r,'','board')).toBeNull();
+});
+
+it('retries equal-width score captures together and keeps the result for review',async()=>{
+ const fs=await import('node:fs');const os=await import('node:os');const path=await import('node:path');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ruru-screen-score-test-'));const file=path.join(dir,'source.pdf');
+ try{
+  const bad=reading('4522 1 e4 e5 2 Nf3 Nf6 3 Nxe5 d6 4 Nf3 Qxe4 5 d4 d5 6 Bd3 Bd6 7 c4');
+  const good=reading('4522 1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 4 Ba4 Nf6');
+  mock.read.mockResolvedValueOnce(bad).mockResolvedValueOnce(bad).mockResolvedValueOnce(good);
+  const r=await readScreenSnips(file,[images[0],images[0]],opts);
+  expect(r.recognition.scoreRecovered).toBe(true);expect(r.recognition.review).toBe(true);
+  expect(r.parsed.res.games[0].mainline().map(n=>n.san)).toEqual(['e4','e5','Nf3','Nc6','Bb5','a6','Ba4','Nf6']);
+  expect(fs.existsSync(file+'.score.pdf')).toBe(false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -1,14 +1,41 @@
 /** Screen captures have no PDF font metadata. Recover a printed weight contrast
  * only for this endpoint; the normal book and PDF-snip readers stay unchanged. */
+import fs from 'node:fs';
 import { cropGray, pdfBookFromLines, readPdfLines, normalizePdfNotation, recoverOcrMoveRows, toParagraphs, type Line, type ReadOptions, type Seg } from './pdf.ts';
 import { GlyphNet } from './glyphnet.ts';
 import type { BookParagraph } from '../../core/bookparse.ts';
+import { parseGames, writeGame } from '../../core/pgn.ts';
 import { findPpocr } from './ppocr.ts';
-import { resolveStartParse, type StartMode } from './snip.ts';
+import { isStartFen, resolveStartParse, snipPdf, type StartMode } from './snip.ts';
 import { resize, type Gray } from './vision.ts';
 
 type Reading = Awaited<ReturnType<typeof readPdfLines>>;
 type Image = { img: Gray; dpi: number };
+
+/** A numbered, uninterrupted score has no prose or variation to reassign.
+ * Keep this as an explicitly reviewable screen-only fallback: OCR can read a
+ * different but legal piece or miss a capture, so legality is not verification. */
+export function readSimpleScreenScore(reading: Reading, startFen: string, startMode: StartMode) {
+  if(startMode==='board'||(startFen.trim()&&!isStartFen(startFen))||reading.lines.some(l=>l.diagram||!l.segs.every(s=>s.font.startsWith('ocr'))))return null;
+  let text=reading.lines.map(l=>l.segs.map(s=>s.text).join('')).join(' ').replace(/\s+/g,' ').trim();
+  const head=/^(\d{4})\s+1\s+/.exec(text);if(!head)return null;
+  text=text.slice(head[1].length).trim().replace(/([O0]-)\s+([O0])/g,'$1$2');
+  const tokens=text.split(/\s+/);let moveCount=0,nextNumber=1,expectMove=false;
+  for(const token of tokens){
+    if(/^[1-9]\d?$/.test(token)){
+      if(Number(token)!==nextNumber||expectMove||moveCount!==(nextNumber-1)*2)return null;
+      nextNumber++;expectMove=true;continue;
+    }
+    if(!/^(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|[O0]-[O0](?:-[O0])?)[+#?!]*$/.test(token))return null;
+    if(moveCount===0&&!expectMove||moveCount>=(nextNumber-1)*2)return null;
+    expectMove=false;moveCount++;
+  }
+  if(expectMove||nextNumber<4||moveCount<6)return null;
+  const pgn=text.replace(/(?<![\w-])([1-9]\d?)\s+/g,'$1. ');
+  const parsed=parseGames(`[Event "Screen snip"]\n[Round "${head[1]}"]\n[Result "*"]\n\n${pgn} *`);
+  if(parsed.length!==1||parsed[0].error||parsed[0].game.mainline().length!==moveCount)return null;
+  return parsed[0].game;
+}
 const median = (xs: number[]) => [...xs].sort((a,b)=>a-b)[xs.length >> 1] ?? 0;
 const moveWord = (s: string) => /^(?:\d{1,3}[.…]+)?(?:[KQRBNDTSL♔-♟]?[a-h]?[1-8]?[-x×]?[a-h][1-8]|[0O][-–][0O])/.test(s.trim());
 
@@ -184,12 +211,37 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
     const reading=await read({ocrEngine:'paddle',ppocr:pack}).catch(e=>{if(readOpts.signal?.aborted)throw e;return null;});
     if(reading){const next=candidate(reading,false,'paddle');if(preferable(next,best))best=next;withWeight(reading,'paddle');}
   }
+  // Only for a complete score without prose, comments, diagrams or variants.
+  // When OCR has placed fewer moves, retain the longer reading for review.
+  let score=best.parsed.res.stats.unplaced>0?readSimpleScreenScore(native,startFen,startMode):null;
+  // Equal-width consecutive captures can be a single printed score cut into
+  // parts. Retry their original pixels as one page; the strict score-only
+  // parser below still rejects prose, broken sequences and illegal moves.
+  const first=native.lines[0]?.segs.map(s=>s.text).join('')??'';
+  const width=images[0]?.img.w??0,height=images.reduce((n,i)=>n+i.img.h,0);
+  if(!score&&best.parsed.res.stats.unplaced>0&&/^\s*\d{4}\s+1\s+/.test(first)&&images.length>1&&images.length<=8&&width>0&&height<=6000&&width*height<=12_000_000&&images.every(i=>i.img.w===width&&i.dpi===images[0].dpi)){
+    const px=new Uint8Array(width*height);let y=0;
+    for(const image of images){px.set(image.img.px,y*width);y+=image.img.h;}
+    const combined={img:{w:width,h:height,px},dpi:images[0].dpi},joined=file+'.score.pdf';
+    try{
+      fs.writeFileSync(joined,snipPdf([combined]));
+      const reread=await readPdfLines(joined,{...readOpts,pictures:true,captionOcr:true});
+      await recoverScreenFigurines(reread,[combined],net,readOpts.signal);
+      score=readSimpleScreenScore(reread,startFen,startMode);
+    }catch(e){if(readOpts.signal?.aborted)throw e;}finally{fs.rmSync(joined,{force:true});}
+  }
+  const recovered=score&&score.mainline().length>best.parsed.score.plies?score:null;
+  if(recovered){
+    const moves=recovered.mainline().length;
+    const res={...best.parsed.res,games:[recovered],pgn:writeGame(recovered),stats:{...best.parsed.res.stats,games:1,moves,variations:0,comments:0,unplaced:0},warnings:[]};
+    best={...best,parsed:{...best.parsed,res,score:{plies:moves,stray:0}}};
+  }
   const unplaced=best.parsed.res.stats.unplaced;
   const hasMainStyle=best.styled||best.book.paragraphs.some(p=>p.runs.some(r=>r.main));
   const stray=best.parsed.score.stray;
   const textPixels=median(best.book.paragraphs.length?native.lines.filter(l=>!l.diagram&&l.segs.some(s=>/\p{L}/u.test(s.text))).map(l=>l.size*(images[l.page-1]?.dpi??144)/72):[]);
   const lowResolution=textPixels>0&&textPixels<12;
   const unresolvedNotation=(best.parsed.res.pgn.match(/\b\d+\.(?:\s*\.)*\s*,?\s*[DSTL][a-h]?[1-8]?x?[a-h][1-8]/g)??[]).length;
-  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,textPixels:Math.round(textPixels*10)/10,lowResolution,review:lowResolution||unresolvedNotation>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
+  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,textPixels:Math.round(textPixels*10)/10,lowResolution,scoreRecovered:Boolean(recovered),review:Boolean(recovered)||lowResolution||unresolvedNotation>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
   } finally { await net.close(); }
 }
