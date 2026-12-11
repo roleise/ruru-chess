@@ -11,13 +11,17 @@ import { resize, type Gray } from './vision.ts';
 
 type Reading = Awaited<ReturnType<typeof readPdfLines>>;
 type Image = { img: Gray; dpi: number };
+const scoreLineText=(line:Line)=>line.segs.reduce((out,seg,i)=>{
+  const prev=line.segs[i-1];return out+(prev&&seg.x-prev.end>line.size*.13&&!/\s$/.test(out)?' ':'')+seg.text;
+},'');
 
 /** A numbered, uninterrupted score has no prose or variation to reassign.
  * Keep this as an explicitly reviewable screen-only fallback: OCR can read a
  * different but legal piece or miss a capture, so legality is not verification. */
 export function readSimpleScreenScore(reading: Reading, startFen: string, startMode: StartMode) {
   if(startMode==='board'||(startFen.trim()&&!isStartFen(startFen))||reading.lines.some(l=>l.diagram||!l.segs.every(s=>s.font.startsWith('ocr'))))return null;
-  let text=reading.lines.map(l=>l.segs.map(s=>s.text).join('')).join(' ').replace(/\s+/g,' ').trim();
+  const pieces:Record<string,string>={'♔':'K','♚':'K','♕':'Q','♛':'Q','♖':'R','♜':'R','♗':'B','♝':'B','♘':'N','♞':'N'};
+  let text=reading.lines.map(scoreLineText).join(' ').replace(/[♔♚♕♛♖♜♗♝♘♞]/g,c=>pieces[c]).replace(/×/g,'x').replace(/\s+/g,' ').trim();
   const head=/^(\d{4})\s+1\s+/.exec(text);if(!head)return null;
   text=text.slice(head[1].length).trim().replace(/([O0]-)\s+([O0])/g,'$1$2');
   const tokens=text.split(/\s+/);let moveCount=0,nextNumber=1,expectMove=false;
@@ -35,6 +39,22 @@ export function readSimpleScreenScore(reading: Reading, startFen: string, startM
   const parsed=parseGames(`[Event "Screen snip"]\n[Round "${head[1]}"]\n[Result "*"]\n\n${pgn} *`);
   if(parsed.length!==1||parsed[0].error||parsed[0].game.mainline().length!==moveCount)return null;
   return parsed[0].game;
+}
+
+/** Only for a score retry, separate a move number glued to a checked move or
+ * a castling move. The score reader subsequently requires a complete sequence. */
+export function splitScreenScoreNumbers(reading: Reading): number {
+  const first=reading.lines[0]?scoreLineText(reading.lines[0]):'';
+  if(!/^\s*\d{4}\s+1\s+/.test(first))return 0;
+  let count=0;
+  for(const line of reading.lines)for(let i=0;i<line.segs.length;i++){
+    const seg=line.segs[i];
+    const m=/^((?:[KQRBN♔♚♕♛♖♜♗♝♘♞][a-h]?[1-8]?[x×]?[a-h][1-8][+#?!]*|[^KQRBN0Oa-h0-9\s][a-h]?[1-8]?[x×]?[a-h][1-8][+#?!]+))([1-9]\d?)\s*$|^([O0]-[O0](?:-[O0])?)([1-9]\d?)\s*$/u.exec(seg.text);
+    if(!m)continue;
+    const move=m[1]??m[3],number=m[2]??m[4];seg.text=move+' ';
+    line.segs.splice(++i,0,{...seg,text:number+' '});count++;
+  }
+  return count;
 }
 const median = (xs: number[]) => [...xs].sort((a,b)=>a-b)[xs.length >> 1] ?? 0;
 const moveWord = (s: string) => /^(?:\d{1,3}[.…]+)?(?:[KQRBNDTSL♔-♟]?[a-h]?[1-8]?[-x×]?[a-h][1-8]|[0O][-–][0O])/.test(s.trim());
@@ -206,14 +226,28 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
   withWeight(native,'native');
   // Reuse the bundled local alternative reader only when the first reading
   // is incomplete. No model downloads or upstream parser code are involved.
-  const pack=findPpocr();
+  const pack=findPpocr();let alternate:Reading|null=null;
   if(pack&&(best.parsed.res.stats.unplaced>0||(!best.styled&&best.parsed.score.stray>=4)||!best.parsed.score.plies)){
     const reading=await read({ocrEngine:'paddle',ppocr:pack}).catch(e=>{if(readOpts.signal?.aborted)throw e;return null;});
-    if(reading){const next=candidate(reading,false,'paddle');if(preferable(next,best))best=next;withWeight(reading,'paddle');}
+    if(reading){alternate=reading;const next=candidate(reading,false,'paddle');if(preferable(next,best))best=next;withWeight(reading,'paddle');}
   }
   // Only for a complete score without prose, comments, diagrams or variants.
   // When OCR has placed fewer moves, retain the longer reading for review.
   let score=best.parsed.res.stats.unplaced>0?readSimpleScreenScore(native,startFen,startMode):null;
+  let scoreReader:'native'|'paddle'='native';
+  if(!score&&best.parsed.res.stats.unplaced>0){
+    const separated=structuredClone(native);
+    if(splitScreenScoreNumbers(separated)){
+      await recoverScreenFigurines(separated,images,net,readOpts.signal);
+      score=readSimpleScreenScore(separated,startFen,startMode);
+    }
+  }
+  if(!score&&alternate&&best.parsed.res.stats.unplaced>0){
+    const separated=structuredClone(alternate);splitScreenScoreNumbers(separated);
+    await recoverScreenFigurines(separated,images,net,readOpts.signal);
+    score=readSimpleScreenScore(separated,startFen,startMode);
+    if(score)scoreReader='paddle';
+  }
   // Equal-width consecutive captures can be a single printed score cut into
   // parts. Retry their original pixels as one page; the strict score-only
   // parser below still rejects prose, broken sequences and illegal moves.
@@ -234,7 +268,7 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
   if(recovered){
     const moves=recovered.mainline().length;
     const res={...best.parsed.res,games:[recovered],pgn:writeGame(recovered),stats:{...best.parsed.res.stats,games:1,moves,variations:0,comments:0,unplaced:0},warnings:[]};
-    best={...best,parsed:{...best.parsed,res,score:{plies:moves,stray:0}}};
+    best={...best,reader:scoreReader,parsed:{...best.parsed,res,score:{plies:moves,stray:0}}};
   }
   const unplaced=best.parsed.res.stats.unplaced;
   const hasMainStyle=best.styled||best.book.paragraphs.some(p=>p.runs.some(r=>r.main));
@@ -242,6 +276,9 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
   const textPixels=median(best.book.paragraphs.length?native.lines.filter(l=>!l.diagram&&l.segs.some(s=>/\p{L}/u.test(s.text))).map(l=>l.size*(images[l.page-1]?.dpi??144)/72):[]);
   const lowResolution=textPixels>0&&textPixels<12;
   const unresolvedNotation=(best.parsed.res.pgn.match(/\b\d+\.(?:\s*\.)*\s*,?\s*[DSTL][a-h]?[1-8]?x?[a-h][1-8]/g)??[]).length;
-  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,textPixels:Math.round(textPixels*10)/10,lowResolution,scoreRecovered:Boolean(recovered),review:Boolean(recovered)||lowResolution||unresolvedNotation>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
+  const printed=native.lines.map(l=>l.segs.map(s=>s.text).join(' ')).join(' ');
+  const firstNumber=/(?:^|\s)(\d{1,3})\s*[.…]+\s*(?:[KQRBNDTSL♔-♟]?[a-h]?[1-8]?[-x×]?[a-h][1-8]|[0O][-–][0O])/u.exec(printed);
+  const needsPosition=!best.parsed.score.plies&&(!startFen||isStartFen(startFen))&&Number(firstNumber?.[1]??0)>1&&!best.book.paragraphs.some(p=>p.diagram);
+  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,textPixels:Math.round(textPixels*10)/10,lowResolution,needsPosition,scoreRecovered:Boolean(recovered),review:Boolean(recovered)||lowResolution||unresolvedNotation>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
   } finally { await net.close(); }
 }

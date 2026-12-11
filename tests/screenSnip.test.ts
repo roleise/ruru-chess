@@ -112,3 +112,25 @@ it('retries equal-width score captures together and keeps the result for review'
   expect(fs.existsSync(file+'.score.pdf')).toBe(false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+it('flags the missing start position for a mid-game score with no diagram',async()=>{
+ mock.read.mockResolvedValue(reading('23. Rf1-f2 Ra8-c8 24. Bc1-d2 Rh8-h6'));
+ const r=await readScreenSnips('capture.pdf',images,opts);
+ expect(r.parsed.score.plies).toBe(0);expect(r.recognition.needsPosition).toBe(true);
+});
+
+it('separates joined castling and move numbers only in numbered score readings',async()=>{
+ const {splitScreenScoreNumbers}=await import('../src/server/books/screensnip.ts');
+ const r=reading('4522 1 e4 e5');r.lines.push({...r.lines[0],segs:[{text:'魚b4+8 ',font:'ocr',x:0,end:30},{text:'0-09 ',font:'ocr',x:31,end:50}]});
+ expect(splitScreenScoreNumbers(r)).toBe(2);
+ expect(r.lines[1].segs.map(s=>s.text)).toEqual(['魚b4+ ','8 ','0-0 ','9 ']);
+ const other=reading('The book mentions 魚b4+8');expect(splitScreenScoreNumbers(other)).toBe(0);
+});
+
+it('reads figurine notation and rejects unsupported move-number patterns',async()=>{
+ const {readSimpleScreenScore,splitScreenScoreNumbers}=await import('../src/server/books/screensnip.ts');
+ const r=reading('4522 1 e4 e5 2 ♘f3 ♘f6 3 ♘xe5 d6 4 ♘f3 ♘xe4');
+ const g=readSimpleScreenScore(r,'','start');expect(g?.mainline().map(n=>n.san)).toEqual(['e4','e5','Nf3','Nf6','Nxe5','d6','Nf3','Nxe4']);
+ const s=reading('4522 1 e4 e5');s.lines.push({...s.lines[0],segs:[{text:'♘f63',font:'ocr',x:0,end:20},{text:'♗d67',font:'ocr',x:21,end:40}]});
+ expect(splitScreenScoreNumbers(s)).toBe(2);expect(s.lines[1].segs.map(x=>x.text)).toEqual(['♘f6 ','3 ','♗d6 ','7 ']);
+});

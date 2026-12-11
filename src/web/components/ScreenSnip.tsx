@@ -371,14 +371,18 @@ export function ScreenSnipHost() {
         ...(mode !== 'start' && currentBoardFen ? { startFen: currentBoardFen } : {}),
         ...(movesOnly ? { movesOnly: true } : {}),
       };
-      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean; recognition?: {review:boolean;unplaced:number;lowResolution?:boolean;scoreRecovered?:boolean} }>('/api/book/snip-import', body);
+      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean; recognition?: {review:boolean;unplaced:number;lowResolution?:boolean;scoreRecovered?:boolean;needsPosition?:boolean} }>('/api/book/snip-import', body);
       if (snipJobId.current !== id) return;
       if (res.cancelled) {
         setNote(L('Ακυρώθηκε.', 'Cancelled.'));
         return;
       }
       if (!res.games?.length) {
-        setNote(L('Δεν βρέθηκαν κινήσεις στο απόκομμα. Αν είναι διάγραμμα, πάτησε «Διάγραμμα -> Σκακιέρα».', 'No moves were found in the snip. If it is a diagram, click "Diagram -> Board".'));
+        setNote(res.recognition?.needsPosition
+          ? L('Το απόκομμα αρχίζει στη μέση της παρτίδας. Πρόσθεσε το προηγούμενο διάγραμμα στο απόκομμα ή στήσε τη θέση στη σκακιέρα και επίλεξε «Από τη θέση της σκακιέρας».', 'The snip starts in the middle of a game. Include the preceding diagram in the snip, or set up the position on the board and choose "From board position".')
+          : res.recognition?.lowResolution
+          ? L('Τα γράμματα είναι πολύ μικρά για να αναγνωριστούν. Μεγέθυνε το έγγραφο και κάνε νέο απόκομμα.', 'The captured text is too small to read. Zoom in on the document and capture again.')
+          : L('Δεν βρέθηκαν κινήσεις στο απόκομμα. Αν είναι διάγραμμα, πάτησε «Διάγραμμα -> Σκακιέρα».', 'No moves were found in the snip. If it is a diagram, click "Diagram -> Board".'));
         return;
       }
       if (res.recognition?.review) {
