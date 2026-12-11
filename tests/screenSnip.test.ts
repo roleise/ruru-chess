@@ -4,7 +4,8 @@ import type { ReadOptions } from '../src/server/books/pdf.ts';
 const mock=vi.hoisted(()=>({read:vi.fn()}));
 vi.mock('../src/server/books/pdf.ts',async original=>({...await original<typeof import('../src/server/books/pdf.ts')>(),readPdfLines:mock.read}));
 vi.mock('../src/server/books/ppocr.ts',async original=>({...await original<typeof import('../src/server/books/ppocr.ts')>(),findPpocr:()=>({})}));
-import {readScreenSnips,recoverScreenWeights} from '../src/server/books/screensnip.ts';
+import {readScreenSnips,recoverScreenWeights,recoverScreenNumbers,recoverScreenFigurines} from '../src/server/books/screensnip.ts';
+import type { BookParagraph } from '../src/core/bookparse.ts';
 
 const reading=(text:string)=>({title:'',author:'',pages:1,ocrPages:1,boards:null,warnings:[],lines:[{page:1,x:0,y:20,size:10,systemOcr:true,segs:[{text,font:'ocr',x:0,end:80}]}]});
 const images=[{img:{w:100,h:100,px:new Uint8Array(10000).fill(255)},dpi:200}];
@@ -35,4 +36,54 @@ it('propagates cancellation instead of silently publishing an older result',asyn
  const abort=new AbortController();
  mock.read.mockResolvedValueOnce(reading('1.e4 e5 2.Nf3 2...Qh5')).mockImplementationOnce((_file:string,o:ReadOptions)=>{abort.abort();expect(o.signal?.aborted).toBe(true);throw Error('cancelled');});
  await expect(readScreenSnips('capture.pdf',images,{...opts,signal:abort.signal})).rejects.toThrow('cancelled');
+});
+
+it('does not prefer an empty zero-error reading to a partial legal reading',async()=>{
+ mock.read.mockResolvedValueOnce(reading('The game is shown below.')).mockResolvedValueOnce(reading('1.e4 e5 2.Nf3 2...Qh5'));
+ const r=await readScreenSnips('capture.pdf',images,opts);
+ expect(r.parsed.score.plies).toBe(3);expect(r.recognition.review).toBe(true);
+});
+
+it('recognizes undotted rows continuing after dotted rows in another capture',()=>{
+ const paragraphs:BookParagraph[]=[{page:1,indent:0,heading:false,caption:false,text:'1.e4 c5 2.Nf3 e6 3.d4 cxd4',runs:[{text:'1.e4 c5 2.Nf3 e6 3.d4 cxd4',main:true}]},{page:2,indent:0,heading:false,caption:false,text:'4 Nxd4 a6 5 c4 Qc7',runs:[{text:'4 Nxd4 a6 5 c4 Qc7',main:true}]}];
+ expect(recoverScreenNumbers(paragraphs)).toBe(true);
+ expect(paragraphs.every(p=>p.runs.every(r=>r.bare))).toBe(true);
+ const prose=structuredClone(paragraphs.slice(0,1));prose[0].text='In 2 e4 positions and 7 d4 positions.';prose[0].runs=[{text:prose[0].text,main:false}];
+ expect(recoverScreenNumbers(prose)).toBe(false);expect(prose[0].runs[0].bare).toBeUndefined();
+});
+
+it('recovers an omitted figurine from disconnected ink rather than from legality',async()=>{
+ const img={w:100,h:100,px:new Uint8Array(10000).fill(255)};
+ for(let y=60;y<70;y++)for(const [a,b] of [[42,46],[48,50]])for(let x=a;x<b;x++)img.px[y*100+x]=0;
+ const r=reading('f3 ');r.lines[0]={...r.lines[0],y:30,size:10,segs:[{text:'f3 ',font:'ocr',x:50,end:65}]};
+ const classify=vi.fn().mockResolvedValue({piece:'N',confidence:.99,other:.001});
+ expect(await recoverScreenFigurines(r,[{img,dpi:72}],{classify})).toBe(1);
+ expect(r.lines[0].segs[0].text).toBe('Nf3 ');
+ expect(r.lines[0].segs[0].x).toBe(42);
+ const noInk=reading('f3');
+ classify.mockClear();expect(await recoverScreenFigurines(noInk,images,{classify})).toBe(0);expect(classify).not.toHaveBeenCalled();
+});
+
+it('requests review for an empty result even without parser warnings',async()=>{
+ mock.read.mockResolvedValue(reading('No readable score.'));
+ const r=await readScreenSnips('capture.pdf',images,opts);
+ expect(r.recognition.unplaced).toBe(0);expect(r.recognition.review).toBe(true);
+});
+
+it('keeps historical rankless capture notation on the existing contextual path',()=>{
+ const paragraphs:BookParagraph[]=[{page:1,indent:0,heading:false,caption:false,text:'14 ed 14 de 15 N3d2 15 cd 16 Qc2 17 Ng3',runs:[{text:'14 ed 14 de 15 N3d2 15 cd 16 Qc2 17 Ng3',main:true}]}];
+ const before=structuredClone(paragraphs);
+ expect(recoverScreenNumbers(paragraphs)).toBe(false);expect(paragraphs).toEqual(before);
+});
+
+it('keeps a glued move number with the main move after a prose parenthesis',()=>{
+ const paragraphs:BookParagraph[]=[{page:1,indent:0,heading:false,caption:false,text:'1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 (note)4 Ba4',runs:[{text:'1 e4 e5 2 Nf3 Nc6 3 Bb5 a6 ',main:true},{text:'(note)4',main:false},{text:' Ba4',main:true}]}];
+ expect(recoverScreenNumbers(paragraphs)).toBe(true);
+ expect(paragraphs[0].runs[1].text).toBe('(note)');expect(paragraphs[0].runs[2].text).toBe(' 4 Ba4');
+});
+
+it('requests a larger capture when the actual letter height is small',async()=>{
+ mock.read.mockResolvedValue(reading('1.e4 e5 2.Nf3 Nc6'));
+ const r=await readScreenSnips('capture.pdf',[{...images[0],dpi:72}],opts);
+ expect(r.recognition.lowResolution).toBe(true);expect(r.recognition.review).toBe(true);
 });

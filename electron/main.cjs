@@ -635,8 +635,9 @@ async function captureScreenSnip(msg, reply) {
 
     const captureOverlayOnce = async (round, overlayOpts) => {
       const displays = screen.getAllDisplays();
-      const maxW = Math.min(4096, Math.max(1920, ...displays.map((d) => Math.round(d.size.width * (d.scaleFactor || 1)))));
-      const maxH = Math.min(4096, Math.max(1080, ...displays.map((d) => Math.round(d.size.height * (d.scaleFactor || 1)))));
+      // Preserve 5K screen pixels; 6000 matches the snip PNG decoder's limit.
+      const maxW = Math.min(6000, Math.max(1920, ...displays.map((d) => Math.round(d.size.width * (d.scaleFactor || 1)))));
+      const maxH = Math.min(6000, Math.max(1080, ...displays.map((d) => Math.round(d.size.height * (d.scaleFactor || 1)))));
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: maxW, height: maxH },
@@ -772,7 +773,11 @@ async function captureScreenSnip(msg, reply) {
         }
       }
       const finalSz = cropped.getSize();
-      const dpi = Math.round(Math.min(300, Math.max(140, 144 * (cap.display.scaleFactor || 1))));
+      // Electron may return a smaller thumbnail than requested. Also account for
+      // the PNG size reduction above, rather than reporting the monitor's DPI
+      // for pixels that have already been downsampled.
+      const logicalWidth = cw / sz.width * cap.display.bounds.width;
+      const dpi = Math.round(Math.min(400, Math.max(100, 144 * finalSz.width / logicalWidth)));
       return {
         item: { png: pngBuf.toString('base64'), width: finalSz.width, height: finalSz.height, dpi },
         multi: Boolean(chosen.multi),

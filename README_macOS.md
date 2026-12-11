@@ -23,6 +23,19 @@ cancelled or superseded imports cannot populate a later capture. Normal PDF,
 EPUB and PDF-snip imports retain their existing reader path. No upstream OCR or
 parser implementation was imported for this correction.
 
+Screen-only recovery also checks the actual ink before a recognized square with
+the bundled figurine classifier, and recognizes short excerpts with consecutive
+undotted move numbers. Historical rankless captures retain their existing path.
+Empty readings, unresolved notation and very small captured text require review;
+zooming the source document is preferable to enlarging already blurred pixels.
+The capture requests up to 6000 pixels per side, preserving native 5K screens,
+and calculates DPI from the delivered pixels including any later PNG reduction.
+OCRmyPDF/Tesseract and Poppler pdftotext were evaluated separately on local
+screen crops; neither replaced the reader. A screenshot has no PDF text layer.
+These checks do not establish reliable recognition for every book: selected
+Kotov snippets with rankless notation and some German analysis references still
+need source review.
+
 `node scripts/check-macos-ui.mjs` verifies real temporary-database reindexing,
 settings persistence and multi-image transport with simulated captures. It does
 not read the user's desktop or require a physical E-Board.

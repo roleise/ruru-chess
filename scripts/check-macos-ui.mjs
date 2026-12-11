@@ -39,10 +39,10 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(8000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/window/caps',r=>r.fulfill({json:{caps:['screen-snip']}}));
- let captures=[],uploaded,hold=false,release,delivered=false,needsReview=false;
+ let captures=[],uploaded,hold=false,release,delivered=false,needsReview=false,lowResolution=false;
  await page.route('**/api/window/screen-snip',r=>r.fulfill({json:{snips:captures}}));
  const resultGame={title:'Screen acceptance',white:'Alpha',black:'Beta',moves:3,pgn:'[Event \"Screen acceptance\"]\n[Result \"*\"]\n\n1.e4 e5 2.Nf3 *'};
- await page.route('**/api/book/snip-import',async r=>{uploaded=r.request().postDataJSON();if(hold)await new Promise(resolve=>release=resolve);await r.fulfill({json:{games:[resultGame,{...resultGame,title:'Second capture'}],recognition:{review:needsReview,unplaced:needsReview?2:0}}});delivered=true;});
+ await page.route('**/api/book/snip-import',async r=>{uploaded=r.request().postDataJSON();if(hold)await new Promise(resolve=>release=resolve);await r.fulfill({json:{games:[resultGame,{...resultGame,title:'Second capture'}],recognition:{review:needsReview,unplaced:needsReview?2:0,lowResolution}}});delivered=true;});
  await page.goto(base);
  captures=await page.evaluate(()=>['#fff','#ddd'].map(color=>{const c=document.createElement('canvas');c.width=320;c.height=200;const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,320,200);return {png:c.toDataURL('image/png').split(',')[1],width:320,height:200,dpi:144};}));
  await page.getByRole('button',{name:'Settings',exact:true}).click();
@@ -84,6 +84,11 @@ try{
  await modal.getByText('Recognition needs review', {exact:false}).waitFor();
  assert(await modal.locator('.screen-snip-games').isVisible());assert.deepEqual(errors,[]);
  console.log('PASS: both checkbox states, cancelled/late response isolation and explicit review for incomplete recognition');
+ lowResolution=true;
+ await modal.getByRole('button',{name:'Moves -> Board',exact:true}).click();
+ await modal.getByText('The captured text is very small.',{exact:false}).waitFor();
+ assert(await modal.locator('.screen-snip-games').isVisible());
+ console.log('PASS: low-resolution recognition stays in review and recommends zooming the source document');
 
 }catch(e){console.error(serverLog);throw e;}finally{
  await browser?.close();server.kill();

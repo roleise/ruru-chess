@@ -1,6 +1,8 @@
 /** Screen captures have no PDF font metadata. Recover a printed weight contrast
  * only for this endpoint; the normal book and PDF-snip readers stay unchanged. */
-import { pdfBookFromLines, readPdfLines, normalizePdfNotation, recoverOcrMoveRows, toParagraphs, type Line, type ReadOptions, type Seg } from './pdf.ts';
+import { cropGray, pdfBookFromLines, readPdfLines, normalizePdfNotation, recoverOcrMoveRows, toParagraphs, type Line, type ReadOptions, type Seg } from './pdf.ts';
+import { GlyphNet } from './glyphnet.ts';
+import type { BookParagraph } from '../../core/bookparse.ts';
 import { findPpocr } from './ppocr.ts';
 import { resolveStartParse, type StartMode } from './snip.ts';
 import { resize, type Gray } from './vision.ts';
@@ -9,6 +11,69 @@ type Reading = Awaited<ReturnType<typeof readPdfLines>>;
 type Image = { img: Gray; dpi: number };
 const median = (xs: number[]) => [...xs].sort((a,b)=>a-b)[xs.length >> 1] ?? 0;
 const moveWord = (s: string) => /^(?:\d{1,3}[.…]+)?(?:[KQRBNDTSL♔-♟]?[a-h]?[1-8]?[-x×]?[a-h][1-8]|[0O][-–][0O])/.test(s.trim());
+
+/** A short capture may not contain the chapter-level evidence that the book
+ * reader uses for undotted notation. Require three consecutive printed numbers
+ * before enabling its existing bare-number tokenizer for this excerpt. */
+export function recoverScreenNumbers(paragraphs: BookParagraph[]): boolean {
+  const text=paragraphs.map(p=>p.text).join(' ');
+  // Rankless historical pawn captures have their own contextual tokenizer.
+  // Enabling the algebraic shortcut here can change their starting move/side.
+  if((text.match(/\b(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)\b/g)??[]).length>=3)return false;
+  const numbers=[...text.matchAll(/(?:^|\s)(\d{1,3})(\.\s*|\s+)(?=[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?!\p{L}))/gu)];
+  if(numbers.filter(m=>!m[2].includes('.')).length<2||!numbers.some((m,i)=>Number(numbers[i+1]?.[1])===Number(m[1])+1&&Number(numbers[i+2]?.[1])===Number(m[1])+2))return false;
+  for (const p of paragraphs) {
+    for(let i=0;i<p.runs.length-1;i++){
+      const a=p.runs[i],b=p.runs[i+1],m=/\)(\d{1,3})\s*$/.exec(a.text);
+      // OCR sometimes joins a closing prose parenthesis to the next printed
+      // move number. Its main-font move is in the following run, not the prose.
+      if(m&&!a.main&&b.main&&moveWord(b.text.trim())){
+        a.text=a.text.replace(/\d{1,3}\s*$/,'');b.text=' '+m[1]+b.text;
+      }
+    }
+    for (const run of p.runs) run.bare=true;
+    p.text=p.runs.map(r=>r.text).join('');
+  }
+  return true;
+}
+
+/** OCR can omit a figurine completely while recognizing the square beside it.
+ * Read the actual ink just before that square with the existing bundled model;
+ * legality alone cannot distinguish e.g. f3 from Nf3 in the initial position. */
+export async function recoverScreenFigurines(reading: Reading, images: Image[], net: Pick<GlyphNet,'classify'>, signal?: AbortSignal): Promise<number> {
+  let recovered=0;
+  for (const line of reading.lines) for (const seg of line.segs) {
+    if(signal?.aborted)throw new Error('aborted');
+    if(line.diagram||!seg.font.startsWith('ocr'))continue;
+    const m=/^([^a-hxKQRBN♔-♟]?)([a-h]?[1-8]?[x×]?[a-h][1-8][+#†‡!?]*)$/u.exec(seg.text.trim());
+    const image=images[line.page-1];
+    if(!m||!image)continue;
+    const {img,dpi}=image,scale=dpi/72,h=line.size*scale,base=img.h-(seg.inkY??line.y)*scale;
+    const left=Math.max(0,Math.floor((seg.x-line.size*1.4)*scale));
+    const right=Math.min(img.w,Math.ceil((m[1]?seg.x+line.size*.9:seg.x)*scale));
+    const top=Math.max(0,Math.floor(base-h*1.5)),bottom=Math.min(img.h,Math.ceil(base+h*.15));
+    const spans:Array<[number,number]>=[];let start=-1;
+    for(let x=left;x<right;x++){
+      let ink=false;for(let y=top;y<bottom;y++)if(img.px[y*img.w+x]<180){ink=true;break;}
+      if(ink&&start<0)start=x;
+      if(!ink&&start>=0){spans.push([start,x]);start=-1;}
+    }
+    if(start>=0)spans.push([start,right]);
+    // At small screen sizes a single outlined figurine has several disconnected
+    // ink spans. Try their local union as well as each span, without crossing a
+    // word boundary or substituting a piece from chess legality.
+    const groups=spans.flatMap(([a],i)=>spans.slice(i,i+3).map(([,b])=>[a,b]));
+    for(const [a,b] of groups){
+      if(b-a<h*.32||b-a>h*1.5||(!m[1]&&right-b>h*.25))continue;
+      const result=await net.classify(cropGray(img,a,top,b,bottom));
+      if(result&&/^[KQRBN]$/.test(result.piece)&&result.confidence>.95&&result.other<.02){
+        seg.text=result.piece+m[2]+(/\s$/.test(seg.text)?' ':'');
+        seg.x=Math.min(seg.x,a/scale);recovered++;break;
+      }
+    }
+  }
+  return recovered;
+}
 
 /** Stroke width from ink area / perimeter. Measuring the same printed font
  * avoids treating a wide letter or a long word as bold merely for its area. */
@@ -85,15 +150,26 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
       book.fonts={...book.fonts,ocr:'prose','ocr-snip-bold':'main'};
       book.paragraphs=recoverOcrMoveRows(normalizePdfNotation(toParagraphs(copy.lines,book.fonts)));
     }
+    recoverScreenNumbers(book.paragraphs);
     return {book,parsed:resolveStartParse(book.paragraphs,book.boards,parseOpts),styled,reader};
   };
   type Candidate=ReturnType<typeof candidate>;
   const preferable=(a:Candidate,b:Candidate)=>{
     const ap=a.parsed.score,bp=b.parsed.score,aw=a.parsed.res.stats.unplaced,bw=b.parsed.res.stats.unplaced;
+    // An empty reading has zero parser errors too. Do not let that apparent
+    // perfection discard a usable, explicitly reviewable partial reading.
+    if(!bp.plies&&ap.plies)return true;
     if(ap.plies<bp.plies*.8||aw>bw)return false;
     return ap.plies>bp.plies||aw<bw||(a.styled&&!b.styled&&ap.plies>=bp.plies);
   };
-  const native=await readPdfLines(file,{...readOpts,pictures:true,captionOcr:true});
+  const net=new GlyphNet();
+  const read=async (extra:ReadOptions={})=>{
+    const reading=await readPdfLines(file,{...readOpts,pictures:true,captionOcr:true,...extra});
+    await recoverScreenFigurines(reading,images,net,readOpts.signal);
+    return reading;
+  };
+  try {
+  const native=await read();
   let best=candidate(native,false,'native');
   const withWeight=(reading:Reading,reader:'native'|'paddle')=>{
     const copy=structuredClone(reading);
@@ -105,10 +181,15 @@ export async function readScreenSnips(file: string, images: Image[], opts: ReadO
   // is incomplete. No model downloads or upstream parser code are involved.
   const pack=findPpocr();
   if(pack&&(best.parsed.res.stats.unplaced>0||(!best.styled&&best.parsed.score.stray>=4)||!best.parsed.score.plies)){
-    const reading=await readPdfLines(file,{...readOpts,pictures:true,captionOcr:true,ocrEngine:'paddle',ppocr:pack}).catch(e=>{if(readOpts.signal?.aborted)throw e;return null;});
+    const reading=await read({ocrEngine:'paddle',ppocr:pack}).catch(e=>{if(readOpts.signal?.aborted)throw e;return null;});
     if(reading){const next=candidate(reading,false,'paddle');if(preferable(next,best))best=next;withWeight(reading,'paddle');}
   }
   const unplaced=best.parsed.res.stats.unplaced;
   const hasMainStyle=best.styled||best.book.paragraphs.some(p=>p.runs.some(r=>r.main));
-  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,review:unplaced>0||(!hasMainStyle&&best.parsed.score.stray>=4),warnings:best.parsed.res.warnings}};
+  const stray=best.parsed.score.stray;
+  const textPixels=median(best.book.paragraphs.length?native.lines.filter(l=>!l.diagram&&l.segs.some(s=>/\p{L}/u.test(s.text))).map(l=>l.size*(images[l.page-1]?.dpi??144)/72):[]);
+  const lowResolution=textPixels>0&&textPixels<12;
+  const unresolvedNotation=(best.parsed.res.pgn.match(/\b\d+\.(?:\s*\.)*\s*,?\s*[DSTL][a-h]?[1-8]?x?[a-h][1-8]/g)??[]).length;
+  return {...best,recognition:{reader:best.reader,styleRecovered:hasMainStyle,unplaced,stray,unresolvedNotation,textPixels:Math.round(textPixels*10)/10,lowResolution,review:lowResolution||unresolvedNotation>0||unplaced>0||!best.parsed.score.plies||stray>=Math.max(4,best.parsed.score.plies*.2),warnings:best.parsed.res.warnings}};
+  } finally { await net.close(); }
 }

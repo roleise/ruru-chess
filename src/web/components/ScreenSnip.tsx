@@ -371,7 +371,7 @@ export function ScreenSnipHost() {
         ...(mode !== 'start' && currentBoardFen ? { startFen: currentBoardFen } : {}),
         ...(movesOnly ? { movesOnly: true } : {}),
       };
-      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean; recognition?: {review:boolean;unplaced:number} }>('/api/book/snip-import', body);
+      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean; recognition?: {review:boolean;unplaced:number;lowResolution?:boolean} }>('/api/book/snip-import', body);
       if (snipJobId.current !== id) return;
       if (res.cancelled) {
         setNote(L('Ακυρώθηκε.', 'Cancelled.'));
@@ -382,7 +382,9 @@ export function ScreenSnipHost() {
         return;
       }
       if (res.recognition?.review) {
-        setNote(L(`Η ανάγνωση χρειάζεται έλεγχο (${res.recognition.unplaced} προειδοποιήσεις). Έλεγξε την κύρια γραμμή και τις βαριάντες πριν ανοίξεις την παρτίδα.`, `Recognition needs review (${res.recognition.unplaced} warnings). Check the main line and variations before opening the game.`));
+        setNote(res.recognition.lowResolution
+          ? L('Τα γράμματα στο απόκομμα είναι πολύ μικρά. Μεγέθυνε το έγγραφο και κάνε νέο απόκομμα· έλεγξε τις κινήσεις και τις βαριάντες πριν ανοίξεις την παρτίδα.', 'The captured text is very small. Zoom in on the document and capture again; check moves and variations before opening the game.')
+          : L('Η ανάγνωση χρειάζεται έλεγχο: μπορεί να λείπουν κινήσεις. Έλεγξε την κύρια γραμμή και τις βαριάντες πριν ανοίξεις την παρτίδα.', 'Recognition needs review: some moves may be missing. Check the main line and variations before opening the game.'));
         setGames(res.games);
       } else if (res.games.length === 1) {
         openGamePgn(res.games[0], false);
