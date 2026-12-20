@@ -1,10 +1,10 @@
-# Ruru Chess als MCP-Server
+# Ruru Chess MCP server
 
-Ein MCP-Client startet Ruru als Unterprozess und kommuniziert über **stdio**. Jeder Start öffnet ein eigenes Brett mit einer Beispielpartie und einem temporären Profil. Das geöffnete Brett ist die Sitzung, auf die sich die Befehle beziehen. Das Profil enthält die Datenbanken dieser Sitzung. Beim Schließen der Standardeingabe beendet Ruru Brett und Server. Der Starter löscht das Profil dabei nicht ausdrücklich.
+An MCP client starts Ruru as a subprocess and communicates with it over **stdio**. Each launch opens a board with a sample game and a temporary profile. The board is the session that tools operate on, and its databases belong to that profile. Closing standard input shuts down the board and server. The launcher leaves the temporary profile on disk.
 
-## Start aus dem Repository
+## Run from the repository
 
-Voraussetzungen für den hier geprüften macOS-Start sind Node.js ab 24.11, npm und Google Chrome unter dem üblichen macOS-Installationspfad. Für Engineanalyse wird außerdem eine lokal verfügbare UCI-Engine benötigt. Im Wurzelverzeichnis ausführen:
+The tested macOS setup uses Node.js 24.11 or later, npm, and Google Chrome installed in its standard macOS location. Engine analysis also requires a local UCI chess engine. Run these commands from the repository root:
 
 ```sh
 npm ci
@@ -12,91 +12,100 @@ npm ci --prefix mcp
 npm run build
 ```
 
-Als Client-Befehl den absoluten Pfad zu Node verwenden, als erstes Argument den absoluten Pfad zu `mcp/private-stdio.mjs`. Das optionale zweite Argument `--headless` blendet das Brett aus. Beispiel für Clients mit einer JSON-Konfiguration:
+Set your client's command to the absolute path to Node and its first argument to the absolute path to `mcp/private-stdio.mjs`. Add `--headless` as a second argument to hide the board. For clients that use a JSON configuration, replace the example paths below with your own.
 
 ```json
-{"mcpServers":{"ruru":{"command":"/absoluter/pfad/zu/node","args":["/absoluter/pfad/zum/repo/mcp/private-stdio.mjs"]}}}
+{
+  "mcpServers": {
+    "ruru": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/repo/mcp/private-stdio.mjs"]
+    }
+  }
+}
 ```
 
-Der Client sendet `initialize`, danach `notifications/initialized`, und liest die aktuellen Eingabeschemas mit `tools/list`. Werkzeugaufrufe laufen über `tools/call`. Zuerst mit `list_sessions` die Sitzungs-ID bestimmen. Bei mehreren Fenstern die gewünschte `sessionId` ausdrücklich angeben. Beispiel für einen Aufruf an der Anfangsstellung:
+Send `initialize`, followed by `notifications/initialized`. Use `tools/list` to discover the input schemas and `tools/call` to invoke a tool. Call `list_sessions` to find the board's session ID. If several windows are open, pass the desired `sessionId` explicitly. This example asks for the white pawn's legal moves from e2 in the starting position:
 
 ```json
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"valid_moves","arguments":{"square":"e2"}}}
 ```
 
-Die meisten Werkzeuge liefern JSON als Text in `result.content`. Bei einem Werkzeugfehler zuerst `result.isError` prüfen. Diagramme liefern Bildinhalt mit dem MIME-Typ `image/png`.
+Most tools return JSON as text in `result.content`. Check `result.isError` before using the response. Diagrams return image content with MIME type `image/png`.
 
-## Analyse und Kommentare
+## Analysis and annotations
 
-Mit `get_position` die Stellung und den gewünschten `pathKey` lesen. Mit `set_mode` auf `annotation` wechseln. Den vorhandenen Kommentar lesen, bevor `set_comment` seinen Inhalt ersetzt. Zum Analysieren die Engine mit `list_engines` auswählen, den Analysestatus mit `list_kibitzers` prüfen und mit `start_kibitzer` starten. Mit `get_analysis` die Bewertung abfragen und die Analyse mit `stop_kibitzer` beenden. `save_game` schreibt die Partie in die Sitzungsdatenbank.
+Use `get_position` to read the position and find the node's `pathKey`. Switch to `annotation` mode with `set_mode`. Read the existing comment before calling `set_comment`, which replaces it.
 
-## Funktionsumfang und Kompatibilität
+Use `list_engines` to find an engine and `list_kibitzers` to check which analysis engines are configured. Start analysis with `start_kibitzer`, read the evaluation with `get_analysis`, and stop with `stop_kibitzer`. Use `save_game` to save the annotated game to the session database.
 
-Der Server bietet die 58 Werkzeugnamen der geprüften ChessRoller-Version. Für Datenbanksuchen ist der Bibliotheksmodus erforderlich. Dateizugriffe und schreibende Datenbankoperationen sind auf das isolierte Profil begrenzt. Laufende Partien, Übungen und Dialoge können Operationen sperren. Der Standardstarter verwendet simulierte Synchronisierungsanbieter. Die vorausgegangenen Online-Tests umfassten je eine öffentliche Lichess- und Chess.com-Partie.
+## Scope and compatibility
 
-Die Suchfilter unterstützen Metadaten, einzelne Stellungs-, Material- und Zugbedingungen. Verschachtelte taktische Kombinationen, die genaue Bedeutung einzelner Materialoptionen und das Verhalten bei Aliasnamen sind weiterhin offene Vergleichspunkte. Engine-Remis und Aufgabe beruhen auf einer konservativen Heuristik. Für diese Bereiche und für sämtliche Fehlerfälle ist die Verhaltensgleichheit mit ChessRoller nicht belegt.
+The server exposes all 58 tool names from the tested ChessRoller version. Database searches require library mode. File access and database writes are restricted to the isolated profile. A running game, an exercise, or an open dialog can block some operations. The default launcher uses simulated sync providers. Separate online tests imported one public game each from Lichess and Chess.com.
 
-## Werkzeuge
+Search supports metadata and individual position, material, and move conditions. Compatibility with ChessRoller remains unverified for nested tactical combinations, the interpretation of some material options, and player aliases. Engine draw and resignation decisions use a conservative heuristic. Full behavioral parity, including error handling, remains unverified.
 
-In der Spalte Eingaben kennzeichnet ein Stern ein Pflichtfeld. Sitzungsspezifische Werkzeuge akzeptieren zusätzlich `sessionId`. Gültige Werte, Typen und die Struktur verschachtelter Optionen liefert `tools/list`.
+## Tool reference
 
-| Befehl | Eingaben | Wirkung |
+A star (★) marks a required input. Session-specific tools also accept `sessionId`. Use `tools/list` for accepted values, types, and nested option schemas.
+
+| Tool | Inputs | Action |
 |---|---|---|
-| `accept_draw` | – | Ein vorliegendes Remisangebot annehmen. |
-| `add_kibitzer` | `engineKey`★ | Eine Analyseengine hinzufügen. |
-| `copy_games` | `dbId`★, `uris`★ | Ausgewählte Partien in die Zieldatenbank kopieren. |
-| `create_database` | `path`★, `title`★ | Eine Datenbank in einem neuen oder leeren Profilordner anlegen. |
-| `delete_node` | `pathKey`★ | Einen Knoten aus dem Variantenbaum entfernen. |
-| `demote_variation` | `pathKey`★ | Eine Variante niedriger einstufen. |
-| `get_analysis` | – | Analyseergebnis für die aktuelle Stellung abfragen. |
-| `get_database_info` | `dbId` | Metadaten einer Datenbank lesen. |
-| `get_filter` | – | Den aktuellen exportierbaren Filter lesen. |
-| `get_games` | `offset`, `limit` | Eine Seite der aktuell gefilterten Partien lesen. |
-| `get_position` | `allMoves`, `includePgn`, `includeVariations` | Stellung, Partieinformationen und optional Varianten oder PGN lesen. |
-| `go_to_end` | – | Ans Ende der Linie springen. |
-| `go_to_move` | `pathKey`★ | Einen Knoten über seinen Pfad auswählen. |
-| `go_to_start` | – | Zur Anfangsstellung springen. |
-| `import_file` | `uri`★, `dbId`, `newDatabase` | Einen asynchronen Import starten. Fortschritt und Ergebnis über list_sessions prüfen. |
-| `list_databases` | – | Datenbanken des Sitzungsprofils auflisten. |
-| `list_engines` | `includeOptions` | Verfügbare Engines und optional UCI-Optionen auflisten. |
-| `list_kibitzers` | – | Analyseengines und ihren Status lesen. |
-| `list_opening_books` | – | Verfügbare Eröffnungsbücher auflisten. |
-| `list_sessions` | – | Die verfügbaren Brettfenster, Modi und Importzustände abfragen. |
-| `list_sync_sources` | – | Konfigurierte Partiequellen und Importstatus abfragen. |
-| `make_move` | `san`, `from`, `to`, `promotion`, `variationMode` | Zug per SAN oder Feldpaar ausführen. |
-| `new_game` | – | Eine neue Partie im Fenster beginnen. |
-| `next_move` | – | Zum nächsten Halbzug wechseln. |
-| `offer_draw` | – | Ein Remis anbieten. |
-| `open_game` | `uri`★, `reveal` | Eine Partie aus einer Datenbank-URI oder lokalen PGN-Datei öffnen. |
-| `play_moves` | `moves`★, `mode` | Eine Zugfolge zur Spielsteuerung übergeben. |
-| `previous_move` | – | Zum vorherigen Halbzug wechseln. |
-| `promote_variation` | `pathKey`★ | Eine Variante höher einstufen. |
-| `remove_kibitzer` | `engineKey`★ | Eine Analyseengine entfernen. |
-| `render_diagram_svg` | `fen`★, `flip` | Das Brett als PNG-Bild zurückgeben. |
-| `reset_kibitzer_options` | `engineKey` | Optionen einer Analyseengine zurücksetzen. |
-| `reset_kibitzers` | – | Die Zusammenstellung der Analyseengines zurücksetzen. |
-| `resign` | – | Für die manuelle Seite aufgeben. |
-| `restart_engine` | `side`★, `engineKey` | Eine Spiel- oder Analyseengine neu starten. |
-| `save_game` | `dbId` | Die bearbeitete Partie speichern. |
-| `save_kibitzer_options_as_default` | `engineKey` | Analyseoptionen als Vorgabe speichern. |
-| `search_games` | `player`, `color`, `opponent`, `event`, `site`, `dateFrom`, `dateTo`, `eco`, `result`, `minElo`, `maxElo`, `playerMinElo`, `playerMaxElo`, `opponentMinElo`, `opponentMaxElo`, `fen`, `moves`, `sort`, `sortDirection`, `filterSet`, `savedFilter`, `limit` | Partien suchen und den Sitzungsfilter ersetzen. |
-| `search_players` | `prefix`★, `limit`, `side` | Passende Spielernamen im Datenbankkontext suchen. |
-| `search_tournaments` | `query`★, `limit` | Passende Veranstaltungen suchen. |
-| `set_comment` | `pathKey`★, `comment`★ | Den Kommentar am angegebenen Partieknoten ersetzen. |
-| `set_fen` | `fen`★ | Die Brettstellung aus FEN laden. |
-| `set_kibitzer_enabled` | `engineKey`★, `enabled`★ | Eine Analyseengine aktivieren oder deaktivieren. |
-| `set_kibitzer_options` | `side`, `engineKey`, `params`★ | UCI-Optionen der Analyseengine einstellen. |
-| `set_kibitzer_role` | `engineKey`★, `role`★ | Die primäre Analyseengine bestimmen. |
-| `set_mode` | `mode`★ | Bibliotheks-, Kommentar- oder Spielmodus auswählen. |
-| `set_nags` | `pathKey`★, `nags`★ | Die numerischen Kommentarsymbole eines Knotens setzen. |
-| `set_search_moves` | `moves`★ | Die Enginesuche auf bestimmte Züge begrenzen. |
-| `setup_game` | `white`★, `black`★, `timeSeconds`, `incrementSeconds`, `whiteTimeSeconds`, `whiteIncrementSeconds`, `blackTimeSeconds`, `blackIncrementSeconds`, `moveTimeSeconds`, `variant`, `startPosition`, `startMoves`, `randomColor` | Spieler, Engines und Bedenkzeiten konfigurieren. |
-| `start_game` | – | Die konfigurierte Partie starten oder fortsetzen. |
-| `start_kibitzer` | – | Analyse der aktuellen Stellung starten. |
-| `stop_game` | – | Die laufende Partie pausieren. |
-| `stop_kibitzer` | – | Laufende Analyse beenden. |
-| `switch_database` | `dbId`★ | Den Datenbankkontext der MCP-Sitzung wechseln. |
-| `sync_source` | `key`★ | Die Synchronisierung einer konfigurierten Quelle anstoßen. |
-| `update_player` | `side`★, `engine`, `params` | Die Konfiguration einer Spielseite ändern. |
-| `valid_moves` | `square`★ | Die legalen Züge einer Figur abfragen. |
-| `validate_fen` | `fen`★ | Die FEN-Syntax prüfen. Ein positives Ergebnis bestätigt keine legale Partiehistorie. |
+| `accept_draw` | – | Accept a pending draw offer. |
+| `add_kibitzer` | `engineKey`★ | Add an analysis engine. |
+| `copy_games` | `dbId`★, `uris`★ | Copy selected games to the target database. |
+| `create_database` | `path`★, `title`★ | Create a database in a new or empty directory inside the profile. |
+| `delete_node` | `pathKey`★ | Remove a node from the variation tree. |
+| `demote_variation` | `pathKey`★ | Demote a variation. |
+| `get_analysis` | – | Read the analysis result for the current position. |
+| `get_database_info` | `dbId` | Read database metadata. |
+| `get_filter` | – | Read the active filter if it can be exported. |
+| `get_games` | `offset`, `limit` | Read a page of games matching the active filter. |
+| `get_position` | `allMoves`, `includePgn`, `includeVariations` | Read the position and game information, optionally including variations or PGN. |
+| `go_to_end` | – | Go to the end of the current line. |
+| `go_to_move` | `pathKey`★ | Select a node by its path. |
+| `go_to_start` | – | Return to the starting position. |
+| `import_file` | `uri`★, `dbId`, `newDatabase` | Start an asynchronous import. Use `list_sessions` to check progress and the result. |
+| `list_databases` | – | List databases in the session profile. |
+| `list_engines` | `includeOptions` | List available engines and optionally their UCI options. |
+| `list_kibitzers` | – | List analysis engines and their status. |
+| `list_opening_books` | – | List available opening books. |
+| `list_sessions` | – | List board windows, their modes, and import status. |
+| `list_sync_sources` | – | List configured game sources and their import status. |
+| `make_move` | `san`, `from`, `to`, `promotion`, `variationMode` | Play a move using SAN or a pair of squares. |
+| `new_game` | – | Begin a new game in the window. |
+| `next_move` | – | Advance one half-move. |
+| `offer_draw` | – | Offer a draw. |
+| `open_game` | `uri`★, `reveal` | Open a game from a database URI or a local PGN file. |
+| `play_moves` | `moves`★, `mode` | Submit a sequence of moves to the game controller. |
+| `previous_move` | – | Go back one half-move. |
+| `promote_variation` | `pathKey`★ | Promote a variation. |
+| `remove_kibitzer` | `engineKey`★ | Remove an analysis engine. |
+| `render_diagram_svg` | `fen`★, `flip` | Return the board diagram as a PNG image. |
+| `reset_kibitzer_options` | `engineKey` | Reset an analysis engine's options. |
+| `reset_kibitzers` | – | Reset the analysis engine lineup. |
+| `resign` | – | Resign on behalf of the human player. |
+| `restart_engine` | `side`★, `engineKey` | Restart a playing or analysis engine. |
+| `save_game` | `dbId` | Save the edited game. |
+| `save_kibitzer_options_as_default` | `engineKey` | Save analysis engine options as defaults. |
+| `search_games` | `player`, `color`, `opponent`, `event`, `site`, `dateFrom`, `dateTo`, `eco`, `result`, `minElo`, `maxElo`, `playerMinElo`, `playerMaxElo`, `opponentMinElo`, `opponentMaxElo`, `fen`, `moves`, `sort`, `sortDirection`, `filterSet`, `savedFilter`, `limit` | Search for games and replace the session filter. |
+| `search_players` | `prefix`★, `limit`, `side` | Find matching player names in the current database. |
+| `search_tournaments` | `query`★, `limit` | Find matching events. |
+| `set_comment` | `pathKey`★, `comment`★ | Replace the comment at the specified game node. |
+| `set_fen` | `fen`★ | Load a board position from FEN. |
+| `set_kibitzer_enabled` | `engineKey`★, `enabled`★ | Enable or disable an analysis engine. |
+| `set_kibitzer_options` | `side`, `engineKey`, `params`★ | Set UCI options for an analysis engine. |
+| `set_kibitzer_role` | `engineKey`★, `role`★ | Choose the primary analysis engine. |
+| `set_mode` | `mode`★ | Select library, annotation, or play mode. |
+| `set_nags` | `pathKey`★, `nags`★ | Set the numeric annotation glyphs at a node. |
+| `set_search_moves` | `moves`★ | Restrict the engine search to specified moves. |
+| `setup_game` | `white`★, `black`★, `timeSeconds`, `incrementSeconds`, `whiteTimeSeconds`, `whiteIncrementSeconds`, `blackTimeSeconds`, `blackIncrementSeconds`, `moveTimeSeconds`, `variant`, `startPosition`, `startMoves`, `randomColor` | Configure players, engines, and time controls. |
+| `start_game` | – | Start or resume the configured game. |
+| `start_kibitzer` | – | Start analyzing the current position. |
+| `stop_game` | – | Pause the current game. |
+| `stop_kibitzer` | – | Stop the active analysis. |
+| `switch_database` | `dbId`★ | Switch the database used by the MCP session. |
+| `sync_source` | `key`★ | Start synchronization for a configured source. |
+| `update_player` | `side`★, `engine`, `params` | Change the configuration of one side. |
+| `valid_moves` | `square`★ | List the legal moves for the piece on the specified square. |
+| `validate_fen` | `fen`★ | Check FEN syntax. A valid result does not establish a legal game history. |
