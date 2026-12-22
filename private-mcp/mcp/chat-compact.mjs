@@ -10,6 +10,23 @@ export function compactTable(rows) {
   return JSON.stringify(table).length < JSON.stringify(rows).length ? table : rows;
 }
 
+// Distinguish the saved score from the position at the cursor. These are
+// derived display facts; the native move tree, tags and position fields remain intact.
+export function gameCursorFacts(value) {
+  const tag=value.gameInfo?.standard?.Result;
+  const resultPGN=typeof tag==='string' && tag.length ? tag : null;
+  const labels={'1-0':'Weiß gewinnt (1-0)','0-1':'Schwarz gewinnt (0-1)','1/2-1/2':'Remis (1/2-1/2)','*':'Ergebnis offen oder nicht angegeben (PGN *)'};
+  const resultDe=Object.hasOwn(labels,resultPGN)?labels[resultPGN]:'Ergebnis nicht bekannt';
+  const cursorPly=Number.isInteger(value.ply)&&value.ply>=0?value.ply:null;
+  const mainlineHalfmoves=Number.isInteger(value.mainlineLength)&&value.mainlineLength>=0?value.mainlineLength:null;
+  const returnedMoveEntries=Array.isArray(value.moves)?value.moves.length:null;
+  const window=Array.isArray(value.moves)&&Number.isInteger(value.movesWindow?.from)&&Number.isInteger(value.movesWindow?.to)?value.movesWindow:null;
+  const cursorDe=cursorPly===0?'Brettcursor 0 (Startstellung vor dem ersten Halbzug).':cursorPly===null?'Brettcursor unbekannt.':`Brettcursor bei Halbzug ${cursorPly}.`;
+  const mainlineDe=mainlineHalfmoves===null?'Gesamtlänge der Hauptlinie unbekannt.':`Gespeicherte Hauptlinie: ${mainlineHalfmoves} Halbzüge.`;
+  const windowDe=returnedMoveEntries===null?'':`Die Rückgabe moves enthält ${returnedMoveEntries} Zug-Einträge${window?` im Zugfenster ${window.from}–${window.to}`:''}. Die Gesamtlänge stammt ausschließlich aus mainlineLength.`;
+  return {cursorPly,mainlineHalfmoves,returnedMoveEntries,movesWindow:window,resultPGN,resultDe,summaryDe:`${cursorDe} ${mainlineDe} Gespeichertes Partieergebnis: ${resultDe}. ${windowDe} Schachstatus beschreibt die aktuelle Brettstellung und gibt kein gespeichertes Partieergebnis oder einen laufenden Spielprozess an.`.replace(/\s+/g,' ').trim()};
+}
+
 export function compactChatResult(name,result) {
   if(result?.isError||!Array.isArray(result?.content))return result;
   const text=result.content.find(item=>item.type==='text');
@@ -23,6 +40,9 @@ export function compactChatResult(name,result) {
     value.positionFacts=facts;
     // The FEN and authoritative occupied-square map convey the same board.
     if(name==='get_position'&&value.fen&&facts.pieceSquaresDe)delete value.board;
+    if(name==='get_position')value={gameCursorFacts:gameCursorFacts(value),...value};
+  } else if(name==='get_position'){
+    value={gameCursorFacts:gameCursorFacts(value),...value};
   } else if(['get_games','search_games'].includes(name)&&Array.isArray(value.rows)){
     const table=compactTable(value.rows);
     if(!Array.isArray(table))value={...value,...table};
@@ -32,7 +52,8 @@ export function compactChatResult(name,result) {
   return {...result,content:result.content.map(item=>item===text?{...item,text:JSON.stringify(value)}:item)};
 }
 export function compactDescription(name) {
-  if(['get_position','render_diagram_svg'].includes(name))return ' Deutsch: pieceSquaresDe und summaryDe aus positionFacts wörtlich verwenden; bei Bedarf für Englisch übersetzen. Keine Schachstellung erfinden. FEN und Figurenfelder ersetzen die redundante ASCII-Brettanzeige.';
+  if(name==='get_position')return ' Deutsch: gameCursorFacts.summaryDe und positionFacts.summaryDe verwenden. mainlineLength ist die gesamte gespeicherte Hauptlinie; moves und movesWindow sind ggf. nur ein Zugfenster. Result * bedeutet offen/nicht angegeben. Niemals aus Brettstatus ongoing auf das gespeicherte Ergebnis schließen. Fokussiertes Fenster: sessionId weglassen; allMoves/includePgn nur bei ausdrücklichem Wunsch.';
+  if(name==='render_diagram_svg')return ' Deutsch: pieceSquaresDe und summaryDe aus positionFacts wörtlich verwenden; bei Bedarf für Englisch übersetzen. Keine Schachstellung erfinden. FEN und Figurenfelder ersetzen die redundante ASCII-Brettanzeige.';
   if(['get_games','search_games'].includes(name))return ' Kompakte Ausgabe: Wenn columns vorhanden ist, entsprechen die Werte jedes rows-Arrays den Spalten in dieser Reihenfolge. URI unverändert übernehmen; mit limit/offset paginieren.'+(name==='search_games'?' Bei Spielernamen erst search_players aufrufen, Schreibweise inklusive Leerzeichen unverändert übernehmen.':'');
   if(name==='search_players')return ' Die zurückgegebenen Namen inklusive Leerzeichen und Interpunktion exakt für search_games übernehmen.';
   if(name==='list_engines')return ' Falls options.columns vorhanden ist, entsprechen options.rows den Spalten. includeOptions nur bei Bedarf verwenden.';
