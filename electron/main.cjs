@@ -18,7 +18,7 @@ const ICON_PATH = process.platform === 'win32' ? path.join(ROOT, 'Ruru.ico') : p
 const LAUNCHER_EXE = path.join(ROOT, 'Ruru.exe');
 const BUNDLED_NODE = process.platform === 'win32' ? path.join(ROOT, 'node', 'node.exe') : path.join(ROOT, 'node', 'bin', 'node');
 /** Δηλώνεται στο /api/window/host: ο server στέλνει διαλόγους / «Εμφάνιση στον φάκελο» / zoom / απόκομμα οθόνης μόνο σε host που τα υποστηρίζει. */
-const HOST_CAPS = 'file-dialog,show-item,set-zoom,screen-snip';
+const HOST_CAPS = 'file-dialog,show-item,set-zoom,screen-snip,mcp-window';
 const SERVER_ENTRY = path.join(ROOT, 'src', 'server', 'main.ts');
 const DEFAULT_PORT = Number(process.env.KNIGHTBASE_PORT || 4747);
 const APP_TITLE = 'Ruru Chess';
@@ -279,8 +279,58 @@ async function probeServer(port) {
  * αρχείων ή «Εμφάνιση στον φάκελο». Τον σύνδεσμο τον ανοίγουμε εμείς και όχι ο server: το Electron είναι μπροστά, άρα ο
  * browser έρχεται μπροστά. `reply`: η απάντηση στον διάλογο, από το ίδιο κανάλι (IPC ή POST /api/window/host/reply).
  */
+const mcpWindows = new Map();
+
+function closeMcpWindow(id) {
+  const win = mcpWindows.get(id);
+  mcpWindows.delete(id);
+  if (win && !win.isDestroyed()) win.destroy();
+}
+
+function openMcpWindow(id, rawUrl) {
+  if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id) || mcpWindows.has(id)) return;
+  let url;
+  try { url = new URL(rawUrl); } catch { return; }
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
+      url.username || url.password || url.pathname !== '/' || url.search || !url.hash.startsWith('#open=')) return;
+  const win = new BrowserWindow({
+    show: false,
+    width: 1400,
+    height: 950,
+    title: 'Ruru MCP',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      partition: 'ruru-mcp-' + id,
+    },
+  });
+  win.__ruruMcp = true;
+  mcpWindows.set(id, win);
+  const wc = win.webContents;
+  wc.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  wc.session.setPermissionCheckHandler(() => false);
+  wc.setWindowOpenHandler(() => ({action:'deny'}));
+  wc.on('will-navigate', (event, target) => {
+    try { if (new URL(target).origin !== url.origin) event.preventDefault(); }
+    catch { event.preventDefault(); }
+  });
+  win.once('closed', () => mcpWindows.delete(id));
+  wc.on('render-process-gone', () => closeMcpWindow(id));
+  void win.loadURL(url.href).catch(() => closeMcpWindow(id));
+}
+
 function handleServerMessage(msg, reply) {
   if (!msg) return;
+  if (msg.type === 'mcp-window-open') {
+    openMcpWindow(msg.id, msg.url);
+    return;
+  }
+  if (msg.type === 'mcp-window-close') {
+    closeMcpWindow(msg.id);
+    return;
+  }
   if (msg.type === 'print-pdf') {
     void printHtmlToPdf(msg);
     return;
@@ -1014,7 +1064,7 @@ function runUpdate(file, args) {
   if (!/^Ruru-Chess-Setup-\d+\.\d+\.\d+\.exe$/.test(path.basename(file)) || !fs.existsSync(file)) return;
   const flags = (Array.isArray(args) ? args : []).filter((a) => a === '/SILENT' || a === '/CLOSEAPPLICATIONS');
   pendingUpdate = { file, flags };
-  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay);
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay && !w.__ruruMcp);
   const main = wins.find((w) => !w.webContents.getURL().includes('#open=')) || wins[0];
   const others = wins.filter((w) => w !== main);
   const closeMain = () => {
@@ -1372,7 +1422,7 @@ function createWindow(targetUrl, opts = {}) {
 
 /** Το κύριο παράθυρο (όχι παρτίδας) μπροστά· αν δεν υπάρχει κανένα, ένα καινούργιο (όταν ο server είναι έτοιμος). */
 function focusMainWindow() {
-  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay);
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay && !w.__ruruMcp);
   const mainWin = wins.find((w) => !w.webContents.getURL().includes('#open=')) || wins[0];
   if (mainWin) {
     if (mainWin.isMinimized()) mainWin.restore();

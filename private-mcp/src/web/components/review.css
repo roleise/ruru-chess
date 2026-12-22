@@ -1,0 +1,702 @@
+/* Πλήρης ανάλυση: panel, κάρτα Ruru (μόνο μεταβλητές θέματος: Light / Dark / Pattern) */
+
+.review-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  font-size: var(--fs-sm);
+}
+
+/* χρώματα συμβόλων (μόνο εδώ: στη σημειογραφία τα q-* χρωματίζουν μόνο το σύμβολο) */
+.review-panel .q-brilliant,
+.ruru-card .q-brilliant {
+  color: var(--q-brilliant);
+}
+.review-panel .q-good,
+.ruru-card .q-good {
+  color: var(--q-good);
+}
+.review-panel .q-only,
+.ruru-card .q-only {
+  color: var(--q-only);
+}
+.review-panel .q-book,
+.ruru-card .q-book {
+  color: var(--text-2);
+}
+.review-panel .q-dubious,
+.ruru-card .q-dubious {
+  color: var(--q-dubious);
+}
+.review-panel .q-mistake,
+.ruru-card .q-mistake {
+  color: var(--q-mistake);
+}
+.review-panel .q-blunder,
+.ruru-card .q-blunder {
+  color: var(--q-blunder);
+}
+.review-panel .q-missed,
+.ruru-card .q-missed {
+  color: var(--q-interesting);
+}
+.review-panel .q-best {
+  color: var(--q-best);
+}
+.review-panel .q-fine {
+  color: var(--text-2);
+}
+
+/* κουτί της Ruru: η τρέχουσα κίνηση, η κατηγορία της και το σχόλιο */
+.rv-coach {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+}
+.rv-coach.q-bd-brilliant {
+  border-left-color: var(--q-brilliant);
+}
+.rv-coach.q-bd-good {
+  border-left-color: var(--q-good);
+}
+.rv-coach.q-bd-only {
+  border-left-color: var(--q-only);
+}
+.rv-coach.q-bd-best {
+  border-left-color: var(--q-best);
+}
+.rv-coach.q-bd-dubious {
+  border-left-color: var(--q-dubious);
+}
+.rv-coach.q-bd-mistake {
+  border-left-color: var(--q-mistake);
+}
+.rv-coach.q-bd-blunder {
+  border-left-color: var(--q-blunder);
+}
+.rv-coach.q-bd-missed {
+  border-left-color: var(--q-interesting);
+}
+
+.rv-coach-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 28px;
+}
+
+.rv-coach-owl {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.rv-coach-cls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rv-coach-move,
+.rv-coach-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rv-coach-eval {
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.rv-coach-head .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
+.rv-coach-head .rv-next {
+  height: 26px;
+  gap: 4px;
+  padding: 0 8px;
+  border-color: var(--border);
+  font-size: var(--fs-micro);
+}
+
+.rv-coach-text {
+  margin: 0;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.rv-coach-text .rv-san {
+  white-space: nowrap;
+}
+
+/* σε λάθος: η καλύτερη κίνηση με «Δες συνέχεια» / «+ Βαριάντα», στο ίδιο κουτί */
+.rv-coach-best {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.rv-coach-best .rv-best b {
+  color: var(--text);
+}
+
+.rv-coach-best .kb-chip,
+.rv-km .rv-add,
+.rv-km .rv-more {
+  flex: none;
+  height: 24px;
+  gap: 4px;
+  padding: 0 8px;
+  border-color: var(--border);
+  font-size: var(--fs-micro);
+}
+
+.rv-coach-best .rv-more[aria-expanded='true'] svg,
+.rv-km .rv-more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.rv-coach .rv-line {
+  padding: 0;
+}
+
+/* «Προπονητής | Σύνοψη» */
+.rv-views > button {
+  gap: 6px;
+}
+
+.rv-views .rv-owl {
+  width: 16px;
+  height: 16px;
+}
+
+/* στην όψη «Προπονητής» το panel είναι όσο το κουτί της Ruru */
+.review-panel.coach-view {
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.review-panel.coach-view .rv-coach {
+  padding: 6px 10px;
+}
+
+/* «Κρίσιμες στιγμές (N)»: πτυσσόμενες */
+.rv-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.rv-fold:hover {
+  color: var(--text);
+}
+
+.rv-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rv-head select {
+  max-width: 150px;
+}
+
+.rv-head .kb-chip {
+  height: 28px;
+  gap: 6px;
+  padding: 0 10px;
+  border-color: var(--border);
+  font-size: var(--fs-sm);
+}
+
+.rv-head .kb-chip[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.review-panel .kb-btn.danger {
+  border-color: transparent;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.review-panel .kb-btn.danger:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.rv-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: var(--fs-micro);
+}
+
+.rv-opts .check {
+  font-size: var(--fs-micro);
+}
+
+.rv-progress {
+  display: flex;
+}
+
+.rv-error {
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.rv-note {
+  margin: 0;
+}
+
+/* ακρίβεια ανά πλευρά */
+.rv-sides {
+  display: grid;
+  gap: 6px;
+}
+
+.rv-side {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) auto auto minmax(180px, 2.2fr);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+}
+
+.rv-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rv-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--fw-semibold);
+}
+
+.rv-dot {
+  flex: none;
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+
+.rv-dot.white {
+  background: #f4f4f2;
+}
+
+.rv-dot.black {
+  background: #2b2f36;
+}
+
+.rv-acc {
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.rv-acpl {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rv-phases {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.rv-ph {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto 6px;
+  gap: 2px 4px;
+  min-width: 0;
+}
+
+.rv-ph-l {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rv-ph-v {
+  font-size: 11px;
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.rv-ph-bar {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.rv-ph-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--muted);
+}
+
+.rv-ph-bar > span.hi {
+  background: var(--ok-text);
+}
+
+.rv-ph-bar > span.mid {
+  background: var(--q-dubious);
+}
+
+.rv-ph-bar > span.lo {
+  background: var(--q-blunder);
+}
+
+@container (max-width: 520px) {
+  .rv-side {
+    grid-template-columns: minmax(60px, 1fr) auto auto;
+  }
+
+  .rv-phases {
+    grid-column: 1 / -1;
+  }
+}
+
+/* μετρητές συμβόλων */
+.rv-counts {
+  display: grid;
+  gap: 3px;
+}
+
+.rv-crow {
+  display: grid;
+  grid-template-columns: 18px repeat(7, minmax(30px, 1fr));
+  align-items: center;
+  gap: 4px;
+}
+
+.rv-crow.head {
+  font-size: 11px;
+}
+
+.rv-sym {
+  text-align: center;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rv-cnt {
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.rv-cnt:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+.review-panel .rv-cnt.zero {
+  color: var(--muted);
+  font-weight: 400;
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* κρίσιμες στιγμές */
+.rv-h {
+  margin: 2px 0 4px;
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.rv-moments {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rv-km {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-sm);
+}
+
+.rv-km-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rv-line {
+  padding: 0 8px 6px;
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.rv-km.on {
+  background: var(--cursor);
+}
+
+.rv-km-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rv-km-main:hover {
+  background: var(--panel-2);
+}
+
+.rv-km-main > b {
+  white-space: nowrap;
+}
+
+.rv-why {
+  color: var(--text-2);
+}
+
+.rv-best {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+
+
+.rv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.rv-badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.rv-owl {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+/* κάρτα της Ruru πάνω στη σκακιέρα */
+.ruru-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 25;
+  box-sizing: border-box;
+  width: min(410px, 92%);
+  max-height: 92%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(10px);
+  transform: translate(-50%, -50%);
+  animation: rc-pop 0.22s ease-out;
+}
+
+@keyframes rc-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.rc-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rc-owl {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--accent-soft);
+  background: var(--panel-2);
+}
+
+.rc-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rc-title > b {
+  font-size: var(--fs-lg);
+}
+
+.rc-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+
+.rc-text {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+
+.rc-acc {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.rc-side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+}
+
+.rc-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+
+.rc-side > b {
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-syms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rc-sym {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+
+.rc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rc-foot .check {
+  font-size: var(--fs-micro);
+  color: var(--text-2);
+}
+
+/* εξάσκηση στα λάθη (μπάρα κάτω από τη σκακιέρα) */
+.mode-banner.practice {
+  flex-wrap: wrap;
+}
+
+.mode-banner.practice .msg {
+  flex: 1;
+  min-width: 0;
+}
+
+.mode-banner.practice.ok {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.mode-banner.practice.bad {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.rc-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }

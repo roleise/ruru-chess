@@ -1,0 +1,588 @@
+/* Βιβλίο PDF δίπλα στη σκακιέρα (PdfPanel): στήλη αριστερά της σκακιέρας, με διαχωριστικό (BoardWindow: pdfW) */
+.bw-pdf {
+  flex: 0 0 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* με το PDF σε στενό παράθυρο (~1024 px) τα κουμπιά της σκακιέρας πάνε σε δεύτερη γραμμή αντί να κόβονται */
+.board-window:has(> .bw-pdf) .bw-tools {
+  flex-wrap: wrap;
+}
+
+.pdf-panel {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+/* ίδιο ύψος με τη γραμμή εργαλείων της σκακιέρας */
+.pdf-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.pdf-name {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.pdf-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.pdf-bar .bw-sep {
+  margin: 0 4px;
+}
+
+.pdf-bar .pdf-page {
+  width: 52px;
+  height: 32px;
+  padding: 0 4px;
+  text-align: center;
+  font-size: var(--fs-sm);
+}
+
+/* σελιδοδείκτης «↔ σ. 201» και το × του, κολλητά */
+/* σελιδοδείκτες: κουμπί με το πλήθος και μικρό παράθυρο κάτω του */
+.pdf-marks {
+  position: relative;
+  display: inline-flex;
+}
+.pdf-marks-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+.pdf-marks-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 280px;
+  max-width: 80vw;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+}
+.pdf-marks-add {
+  display: flex;
+  gap: 6px;
+}
+.pdf-marks-add .kb-input,
+.pdf-marks-list .kb-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-size: var(--fs-sm);
+}
+.pdf-marks-add .kb-btn {
+  white-space: nowrap;
+}
+.pdf-marks-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.pdf-marks-list li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+.pdf-marks-list li.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.pdf-marks-list .bw-tb.ic {
+  width: 24px;
+  height: 24px;
+}
+.pdf-marks-go {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.pdf-marks-go:hover {
+  color: var(--accent);
+}
+.pdf-marks-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdf-marks-page,
+.pdf-bar .pdf-back {
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-of,
+.pdf-zoom {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-zoom {
+  min-width: 44px;
+  text-align: center;
+}
+
+/* σταθερό περιθώριο για τη μπάρα κύλισης: η προσαρμογή στο πλάτος δεν «πηδά» όταν εμφανίζεται */
+.pdf-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 12px;
+  background: var(--panel-2);
+  outline: none;
+}
+
+/* η σελίδα και από πάνω της τα πλαίσια των διαγραμμάτων (σε % της σελίδας: ακολουθούν τη μεγέθυνση) */
+.pdf-sheet {
+  position: relative;
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.pdf-view canvas {
+  display: block;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.18);
+}
+
+.pdf-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.pdf-layer.crop {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.pdf-layer.cropping .pdf-diagram {
+  pointer-events: none;
+}
+
+.pdf-layer .pdf-diagram {
+  position: absolute;
+  padding: 0;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  cursor: pointer;
+}
+
+.pdf-layer .pdf-diagram:hover:not(:disabled),
+.pdf-layer .pdf-diagram.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+/* θέση που δεν στέκει (π.χ. λείπει βασιλιάς): ανοίγει μόνο στο «Στήσε θέση» */
+.pdf-layer .pdf-diagram.bad {
+  border-style: dashed;
+  border-color: var(--warn);
+}
+
+.pdf-rect {
+  position: absolute;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  pointer-events: none;
+}
+
+/* «Απόκομμα»: οι περιοχές της ουράς σε αυτή τη σελίδα, με τον αριθμό τους */
+.pdf-snip {
+  position: absolute;
+  border: 2px dashed var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  pointer-events: none;
+}
+
+/* (πάνω από το πλαίσιο, ώστε να μην κρύβει την αρχή του κειμένου) */
+.pdf-snip span {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  padding: 0 5px;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.pdf-pick {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 230px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-md);
+}
+
+.pdf-pick button {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: var(--fs-sm);
+}
+
+.pdf-pick-msg {
+  margin: 0 0 4px;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.pdf-pick-msg.bad {
+  color: var(--warn-text);
+}
+
+.pdf-dot {
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--text-2);
+  border-radius: 50%;
+}
+
+.pdf-dot.w {
+  background: #fff;
+}
+
+.pdf-dot.b {
+  background: #222;
+}
+
+.pdf-note {
+  flex: none;
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+/* «Εισαγωγή σελίδων»: Από – Έως, πρόοδος, και οι παρτίδες που βρέθηκαν */
+.pdf-imp {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.pdf-imp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+}
+
+.pdf-imp-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+}
+
+/* επιλογέας αρχικής θέσης στο Απόκομμα (Αυτόματο · Από σκακιέρα · Από αρχή) */
+.pdf-start-mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+
+.pdf-start-mode button {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: calc(var(--r-sm) - 2px);
+  background: none;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pdf-start-mode button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.pdf-start-mode button.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: var(--fw-semibold);
+}
+
+.pdf-used-board {
+  color: var(--ok-text);
+  font-weight: var(--fw-medium);
+}
+
+.pdf-imp .pdf-page {
+  width: 52px;
+  height: 30px;
+  padding: 0 4px;
+  text-align: center;
+  font-size: var(--fs-sm);
+}
+
+.pdf-imp-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+
+.pdf-imp-close {
+  margin-left: auto;
+}
+
+/* «Απόκομμα»: η ουρά (#1 σ. 52 ×) */
+.pdf-snip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pdf-snip-list li {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+
+.pdf-snip-chip,
+.pdf-snip-del {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.pdf-snip-del {
+  padding: 3px 4px;
+  color: var(--text-2);
+}
+
+.pdf-snip-chip:hover,
+.pdf-snip-del:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.pdf-imp-hint {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+}
+
+.pdf-games {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.pdf-games button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pdf-games button:hover {
+  background: var(--panel);
+}
+
+.pdf-games button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pdf-game-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-game-moves {
+  flex: none;
+  color: var(--text-2);
+}
+
+.pdf-empty {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.pdf-empty .kb-drop {
+  min-height: 260px;
+  padding: 32px 16px;
+}
+
+.pdf-error {
+  flex: none;
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+
+/* «Βάση μελέτης»: η βάση του βιβλίου, ◀ 3 / 12 ▶, «Αποθήκευση & Νέα», «Αποθήκευση όλων» */
+.pdf-study {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.pdf-study-db {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.pdf-study-db select {
+  width: auto;
+  min-width: 120px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: var(--fs-sm);
+}
+
+.pdf-study-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pdf-study-pos {
+  min-width: 52px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* άλλο PDF που σέρνεται πάνω σε ανοιχτό */
+.pdf-panel.has-doc.over::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .bw-pdf {
+    flex: none;
+    width: 100% !important;
+    height: 75vh;
+  }
+  .bw-pdf + .splitter {
+    display: none;
+  }
+}

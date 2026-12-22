@@ -216,7 +216,6 @@ export interface PvLine {
   nodes: number;
   nps: number;
   time: number;
-  tbhits?: number;
   uci: string[];
   san: string[];
 }

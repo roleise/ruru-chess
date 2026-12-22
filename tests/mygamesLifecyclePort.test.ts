@@ -118,4 +118,35 @@ describe('My Games lifecycle', () => {
     expect(fs.existsSync(entry.file)).toBe(false);
     expect(new Library().entries.some((e) => e.kind === 'mygames')).toBe(false);
   });
+  it('persists edited MCP copies once, retains originals and rejects other databases', () => {
+    const lib = new Library();
+    const target = lib.entries.find(e => e.kind === 'mygames')!;
+    const other = lib.create('Reference');
+    const original = '[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *';
+    const annotated = original.replace('e4 e5', 'e4 {MCP comment} e5 (1... c5)');
+    const broadcast = vi.fn();
+    const router = { get() {}, post() {}, put() {}, del() {}, broadcast };
+    const {saveMcpCopy} = registerApi(router as never, lib, {} as never);
+    lib.addPgn!(target.id, original);
+    const db = lib.handle(target.id).db;
+    const before = db.getGame(1)!;
+    expect(saveMcpCopy(target.id, annotated)).toEqual({result:'added', uri:`db://${target.id}/2`,persistent:true});
+    expect(saveMcpCopy(target.id, annotated)).toEqual({result:'existing', uri:`db://${target.id}/2`,persistent:true});
+    expect(db.count()).toBe(2);
+    expect(db.getGame(1)).toEqual(before);
+    expect(db.getGame(2)?.comments).toContain('MCP comment');
+    expect(() => saveMcpCopy(other.id, annotated)).toThrow('Only My Games');
+    expect(() => saveMcpCopy(target.id, original + '\n\n' + annotated)).toThrow('exactly one');
+    expect(lib.handle(other.id).db.count()).toBe(0);
+    expect(broadcast).toHaveBeenCalledWith('db', {id:target.id});
+    lib.remove(target.id, false);
+    const restarted = new Library();
+    const restored = restarted.ensureMyGames();
+    const second = registerApi(router as never, restarted, {} as never);
+    expect(second.saveMcpCopy(restored.id, annotated)).toMatchObject({result:'existing'});
+    expect(restarted.handle(restored.id).db.count()).toBe(2);
+    restarted.remove(restored.id, false);
+    restarted.remove(other.id, false);
+  });
+
 });

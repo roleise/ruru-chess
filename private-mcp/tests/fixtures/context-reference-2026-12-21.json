@@ -1,0 +1,4151 @@
+[
+  {
+    "name": "context",
+    "pgn": "[White \"Fixture Fork capture\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"8/8/3q1k2/8/8/2N5/8/K7 w - - 0 1\"]\n\n1. Ne4+ Kg6 2. Nxd6 *\n\n[White \"Fixture Fork retreat\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"8/8/3q1k2/8/8/2N5/8/K7 w - - 0 1\"]\n\n1. Ne4+ Kg6 2. Nc5 *\n\n[White \"Fixture Pin capture\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/2n5/8/8/8/8/K4B2 w - - 0 1\"]\n\n1. Bb5 Kf7 2. Bxc6 *\n\n[White \"Fixture Pin retreat\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/2n5/8/8/8/8/K4B2 w - - 0 1\"]\n\n1. Bb5 Kf7 2. Ba4 *\n\n[White \"Fixture Skewer capture\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"q7/k7/8/8/8/8/7K/1R6 w - - 0 1\"]\n\n1. Ra1+ Kb7 2. Rxa8 *\n\n[White \"Fixture Skewer retreat\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"q7/k7/8/8/8/8/7K/1R6 w - - 0 1\"]\n\n1. Ra1+ Kb7 2. Ra2 *",
+    "cases": [
+      {
+        "name": "fork predicate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin predicate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "pin": {
+                "mode": "creates",
+                "front": [
+                  "n"
+                ],
+                "rear": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture",
+          "Fixture Pin retreat"
+        ]
+      },
+      {
+        "name": "skewer predicate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "a1",
+              "skewer": {
+                "mode": "creates",
+                "front": [
+                  "k"
+                ],
+                "rear": [
+                  "q"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture",
+          "Fixture Skewer retreat"
+        ]
+      },
+      {
+        "name": "fork target step reference",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "forkTargets"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin target step reference",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "creates",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "pinTarget"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture"
+        ]
+      },
+      {
+        "name": "skewer back step reference",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "creates",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "skewerBack"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture"
+        ]
+      },
+      {
+        "name": "skewer front step reference",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "creates",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "skewerFront"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork target as destination",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "step": 0,
+                    "value": "forkTargets"
+                  },
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "fork_targets"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "creates",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "pin_target"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture"
+        ]
+      },
+      {
+        "name": "skewer context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "creates",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "skewer_back"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture"
+        ]
+      },
+      {
+        "name": "fork attacker context as origin",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "fork_attacker",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin attacker context as origin",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "creates",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "pin_attacker",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture"
+        ]
+      },
+      {
+        "name": "skewer attacker context as origin",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "creates",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "skewer_attacker",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture"
+        ]
+      },
+      {
+        "name": "fork context current step count",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              },
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "forkTargets"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 2
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin context current target occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "pin": {
+                "mode": "creates",
+                "front": [
+                  "n"
+                ],
+                "rear": [
+                  "k"
+                ]
+              },
+              "squareTests": [
+                {
+                  "on": {
+                    "thisStep": "pinTarget"
+                  },
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture",
+          "Fixture Pin retreat"
+        ]
+      },
+      {
+        "name": "skewer context current back occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "a1",
+              "skewer": {
+                "mode": "creates",
+                "front": [
+                  "k"
+                ],
+                "rear": [
+                  "q"
+                ]
+              },
+              "squareTests": [
+                {
+                  "on": {
+                    "thisStep": "skewerBack"
+                  },
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture",
+          "Fixture Skewer retreat"
+        ]
+      },
+      {
+        "name": "fork creates default",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has default",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork capture",
+          "Fixture Fork retreat"
+        ]
+      },
+      {
+        "name": "fork creates queen king",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has queen king",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork capture",
+          "Fixture Fork retreat"
+        ]
+      },
+      {
+        "name": "fork has king",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has queen",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin negated capture reference",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "creates",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "not": {
+                        "step": 0,
+                        "value": "pinTarget"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin target from subsequent move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "creates",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": {
+                    "step": 0,
+                    "value": "pinTarget"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin target context occupied current",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "pin": {
+                "mode": "creates",
+                "front": [
+                  "n"
+                ],
+                "rear": [
+                  "k"
+                ]
+              },
+              "squareTests": [
+                {
+                  "on": "pin_target",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture",
+          "Fixture Pin retreat"
+        ]
+      },
+      {
+        "name": "pin attacker context current",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "pin": {
+                "mode": "creates",
+                "front": [
+                  "n"
+                ],
+                "rear": [
+                  "k"
+                ]
+              },
+              "squareTests": [
+                {
+                  "on": "pin_attacker",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture",
+          "Fixture Pin retreat"
+        ]
+      },
+      {
+        "name": "skewer current front/back occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "a1",
+              "skewer": {
+                "mode": "creates",
+                "front": [
+                  "k"
+                ],
+                "rear": [
+                  "q"
+                ]
+              },
+              "squareTests": [
+                {
+                  "on": "skewer_front",
+                  "tests": [
+                    "occupied"
+                  ]
+                },
+                {
+                  "on": "skewer_back",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture",
+          "Fixture Skewer retreat"
+        ]
+      },
+      {
+        "name": "pin direct context without tactic",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "pin_attacker"
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has predicate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork capture",
+          "Fixture Fork retreat"
+        ]
+      },
+      {
+        "name": "fork step ref capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "has",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "forkTargets"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork capture"
+        ]
+      },
+      {
+        "name": "fork context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "has",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "fork_targets"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork context attacker from",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "has",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "fork_attacker",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork context current count",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              },
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "forkTargets"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 2
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork capture",
+          "Fixture Fork retreat"
+        ]
+      },
+      {
+        "name": "fork context without declaration",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "fork_targets"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin context without declaration",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5"
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "pin_target"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "forked targets context from",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "has",
+                    "targets": [
+                      "q",
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "forked_targets"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork capture",
+          "Fixture Fork retreat"
+        ]
+      },
+      {
+        "name": "pin mask context same target",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "creates",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "to": "pinned_mask",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "skewered back context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "creates",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "skewered_back"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "skewered front context from",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "creates",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "skewered_front"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin current step target test no declaration",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisStep": "pinTarget"
+                  },
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin has predicate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "pin": {
+                "mode": "has",
+                "front": [
+                  "n"
+                ],
+                "rear": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture",
+          "Fixture Pin retreat"
+        ]
+      },
+      {
+        "name": "skewer has predicate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "a1",
+              "skewer": {
+                "mode": "has",
+                "front": [
+                  "k"
+                ],
+                "rear": [
+                  "q"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture",
+          "Fixture Skewer retreat"
+        ]
+      },
+      {
+        "name": "pin has context target",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "has",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "pin_target"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin has context mask",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "has",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "pinned_mask"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Pin capture"
+        ]
+      },
+      {
+        "name": "pin has attacker context",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "has",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "pin_attacker",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "skewer has back context",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "has",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "skewer_back"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "skewer has skewered back",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "has",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "skewered_back"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture"
+        ]
+      },
+      {
+        "name": "skewer has skewered front origin",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "has",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "skewered_front"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture",
+          "Fixture Skewer retreat"
+        ]
+      },
+      {
+        "name": "skewer has ref back",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "b1",
+                  "to": "a1",
+                  "skewer": {
+                    "mode": "has",
+                    "front": [
+                      "k"
+                    ],
+                    "rear": [
+                      "q"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "skewerBack"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Skewer capture"
+        ]
+      },
+      {
+        "name": "fork ref without declaration",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "forkTargets"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      },
+      {
+        "name": "pin ref without declaration",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5"
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "pinTarget"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      },
+      {
+        "name": "pin has ref target",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "f1",
+                  "to": "b5",
+                  "pin": {
+                    "mode": "has",
+                    "front": [
+                      "n"
+                    ],
+                    "rear": [
+                      "k"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "pinTarget"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      }
+    ]
+  },
+  {
+    "name": "fork",
+    "pgn": "[White \"Fixture Fork qr capture\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"7k/8/3q1r2/8/8/2N5/8/K7 w - - 0 1\"]\n\n1. Ne4 Rf8 2. Nxd6 *\n\n[White \"Fixture Fork qr retreat\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"7k/8/3q1r2/8/8/2N5/8/K7 w - - 0 1\"]\n\n1. Ne4 Rf8 2. Nc5 *",
+    "cases": [
+      {
+        "name": "fork creates queen rook",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "r"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture",
+          "Fixture Fork qr retreat"
+        ]
+      },
+      {
+        "name": "fork has queen rook",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q",
+                  "r"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture",
+          "Fixture Fork qr retreat"
+        ]
+      },
+      {
+        "name": "fork creates ref target",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "r"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "forkTargets"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture"
+        ]
+      },
+      {
+        "name": "fork creates context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "r"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "fork_targets"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture"
+        ]
+      },
+      {
+        "name": "fork creates context attacker",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "creates",
+                    "targets": [
+                      "q",
+                      "r"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "fork_attacker",
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture"
+        ]
+      },
+      {
+        "name": "fork has context capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "has",
+                    "targets": [
+                      "q",
+                      "r"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": "forked_targets"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture"
+        ]
+      },
+      {
+        "name": "fork has context target moved",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "c3",
+                  "to": "e4",
+                  "fork": {
+                    "mode": "has",
+                    "targets": [
+                      "q",
+                      "r"
+                    ]
+                  }
+                },
+                {
+                  "type": "move",
+                  "from": "forked_targets"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork qr capture",
+          "Fixture Fork qr retreat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "triple",
+    "pgn": "[White \"Fixture Fork triple\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"8/8/3q1k2/6r1/8/2N5/8/K7 w - - 0 1\"]\n\n1. Ne4+ Kg6 2. Nxd6 *\n\n[White \"Fixture Fork queen king\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"8/8/3q1k2/8/8/2N5/8/K7 w - - 0 1\"]\n\n1. Ne4+ Kg6 2. Nxd6 *",
+    "cases": [
+      {
+        "name": "fork creates default triple",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork triple"
+        ]
+      },
+      {
+        "name": "fork creates queen rook triple",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "r"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork triple"
+        ]
+      },
+      {
+        "name": "fork creates queen king triple",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has triple",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has",
+                "minTargets": 3
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork triple"
+        ]
+      },
+      {
+        "name": "fork creates triple target count 3",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates"
+              },
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "forkTargets"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 3
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork creates triple target count 2",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates"
+              },
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "forkTargets"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 2
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork triple"
+        ]
+      },
+      {
+        "name": "fork creates min 3",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "creates",
+                "minTargets": 3
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has triple target count 3",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c3",
+              "to": "e4",
+              "fork": {
+                "mode": "has"
+              },
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "forkTargets"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 3
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Fork triple"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "tactical",
+    "pgn": "[White \"Fixture I\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qd8 *\n\n[White \"Fixture J\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Ng1 Nf6 *\n\n[White \"Fixture K\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 a6 2. e5 d5 3. exd6 Qxd6 *\n\n[White \"Fixture L\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. d4 d5 2. c4 dxc4 3. e3 *\n\n[White \"Fixture M\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0\n\n[White \"Fixture N\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 d5 2. exd5 Qxd5 (2... Nf6) 3. Nc3 *",
+    "cases": [
+      {
+        "name": "after pawn attacks exactly e4 diagonals count occupied before",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "movedAttacksAfter"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 1,
+                  "at": "before"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "after pawn attacks empty d5/f5 count at least 0",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "movedAttacksAfter"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 0
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "after pawn attacks occupied on d5",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "movedAttacksAfter"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "before pawn attacks its neighbors d3/f3 occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": {
+                    "thisStep": "movedAttacksBefore"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "later move to prior pawn attack",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "step": 0,
+                    "value": "movedAttacksAfter"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "later move from prior pawn attack",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": {
+                    "step": 0,
+                    "value": "movedAttacksAfter"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I"
+        ]
+      },
+      {
+        "name": "captured pawn attacks before capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisStep": "capturedAttacks"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "at": "before"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture then capture on prior pawn attack",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes"
+                  }
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "step": 0,
+                    "value": "capturedAttacks"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "noncapture captured attacks no match",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisStep": "capturedAttacks"
+                  },
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material since e4 after capture positive 1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 1,
+                    "max": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "material since e4 after capture positive 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 100,
+                    "max": 100
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material since e4 after capture negative 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": -100,
+                    "max": -100
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material since capture recapture positive 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "d8",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 100,
+                    "max": 100
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material since capture recapture negative 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "d8",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": -100,
+                    "max": -100
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material since capture recapture zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "d8",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 0,
+                    "max": 0
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material since e4 after quiet e5 zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 0,
+                    "max": 0
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture J",
+          "Fixture M"
+        ]
+      },
+      {
+        "name": "compare earlier material equals zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "eq",
+                      "b": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "compare earlier material equals 39",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "eq",
+                      "b": 39
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material recapture +1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "d8",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 1,
+                    "max": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material recapture -1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "d8",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": -1,
+                    "max": -1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "material first capture value +1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "eq",
+                      "b": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "material first capture value 0",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "eq",
+                      "b": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "material after capture compare previous moved equal",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "eq",
+                      "b": {
+                        "step": 0,
+                        "value": "movedValue"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "black reference then white capture +1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "d7",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": 1,
+                    "max": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "black reference then white capture -1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "d7",
+                  "to": "d5"
+                },
+                {
+                  "type": "move",
+                  "from": "e4",
+                  "to": "d5",
+                  "materialSince": {
+                    "step": 0,
+                    "min": -1,
+                    "max": -1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "black capture material less zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "d5",
+                  "to": "c4"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "lt",
+                      "b": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "black capture material greater zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "d5",
+                  "to": "c4"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": {
+                        "step": 0,
+                        "value": "material"
+                      },
+                      "op": "gt",
+                      "b": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture L"
+        ]
+      },
+      {
+        "name": "after e4 hanging pawn",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "hanging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "after exd5 hanging pawn",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "hanging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "after exd5 attackedByLower",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attackedByLower"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "after exd5 badSpot",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "badSpot"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "after Qxd5 attackedByLower",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d8",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attackedByLower"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "after Nc3 attacked queen lower",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "c3",
+              "squareTests": [
+                {
+                  "on": "d5",
+                  "tests": [
+                    "attackedByLower"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "after Nc3 queen badSpot",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "c3",
+              "squareTests": [
+                {
+                  "on": "d5",
+                  "tests": [
+                    "badSpot"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "queen on d5 hanging",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "c3",
+              "squareTests": [
+                {
+                  "on": "d5",
+                  "tests": [
+                    "hanging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "empty d5 hanging",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d5",
+                  "tests": [
+                    "hanging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "e4 between e2 and e8",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "e2",
+                    "e8"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "e4 between e4 and e8 endpoint",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "e4",
+                    "e8"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "e4 between d4 and f5 nonline",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "d4",
+                    "f5"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "empty e3 between e2 and e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e3",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "e2",
+                    "e4"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "after e4 badSpot",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "badSpot"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "queen d1 hanging after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d1",
+                  "tests": [
+                    "hanging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king e1 hanging after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e1",
+                  "tests": [
+                    "hanging"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king e1 badSpot after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e1",
+                  "tests": [
+                    "badSpot"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king e1 defended after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e1",
+                  "tests": [
+                    "defended"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "between diagonal a1 and h8",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e5",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "a1",
+                    "h8"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "between diagonal endpoint",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "h8",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "a1",
+                    "h8"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "between reversed endpoints",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "between"
+                  ],
+                  "between": [
+                    "e8",
+                    "e2"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "material since step self reference",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "materialSince": {
+                    "step": 1,
+                    "min": 0
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      }
+    ]
+  },
+  {
+    "name": "mover-pin",
+    "pgn": "[White \"Fixture Mover pinned rook\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"k3r3/8/8/8/8/8/4R3/4K3 w - - 0 1\"]\n\n1. Re3 *\n\n[White \"Fixture Mover creates pin\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"k3r3/8/8/8/8/4N3/4R3/4K3 w - - 0 1\"]\n\n1. Nf5 *\n\n[White \"Fixture Mover other move\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"k3r3/8/8/8/8/8/4R3/K7 w - - 0 1\"]\n\n1. Ka2 *\n\n[White \"Fixture Opponent pin\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/2n5/8/8/8/8/K4B2 w - - 0 1\"]\n\n1. Bb5 *",
+    "cases": [
+      {
+        "name": "pin has mover",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has",
+                "side": "mover"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Mover creates pin",
+          "Fixture Mover pinned rook"
+        ]
+      },
+      {
+        "name": "pin creates mover",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "creates",
+                "side": "mover"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Opponent pin"
+        ]
+      },
+      {
+        "name": "pin has mover rook move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e3",
+              "pin": {
+                "mode": "has",
+                "side": "mover",
+                "front": [
+                  "r"
+                ],
+                "rear": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Mover pinned rook"
+        ]
+      },
+      {
+        "name": "pin creates mover knight move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e3",
+              "to": "f5",
+              "pin": {
+                "mode": "creates",
+                "side": "mover",
+                "front": [
+                  "r"
+                ],
+                "rear": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin has mover mask occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has",
+                "side": "mover"
+              },
+              "squareTests": [
+                {
+                  "on": "pinned_mask",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Mover creates pin",
+          "Fixture Mover pinned rook"
+        ]
+      },
+      {
+        "name": "pin creates mover target occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "creates",
+                "side": "mover"
+              },
+              "squareTests": [
+                {
+                  "on": "pin_target",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Opponent pin"
+        ]
+      },
+      {
+        "name": "pin has default",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Mover creates pin",
+          "Fixture Mover pinned rook",
+          "Fixture Opponent pin"
+        ]
+      },
+      {
+        "name": "pin has opponent",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has",
+                "side": "opponent"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Opponent pin"
+        ]
+      },
+      {
+        "name": "pin has mover front rook",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has",
+                "side": "mover",
+                "front": [
+                  "r"
+                ],
+                "rear": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Mover creates pin",
+          "Fixture Mover pinned rook"
+        ]
+      },
+      {
+        "name": "pin has mover front knight",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has",
+                "side": "mover",
+                "front": [
+                  "n"
+                ],
+                "rear": [
+                  "k"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin creates side mover opponent move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "f1",
+              "to": "b5",
+              "pin": {
+                "mode": "creates",
+                "side": "mover"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Opponent pin"
+        ]
+      },
+      {
+        "name": "pin has mover mask on e2",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "pin": {
+                "mode": "has",
+                "side": "mover"
+              },
+              "squareTests": [
+                {
+                  "on": "pinned_mask",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ],
+              "to": "f5"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Mover creates pin"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "existing-tactic",
+    "pgn": "[White \"Fixture Existing pin other move\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/2n5/1B6/8/8/7P/K7 w - - 0 1\"]\n\n1. h3 *\n\n[White \"Fixture Existing skewer other move\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"r6k/q7/8/8/8/8/7P/R6K w - - 0 1\"]\n\n1. h3 *",
+    "cases": [
+      {
+        "name": "pin has other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "pin": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Existing pin other move"
+        ]
+      },
+      {
+        "name": "pin creates other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "pin": {
+                "mode": "creates"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pin has opponent other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "pin": {
+                "mode": "has",
+                "side": "opponent"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Existing pin other move"
+        ]
+      },
+      {
+        "name": "pin has other move mask",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "pin": {
+                "mode": "has"
+              },
+              "squareTests": [
+                {
+                  "on": "pinned_mask",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Existing pin other move"
+        ]
+      },
+      {
+        "name": "skewer has other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "skewer": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Existing skewer other move"
+        ]
+      },
+      {
+        "name": "skewer creates other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "skewer": {
+                "mode": "creates"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "skewer has other move back",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "skewer": {
+                "mode": "has"
+              },
+              "squareTests": [
+                {
+                  "on": "skewered_back",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Existing skewer other move"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "discovered",
+    "pgn": "[White \"Fixture Discovered pin\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/3n4/2N5/1B6/8/8/8/K7 w - - 0 1\"]\n\n1. Na5 *\n\n[White \"Fixture Enemy skewer other move\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"r6k/8/8/8/8/8/Q6P/R6K w - - 0 1\"]\n\n1. h3 *\n\n[White \"Fixture Discovered skewer\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"r6k/q7/8/8/8/8/N6K/R7 w - - 0 1\"]\n\n1. Nc3 *",
+    "cases": [
+      {
+        "name": "discovered pin creates",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c6",
+              "to": "a5",
+              "pin": {
+                "mode": "creates"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "discovered pin has",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c6",
+              "to": "a5",
+              "pin": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Discovered pin"
+        ]
+      },
+      {
+        "name": "discovered pin creates attacker occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c6",
+              "to": "a5",
+              "pin": {
+                "mode": "creates"
+              },
+              "squareTests": [
+                {
+                  "on": "pin_attacker",
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "enemy skewer has",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "skewer": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Enemy skewer other move"
+        ]
+      },
+      {
+        "name": "discovered skewer creates",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "a2",
+              "to": "c3",
+              "skewer": {
+                "mode": "creates"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "discovered skewer has",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "a2",
+              "to": "c3",
+              "skewer": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Discovered skewer"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "existing-fork",
+    "pgn": "[White \"Fixture Existing own fork\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"7k/8/3q1r2/8/4N3/8/7P/K7 w - - 0 1\"]\n\n1. h3 *\n\n[White \"Fixture Existing enemy fork\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"7k/8/8/4n3/8/3Q1R2/7P/K7 w - - 0 1\"]\n\n1. h3 *",
+    "cases": [
+      {
+        "name": "fork has other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q",
+                  "r"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has default other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "fork": {
+                "mode": "has"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork creates other move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "fork": {
+                "mode": "creates",
+                "targets": [
+                  "q",
+                  "r"
+                ]
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "fork has other move context",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h2",
+              "to": "h3",
+              "fork": {
+                "mode": "has",
+                "targets": [
+                  "q",
+                  "r"
+                ]
+              },
+              "counts": [
+                {
+                  "in": "forked_targets",
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 2
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      }
+    ]
+  }
+]

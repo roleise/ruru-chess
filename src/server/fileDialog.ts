@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
 import { findExecutable } from './desktop.ts';
 import { HttpError } from './library.ts';
 import { psQuote } from './psQuote.ts';
@@ -281,4 +282,29 @@ export function listFolder(dir: string, platform: NodeJS.Platform = process.plat
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, 'el') : a.dir ? -1 : 1));
   const parent = path.dirname(dir) === dir ? (platform === 'win32' ? '' : null) : path.dirname(dir);
   return { dir, parent, entries };
+}
+
+
+const folderScans = new Map<string, Promise<ReturnType<typeof listFolder>>>();
+export async function listFolderAsync(dir: string): Promise<ReturnType<typeof listFolder>> {
+  let scan = folderScans.get(dir);
+  if (!scan) {
+    const worker = new Worker(new URL('./folderListWorker.ts', import.meta.url), {workerData:dir});
+    worker.unref();
+    scan = new Promise<ReturnType<typeof listFolder>>((resolve, reject) => {
+      worker.once('message', data => data.error ? reject(new Error(data.error)) : resolve(data.result));
+      worker.once('error', reject);
+      worker.once('exit', code => reject(new Error('Folder scan exited: '+code)));
+    }).finally(() => { folderScans.delete(dir); });
+    folderScans.set(dir, scan);
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      scan,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new HttpError(504, 'Folder listing timed out. Choose another folder or try again.')), 5000);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
 }

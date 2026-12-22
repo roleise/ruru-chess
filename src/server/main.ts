@@ -4,14 +4,14 @@
  */
 // πρώτο: η μετονομασία των φακέλων SkakiBase → Ruru, πριν το paths.ts διαλέξει φακέλους
 import './boot.ts';
+import {registerMcpManager} from './mcp-manager.ts';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Router } from './http.ts';
 import { logError } from './errlog.ts';
-import { HttpError, Library } from './library.ts';
+import { HttpError, Library, originOf } from './library.ts';
 import { AnalysisManager, engineLoad, probeEngine } from './analysis.ts';
 import { registerApi } from './api.ts';
 import { registerTraining } from './training.ts';
@@ -20,15 +20,16 @@ import { registerLc0 } from './lc0.ts';
 import { registerBooks } from './books/import.ts';
 import { registerScanPack } from './books/scanpack.ts';
 import { VERSION, newer, registerAbout } from './about.ts';
-import { registerWatch, lichessNdjson, chesscomJson } from './watch.ts';
-import { registerMyGames, fromLichess, fromChesscom } from './mygames.ts';
+import { registerWatch } from './watch.ts';
+import { registerMyGames } from './mygames.ts';
+import { registerSyncSources } from './sync-sources.ts';
 import { registerPrep } from './prep.ts';
 import { registerOtb } from './otb.ts';
 import { registerTactics } from './tactics/index.ts';
 import { registerSounds } from './sounds.ts';
 import { connectBrowser, maximizeOnOpen } from './browser.ts';
-import { discoverEngines } from './engine.ts';
-import { openAppWindow } from './window.ts';
+import { discoverEnginesAsync } from './engine.ts';
+import { openAppWindow, hasHostCap, sendMcpWindow } from './window.ts';
 import { registerEBoard } from './boards/service.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -40,11 +41,6 @@ const PORT = Number(process.env.KNIGHTBASE_PORT ?? 4747);
 process.on('uncaughtException', (err) => logError(err));
 process.on('unhandledRejection', (err) => logError(err));
 
-if (process.env.RURU_MCP_TEST === '1') {
-  const testHome = fs.realpathSync(os.homedir());
-  const testTmp = fs.realpathSync(os.tmpdir());
-  if (!testHome.startsWith(testTmp + path.sep) || !fs.existsSync(path.join(testHome, '.ruru-mcp-isolated-test'))) throw new Error('MCP test requires a marked isolated temporary home');
-}
 const lib = new Library();
 const analysis = new AnalysisManager(() => lib.settings.engines);
 const router = new Router();
@@ -56,33 +52,6 @@ analysis.onUpdate = (session, u) => router.broadcast('analysis', { session, ...u
 analysis.onJob = (job, updated) => router.broadcast('gameAnalysis', { id: job.id, status: job.status, done: job.done, total: job.total, pass: job.pass, error: job.error, updated });
 
 const apiRuntime = registerApi(router, lib, analysis);
-const syntheticSyncAt=Date.now();
-const syntheticPgn='[Event "Synthetic sync"]\n[White "Synthetic sync A"]\n[Black "Synthetic sync B"]\n[Result "*"]\n\n1. e4 e5 *';
-const syntheticLichess=async (user:string,since:number,page:(pgn:string[],last:number)=>void,stop:()=>boolean)=>fromLichess(user,since,page,stop,async()=>since<syntheticSyncAt?JSON.stringify({createdAt:syntheticSyncAt,variant:'standard',pgn:syntheticPgn}):'');
-const syntheticChesscom=async (user:string,since:number,page:(pgn:string[],last:number)=>void,stop:()=>boolean)=>fromChesscom(user,since,page,stop,async <T>(url:string)=>{
- const now=new Date(syntheticSyncAt),month=`${now.getUTCFullYear()}/${String(now.getUTCMonth()+1).padStart(2,'0')}`;
- return (url.endsWith(month)?{games:[{end_time:Math.floor(syntheticSyncAt/1000),rules:'chess',pgn:syntheticPgn}]}:{games:[]}) as T;
-});
-const publicTestUser=process.env.RURU_MCP_PUBLIC_TEST_USER?.toLowerCase();
-const publicTest=process.env.RURU_MCP_TEST==='1'&&process.env.RURU_MCP_PUBLIC_SYNC==='1';
-const publicProvider=process.env.RURU_MCP_PUBLIC_TEST_PROVIDER??'lichess';
-if(publicTest&&(!publicTestUser||!/^[a-z0-9_-]{2,30}$/.test(publicTestUser)||!['lichess','chesscom'].includes(publicProvider)))throw new Error('Public sync test requires one explicit public account and provider');
-const publicLichess=async (user:string,since:number,page:(pgn:string[],last:number)=>void,stop:()=>boolean)=>{
- if(publicProvider!=='lichess'||!publicTestUser||user.toLowerCase()!==publicTestUser)throw new Error('Only the configured public test account is allowed');
- return fromLichess(user,since,page,stop,async rel=>{const u=new URL(rel,'https://lichess.org');u.searchParams.set('max','1');return lichessNdjson(u.pathname+u.search);});
-};
-const publicChesscom=async (user:string,since:number,page:(pgn:string[],last:number)=>void,stop:()=>boolean)=>{
- if(publicProvider!=='chesscom'||!publicTestUser||user.toLowerCase()!==publicTestUser)throw new Error('Only the configured public test account is allowed');let delivered=false;
- return fromChesscom(user,since,page,stop,async <T>(rel:string)=>{const data=await chesscomJson<{games?:Array<{end_time?:number;rules?:string;pgn?:string}>;archives?:string[]}>(rel);if(!data)return null;
-  if(Array.isArray(data.games)){const game=delivered?undefined:data.games.filter(g=>g.rules==='chess'&&Number(g.end_time)*1000>since&&typeof g.pgn==='string').sort((a,b)=>Number(a.end_time)-Number(b.end_time))[0];if(game)delivered=true;return {...data,games:game?[game]:[]} as T;}
-  return data as T;});
-};
-const myGamesRuntime = registerMyGames(router, lib, process.env.RURU_MCP_TEST === '1' ? {pollMs:0,fetchLichessPages:publicTest?publicLichess:syntheticLichess,fetchChesscomPages:publicTest?publicChesscom:syntheticChesscom} : {});
-let stopTestMcp: (() => void) | null = null;
-if (process.env.RURU_MCP_TEST === '1') {
-  const { registerTestMcp } = await import('../../mcp/live-server.ts');
-  stopTestMcp = registerTestMcp(router, analysis, () => lib.settings.defaultEngine ?? '', lib, apiRuntime.invalidateViews, myGamesRuntime);
-}
 registerTraining(router, lib);
 registerDownloads(router, lib);
 registerLc0(router, lib, analysis);
@@ -90,6 +59,13 @@ registerBooks(router, lib);
 registerScanPack(router);
 registerAbout(router, () => [...lib.jobs.values()].some((j) => j.status === 'running'));
 registerWatch(router, lib);
+const myGamesRuntime = registerMyGames(router, lib);
+const additionalSync = registerSyncSources(router,lib);
+const isAdditionalSource=(key:string)=>additionalSync.listMcpSources().some(source=>source.key===key);
+const stopManagedMcp = registerMcpManager(router, ROOT, () => lib.entries.map(entry => ({id:entry.id,name:entry.name,file:entry.file,kind:entry.kind,category:(lib.settings.ui as Record<string,unknown>|undefined)?.referenceDb===entry.id?'Reference':originOf(entry)==='book'?'Book':null})), apiRuntime.saveMcpCopy, {list:()=>[...myGamesRuntime.listMcpSources(),...additionalSync.listMcpSources()],start:key=>isAdditionalSource(key)?additionalSync.requestMcpSync(key):myGamesRuntime.requestMcpSync(key),isAdditionalSource}, {available:()=>hasHostCap('mcp-window'), send:sendMcpWindow}, () => {const value=(lib.settings.ui as Record<string,unknown>|undefined)?.mcpTablebasePath;return typeof value==='string'?value:undefined;}, () => lib.settings.bookPath, () => ({boardTheme:lib.settings.boardTheme,pieceSet:lib.settings.pieceSet}), {
+  read:()=>({engines:lib.settings.engines,defaultEngine:lib.settings.defaultEngine}),
+  save:(id,params)=>{lib.saveSettings({engines:lib.settings.engines.map(e=>e.id===id?{...e,options:{...e.options,...params}}:e)});return {success:true};}
+});
 registerPrep(router, lib);
 registerOtb(router);
 registerSounds(router);
@@ -118,7 +94,7 @@ try {
 /** Πρώτη εκκίνηση: προσθήκη μηχανών που βρίσκονται ήδη στον υπολογιστή. */
 async function autoEngines(): Promise<void> {
   if (lib.settings.engines.length) return;
-  for (const exe of discoverEngines().slice(0, 3)) {
+  for (const exe of (await discoverEnginesAsync()).slice(0, 3)) {
     try {
       const idn = await probeEngine(exe, [], { search: true });
       const engines = [...lib.settings.engines, { id: Math.random().toString(36).slice(2, 10), name: idn.name, path: exe, options: engineLoad(64, 256), ...(idn.build ? { build: idn.build } : {}) }];
@@ -245,7 +221,7 @@ function openWindow(url: string): void {
 }
 
 const shutdown = () => {
-  stopTestMcp?.();
+  stopManagedMcp?.();
   eboard.disconnect();
   analysis.closeAll();
   process.exit(0);

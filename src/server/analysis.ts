@@ -209,19 +209,14 @@ export class AnalysisManager {
   }
 
   /** Ξεκινά (ή αλλάζει θέση σε) άπειρη ανάλυση. */
-  async start(sessionId: string, engineId: string, fen: string, multipv: number, testOptions?: Record<string, string>, searchMoves?: string[]): Promise<{ engine: string }> {
+  async start(sessionId: string, engineId: string, fen: string, multipv: number): Promise<{ engine: string }> {
     const my = this.bump(sessionId);
     const s = await this.session(sessionId, engineId);
     const name = s.engine.identity.name;
     if (this.seq.get(sessionId) !== my) return { engine: name };
-    if (testOptions && Object.keys(testOptions).length) {
-      await s.engine.stop();
-      if (this.seq.get(sessionId) !== my) return { engine: name };
-      for (const [key,value] of Object.entries(testOptions)) s.engine.setOption(key,value);
-    }
     const ticket = ++s.ticket;
     void s.engine
-      .analyse(fen, { infinite: true, searchMoves }, Math.max(1, Math.min(10, multipv)), (u) => {
+      .analyse(fen, { infinite: true }, Math.max(1, Math.min(10, multipv)), (u) => {
         if (ticket === s.ticket) this.onUpdate(sessionId, { ...u, engine: name });
       })
       .catch(() => {});
@@ -271,11 +266,10 @@ export class AnalysisManager {
     history?: { startFen: string; moves: string[] },
     /** κάθε γραμμή της μηχανής όσο ψάχνει (π.χ. τα στατιστικά κινήσεων του Lc0) */
     onLine?: (line: string) => void,
-    scope?: string,
   ): Promise<AnalysisUpdate> {
     const search = typeof limits === 'number' ? { movetime: limits } : limits;
     const cfg = this.config(engineId);
-    const key = `${engineId}:${play ? 'play' : 'eval'}${scope ? ':' + scope : ''}`;
+    const key = `${engineId}:${play ? 'play' : 'eval'}`;
     let p = this.pool.get(key);
     if (p?.engine.exited) {
       this.pool.delete(key);
@@ -318,16 +312,6 @@ export class AnalysisManager {
       }, 60_000);
       entry.idle.unref();
     }
-  }
-
-  /** Close only test-game engine processes for this scope, leaving other sessions alone. */
-  async closePlayScope(scope: string, engineId?: string, play=true): Promise<void> {
-    const suffix=`:${play?'play':'eval'}:${scope}`;const pending:Promise<void>[]=[];
-    for (const [key,entry] of this.pool) {
-      if(!key.endsWith(suffix)||(engineId&&key!==`${engineId}${suffix}`))continue;
-      this.pool.delete(key);clearTimeout(entry.idle);pending.push(entry.engine.quit());
-    }
-    await Promise.all(pending);
   }
 
   /**

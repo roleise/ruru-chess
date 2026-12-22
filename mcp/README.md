@@ -1,72 +1,72 @@
 # Ruru Chess MCP server
 
-An MCP client starts Ruru as a subprocess and communicates with it over **stdio**. Each launch opens a board with a sample game and a temporary profile. The board is the session that tools operate on, and its databases belong to that profile. Closing standard input shuts down the board and server. The launcher leaves the temporary profile on disk.
+Ruru Chess supports 58 MCP tools for board navigation, game analysis, annotations, databases, engines and synchronization. The managed server runs with the desktop application on localhost and opens its working board in the native Electron window on macOS.
 
-## Run from the repository
+## Installation from source
 
-The tested macOS setup uses Node.js 24.11 or later, npm, and Google Chrome installed in its standard macOS location. Engine analysis also requires a local UCI chess engine. Run these commands from the repository root:
+Use Node.js 24.11 or later and npm. From the repository root:
 
 ```sh
 npm ci
-npm ci --prefix mcp
+npm ci --prefix private-mcp/mcp
 npm run build
+npm --prefix private-mcp run build
 ```
 
-Set your client's command to the absolute path to Node and its first argument to the absolute path to `mcp/private-stdio.mjs`. Add `--headless` as a second argument to hide the board. For clients that use a JSON configuration, replace the example paths below with your own.
+The `private-mcp` directory is the isolated MCP worker and its public source dependencies. The owner app controls the worker and retains the actual library and settings.
+
+## Connect to a running Ruru Chess app
+
+Open Settings → MCP-Server, choose a free port, and start the server. The status shows the local HTTP endpoint and a bearer-token copy button. Use the current endpoint and token for an HTTP MCP client. The token is generated for the current server session; the managed stdio adapter obtains the currently valid token automatically, including after a server restart. Keep the token local.
+
+For clients using stdio, set the command to the absolute path to Node and use the absolute path to `mcp/managed-stdio.mjs` as the first argument. For example:
 
 ```json
-{
-  "mcpServers": {
-    "ruru": {
-      "command": "/absolute/path/to/node",
-      "args": ["/absolute/path/to/repo/mcp/private-stdio.mjs"]
-    }
-  }
-}
+{"mcpServers":{"ruru":{"command":"/absolute/path/to/node","args":["/absolute/path/to/repo/mcp/managed-stdio.mjs"]}}}
 ```
 
-Send `initialize`, followed by `notifications/initialized`. Use `tools/list` to discover the input schemas and `tools/call` to invoke a tool. Call `list_sessions` to find the board's session ID. If several windows are open, pass the desired `sessionId` explicitly. This example asks for the white pawn's legal moves from e2 in the starting position:
+The adapter resolves the running Ruru desktop control endpoint on localhost port 4747. Optional `--compact` reduces model-facing responses and `--group=analysis`, `--group=database`, `--group=game`, or `--group=sync` exposes only the corresponding tool group (29, 15, 32, or 9 tools). Omit the group for the full catalog. All groups use the same running server and working board.
+
+For an independent test session, use `mcp/private-stdio.mjs` instead, optionally with `--headless`. The standalone test launcher requires Google Chrome at the usual macOS path, creates a temporary profile with a sample game and removes it when finished. The managed native desktop mode does not require Chrome.
+
+## Usage
+
+Send `initialize`, then `notifications/initialized`. Discover the current schemas with `tools/list` and call tools with `tools/call`. Start with `list_sessions` and use the returned session ID. Use `get_position` to read the current FEN, side to move, check, mate and stalemate status. An example tool call is:
 
 ```json
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"valid_moves","arguments":{"square":"e2"}}}
 ```
 
-Most tools return JSON as text in `result.content`. Check `result.isError` before using the response. Diagrams return image content with MIME type `image/png`.
+Check `result.isError` before using a response. Most results contain JSON in `result.content`; additional Ruru fields may be available in `_meta`. Use the explicit position status and current FEN for descriptions; the full game's moves may extend beyond the selected node.
 
-## Analysis and annotations
+For analysis, call `list_engines`, `list_kibitzers`, `start_kibitzer`, `get_analysis`, and `stop_kibitzer`. For annotations, switch to annotation mode and read the selected node with `get_position` before setting `set_comment` or `set_nags`. For database workflows, use library mode and `list_databases`, `switch_database`, `search_games`, and `open_game`. Registered source databases are read-only to the worker. To retain edits, call `save_game` with the My Games `dbId` when its catalog entry supports saving copies. The owner creates a persistent copy and prevents duplicate unchanged saves.
 
-Use `get_position` to read the position and find the node's `pathKey`. Switch to `annotation` mode with `set_mode`. Read the existing comment before calling `set_comment`, which replaces it.
+Saved synchronization sources can be configured in Settings → Databases & Online Services. Supported providers include Lichess, Chess.com, broadcasts, TWIC and ICCF/XFCC. Use `list_sync_sources` followed by `sync_source` with the configured source key. Poll status until the source returns to idle. The owner performs imports and keeps account credentials in its local profile. ICCF requires an account; its transport was verified with synthetic data.
 
-Use `list_engines` to find an engine and `list_kibitzers` to check which analysis engines are configured. Start analysis with `start_kibitzer`, read the evaluation with `get_analysis`, and stop with `stop_kibitzer`. Use `save_game` to save the annotated game to the session database.
-
-## Scope and compatibility
-
-The server exposes all 58 tool names from the tested ChessRoller version. Database searches require library mode. File access and database writes are restricted to the isolated profile. A running game, an exercise, or an open dialog can block some operations. The default launcher uses simulated sync providers. Separate online tests imported one public game each from Lichess and Chess.com.
-
-Search supports metadata and individual position, material, and move conditions. Compatibility with ChessRoller remains unverified for nested tactical combinations, the interpretation of some material options, and player aliases. Engine draw and resignation decisions use a conservative heuristic. Full behavioral parity, including error handling, remains unverified.
+The worker supports PGN, Ruru databases, CBH, CBV, HCE, Scid, ZIP and 7z imports from the isolated profile, additional search filters, engine and opening-book settings, and Syzygy tablebases. Full behavioral parity with ChessRoller for every possible input is not established.
 
 ## Tool reference
 
-A star (★) marks a required input. Session-specific tools also accept `sessionId`. Use `tools/list` for accepted values, types, and nested option schemas.
+A star (★) marks a required top-level input. Session-specific tools accept `sessionId` where listed by `tools/list`. The complete schema is available in [tool-input-contract.json](../private-mcp/mcp/tool-input-contract.json).
 
 | Tool | Inputs | Action |
 |---|---|---|
 | `accept_draw` | – | Accept a pending draw offer. |
 | `add_kibitzer` | `engineKey`★ | Add an analysis engine. |
 | `copy_games` | `dbId`★, `uris`★ | Copy selected games to the target database. |
-| `create_database` | `path`★, `title`★ | Create a database in a new or empty directory inside the profile. |
+| `create_database` | `path`★, `title`★ | Create a database in a new or empty directory inside the session profile. Returns `dbId`. |
 | `delete_node` | `pathKey`★ | Remove a node from the variation tree. |
 | `demote_variation` | `pathKey`★ | Demote a variation. |
 | `get_analysis` | – | Read the analysis result for the current position. |
 | `get_database_info` | `dbId` | Read database metadata. |
 | `get_filter` | – | Read the active filter if it can be exported. |
 | `get_games` | `offset`, `limit` | Read a page of games matching the active filter. |
-| `get_position` | `allMoves`, `includePgn`, `includeVariations` | Read the position and game information, optionally including variations or PGN. |
+| `get_position` | `allMoves`, `includePgn`, `includeVariations` | Read the current board, explicit side to move and game status, and optionally PGN or variations. |
 | `go_to_end` | – | Go to the end of the current line. |
 | `go_to_move` | `pathKey`★ | Select a node by its path. |
 | `go_to_start` | – | Return to the starting position. |
-| `import_file` | `uri`★, `dbId`, `newDatabase` | Start an asynchronous import. Use `list_sessions` to check progress and the result. |
-| `list_databases` | – | List databases in the session profile. |
+| `import_file` | `uri`★, `dbId`, `newDatabase` | Import a supported chess database or archive from the isolated profile. Set exactly one of `dbId` or `newDatabase`. Poll `list_sessions`. |
+| `list_databases` | – | List registered read-only source databases and writable session databases. |
 | `list_engines` | `includeOptions` | List available engines and optionally their UCI options. |
 | `list_kibitzers` | – | List analysis engines and their status. |
 | `list_opening_books` | – | List available opening books. |
@@ -76,17 +76,17 @@ A star (★) marks a required input. Session-specific tools also accept `session
 | `new_game` | – | Begin a new game in the window. |
 | `next_move` | – | Advance one half-move. |
 | `offer_draw` | – | Offer a draw. |
-| `open_game` | `uri`★, `reveal` | Open a game from a database URI or a local PGN file. |
+| `open_game` | `uri`★, `reveal` | Open a database game URI. Registered source games open as editable working copies. |
 | `play_moves` | `moves`★, `mode` | Submit a sequence of moves to the game controller. |
 | `previous_move` | – | Go back one half-move. |
 | `promote_variation` | `pathKey`★ | Promote a variation. |
 | `remove_kibitzer` | `engineKey`★ | Remove an analysis engine. |
-| `render_diagram_svg` | `fen`★, `flip` | Return the board diagram as a PNG image. |
+| `render_diagram_svg` | `fen`★, `flip` | Return a PNG diagram. The compact adapter can return a short-lived local preview URL. |
 | `reset_kibitzer_options` | `engineKey` | Reset an analysis engine's options. |
 | `reset_kibitzers` | – | Reset the analysis engine lineup. |
 | `resign` | – | Resign on behalf of the human player. |
 | `restart_engine` | `side`★, `engineKey` | Restart a playing or analysis engine. |
-| `save_game` | `dbId` | Save the edited game. |
+| `save_game` | `dbId` | Save an edited game in the session or explicitly create a persistent copy in My Games. |
 | `save_kibitzer_options_as_default` | `engineKey` | Save analysis engine options as defaults. |
 | `search_games` | `player`, `color`, `opponent`, `event`, `site`, `dateFrom`, `dateTo`, `eco`, `result`, `minElo`, `maxElo`, `playerMinElo`, `playerMaxElo`, `opponentMinElo`, `opponentMaxElo`, `fen`, `moves`, `sort`, `sortDirection`, `filterSet`, `savedFilter`, `limit` | Search for games and replace the session filter. |
 | `search_players` | `prefix`★, `limit`, `side` | Find matching player names in the current database. |
@@ -105,7 +105,7 @@ A star (★) marks a required input. Session-specific tools also accept `session
 | `stop_game` | – | Pause the current game. |
 | `stop_kibitzer` | – | Stop the active analysis. |
 | `switch_database` | `dbId`★ | Switch the database used by the MCP session. |
-| `sync_source` | `key`★ | Start synchronization for a configured source. |
+| `sync_source` | `key`★ | Start or join synchronization for a configured source. Poll `list_sync_sources`. |
 | `update_player` | `side`★, `engine`, `params` | Change the configuration of one side. |
 | `valid_moves` | `square`★ | List the legal moves for the piece on the specified square. |
 | `validate_fen` | `fen`★ | Check FEN syntax. A valid result does not establish a legal game history. |

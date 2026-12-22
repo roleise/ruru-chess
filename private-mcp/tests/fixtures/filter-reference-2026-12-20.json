@@ -1,0 +1,1742 @@
+[
+  {
+    "name": "attacked by knight and pawn",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "attacks",
+          "attacks": {
+            "targetPiece": "p",
+            "targetColor": "w",
+            "square": "e3",
+            "attackedBy": {
+              "n": 1,
+              "p": 1
+            },
+            "defendedBy": {},
+            "exact": true
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture E"
+    ]
+  },
+  {
+    "name": "exact knight only",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "attacks",
+          "attacks": {
+            "targetPiece": "p",
+            "targetColor": "w",
+            "square": "e3",
+            "attackedBy": {
+              "n": 1
+            },
+            "defendedBy": {},
+            "exact": true
+          }
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "minimum one knight",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "attacks",
+          "attacks": {
+            "targetPiece": "p",
+            "targetColor": "w",
+            "square": "e3",
+            "attackedBy": {
+              "n": 1
+            },
+            "defendedBy": {},
+            "exact": false
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture E",
+      "Fixture F",
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "defended by knight",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "attacks",
+          "attacks": {
+            "targetPiece": "p",
+            "targetColor": "w",
+            "square": "e3",
+            "attackedBy": {
+              "n": 1,
+              "p": 1
+            },
+            "defendedBy": {
+              "n": 1
+            },
+            "exact": true
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture F"
+    ]
+  },
+  {
+    "name": "exact two knights",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "attacks",
+          "attacks": {
+            "targetPiece": "p",
+            "targetColor": "w",
+            "square": "e3",
+            "attackedBy": {
+              "n": 2,
+              "p": 1
+            },
+            "defendedBy": {},
+            "exact": true
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "zero knights",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "attacks",
+          "attacks": {
+            "targetPiece": "p",
+            "targetColor": "w",
+            "square": "e3",
+            "attackedBy": {
+              "n": 0
+            },
+            "defendedBy": {},
+            "exact": true
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture G"
+    ]
+  },
+  {
+    "name": "ordered with gap",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "different branches",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "c7",
+              "to": "c5"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "consecutive",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "e7",
+              "to": "e5"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive same color",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "color": "w",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "alternative step",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "anyOf",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5"
+                },
+                {
+                  "type": "move",
+                  "from": "c7",
+                  "to": "c5"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "c3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "and same game",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "and across variations",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "c7",
+              "to": "c5"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "or",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "or",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e7",
+              "to": "e5"
+            },
+            {
+              "type": "move",
+              "from": "c7",
+              "to": "c5"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "not",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "not",
+          "block": {
+            "type": "move",
+            "from": "e2",
+            "to": "e4"
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D",
+      "Fixture E",
+      "Fixture F",
+      "Fixture G",
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "multiple top blocks",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "move",
+          "from": "e2",
+          "to": "e4"
+        },
+        {
+          "type": "move",
+          "from": "g1",
+          "to": "f3"
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "and same node",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "to": "e4"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "and nested",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "or",
+              "blocks": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "not impossible at all nodes",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "not",
+          "block": {
+            "type": "move"
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D",
+      "Fixture E",
+      "Fixture F",
+      "Fixture G",
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "both top same node",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "move",
+          "from": "e2",
+          "to": "e4"
+        },
+        {
+          "type": "move",
+          "to": "e4"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive start white",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "color": "w",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "e7",
+              "to": "e5"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive start black",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "color": "b",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "e7",
+              "to": "e5"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "consecutive black then white",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "color": "b",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e7",
+              "to": "e5"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "single color w",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "color": "w",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "single color b",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "consecutive",
+          "color": "b",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "not on root",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "not",
+          "block": {
+            "type": "move",
+            "from": "e2",
+            "to": "e4"
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D",
+      "Fixture E",
+      "Fixture F",
+      "Fixture G",
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "contains e4 pawn",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "contains",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "exact pawn arrangement",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "exact",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "excludes e4 pawn",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "excludes",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D",
+      "Fixture E",
+      "Fixture F",
+      "Fixture G",
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "contains initial knight arrangement",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "contains",
+          "position": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "pieces": [
+            "wn",
+            "bn"
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "exact white knight arrangement",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "exact",
+          "position": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "pieces": [
+            "wn"
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "initial with both castlings",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "exact",
+          "position": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "pieces": [
+            "wp",
+            "wn",
+            "wb",
+            "wr",
+            "wq",
+            "wk",
+            "bp",
+            "bn",
+            "bb",
+            "br",
+            "bq",
+            "bk"
+          ],
+          "castling": {
+            "white": "both",
+            "black": "both"
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "initial with no castlings",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "exact",
+          "position": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "pieces": [
+            "wp",
+            "wn",
+            "wb",
+            "wr",
+            "wq",
+            "wk",
+            "bp",
+            "bn",
+            "bb",
+            "br",
+            "bq",
+            "bk"
+          ],
+          "castling": {
+            "white": "none",
+            "black": "none"
+          }
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "contains e4 pawn and black to move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "contains",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ],
+          "sideToMove": "b"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "contains e4 pawn and white to move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "contains",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ],
+          "sideToMove": "w"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "contains e4 pawn at move 1",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "contains",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ],
+          "moveNumber": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "contains e4 pawn explorer",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "contains",
+          "position": "8/8/8/8/4P3/8/8/8",
+          "pieces": [
+            "wp"
+          ],
+          "tag": "explorer"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "excludes multiple pieces",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "board",
+          "mode": "excludes",
+          "position": "8/8/8/8/4P3/5N2/8/8",
+          "pieces": [
+            "wp",
+            "wn"
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture B",
+      "Fixture C",
+      "Fixture D",
+      "Fixture E",
+      "Fixture F",
+      "Fixture G",
+      "Fixture H"
+    ]
+  },
+  {
+    "name": "sequence and first move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence and last move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence and later move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "b8",
+              "to": "c6"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A"
+    ]
+  },
+  {
+    "name": "sequence and separate branch",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "c7",
+              "to": "c5"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence plus first move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        },
+        {
+          "type": "move",
+          "from": "e2",
+          "to": "e4"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence plus last move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        },
+        {
+          "type": "move",
+          "from": "g1",
+          "to": "f3"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence plus later move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        },
+        {
+          "type": "move",
+          "from": "b8",
+          "to": "c6"
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A"
+    ]
+  },
+  {
+    "name": "sequence or d4",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "or",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "d2",
+              "to": "d4"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture C",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive and first move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive and last move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "e7",
+              "to": "e5"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive and later move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "consecutive with board pawn e4",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "e7",
+                  "to": "e5"
+                }
+              ]
+            },
+            {
+              "type": "board",
+              "mode": "contains",
+              "position": "8/8/8/8/4P3/8/8/8",
+              "pieces": [
+                "wp"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "two sequences",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        },
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "c3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "nested sequence and move",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "or",
+              "blocks": [
+                {
+                  "type": "sequence",
+                  "moves": [
+                    {
+                      "type": "move",
+                      "from": "e2",
+                      "to": "e4"
+                    },
+                    {
+                      "type": "move",
+                      "from": "g1",
+                      "to": "f3"
+                    }
+                  ]
+                },
+                {
+                  "type": "move",
+                  "from": "d2",
+                  "to": "d4"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence and two distinct moves",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "sequence plus two distinct moves",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "sequence",
+          "moves": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4"
+            },
+            {
+              "type": "move",
+              "from": "g1",
+              "to": "f3"
+            }
+          ]
+        },
+        {
+          "type": "move",
+          "from": "e2",
+          "to": "e4"
+        },
+        {
+          "type": "move",
+          "from": "g1",
+          "to": "f3"
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "sequence and nested two distinct moves",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "and",
+              "blocks": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "sequence and separate branch plus two moves",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "move",
+              "from": "c7",
+              "to": "c5"
+            },
+            {
+              "type": "move",
+              "from": "b1",
+              "to": "c3"
+            }
+          ]
+        }
+      ]
+    },
+    "expected": []
+  },
+  {
+    "name": "sequence or impossible node group",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "or",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "and",
+              "blocks": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  },
+  {
+    "name": "sequence and node group",
+    "filterSet": {
+      "name": "",
+      "blocks": [
+        {
+          "type": "and",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                }
+              ]
+            },
+            {
+              "type": "and",
+              "blocks": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "to": "e4"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": [
+      "Fixture A",
+      "Fixture D"
+    ]
+  }
+]

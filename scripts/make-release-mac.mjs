@@ -136,6 +136,14 @@ function isMachO(file) {
 
 console.log('Χτίσιμο περιβάλλοντος…');
 execSync('npm run build', { cwd: root, stdio: 'inherit' });
+const privateBuild = pkg.version.endsWith('-private');
+if (privateBuild) {
+  const mcpRoot = path.join(root, 'private-mcp');
+  if (!fs.existsSync(path.join(mcpRoot, 'mcp/node_modules/@modelcontextprotocol/server'))) {
+    throw new Error('Install the locked private MCP dependencies before building the private app.');
+  }
+  execSync('npm run build', { cwd: mcpRoot, stdio: 'inherit' });
+}
 
 fs.rmSync(stage, { recursive: true, force: true });
 for (const f of [DMG, 'SHA256SUMS.txt']) fs.rmSync(path.join(outDir, f), { force: true });
@@ -166,6 +174,19 @@ const copy = (rel) => {
 fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ ...pkg, main: 'electron/main.cjs' }, null, 2) + '\n');
 for (const f of ['package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.json', 'CREDITS.md', 'LICENSE', 'PRIVACY.md', 'TERMS.md', 'electron/main.cjs', 'scripts/make-release-mac.mjs', 'scripts/mac-release-lib.mjs', 'installer/entitlements.mac.plist']) copy(f);
 for (const d of ['src', 'public', 'dist/web', 'licenses', 'scripts']) copy(d);
+if (privateBuild) {
+  for (const rel of ['package.json', 'package-lock.json', 'index.html', 'tsconfig.json', 'vite.config.ts', 'src', 'dist/web', 'mcp']) copy(`private-mcp/${rel}`);
+  const mcpApp = path.join(app, 'private-mcp');
+  for (const rel of ['engines','installer','public','licenses','scripts','PRIVACY.md','TERMS.md']) {
+    fs.symlinkSync(`../${rel}`, path.join(mcpApp,rel));
+  }
+  const modules = path.join(mcpApp,'node_modules');
+  fs.mkdirSync(modules);
+  fs.cpSync(path.join(root,'node_modules/playwright-core'),path.join(modules,'playwright-core'),{recursive:true});
+  for (const rel of ['7zip-bin','onnxruntime-node','onnxruntime-common','pdfjs-dist','ts-fsrs']) {
+    fs.symlinkSync(`../../node_modules/${rel}`,path.join(modules,rel));
+  }
+}
 // Native PDFKit/Vision OCR helper, built for the package architecture.
 const ocrHelper = path.join(tools, `macos-ocr-${arch}`);
 fs.mkdirSync(tools, { recursive: true });

@@ -272,6 +272,17 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     });
   };
 
+  const applyMcpFilter=async()=>{
+    try {
+      const result=await api.get<{available:boolean;ids?:number[];filterSet?:{name?:string;metadata?:{sort?:Array<{field:string;direction:string}>}};activeFilterName?:string|null}>(`/api/mcp/control/filter/${encodeURIComponent(dbId)}`);
+      if(!result.available||!result.ids){toast(L('Δεν υπάρχει ενεργό φίλτρο MCP για αυτή τη βάση.','No active MCP filter for this database.'),'ok');return;}
+      setPane('games');setSelected(new Set());setFocus(null);
+      setSearch({filter:{},fen:null,ids:result.ids,label:result.activeFilterName||result.filterSet?.name||'MCP filter'});
+      const order=result.filterSet?.metadata?.sort?.[0];
+      const column=order&&({date:'date',white_elo:'welo',move_count:'plies'} as Record<string,string>)[order.field];
+      if(column)setSort({col:column,desc:order.direction==='desc'});
+    } catch(e){reportError(e);}
+  };
   const filterText = search.label ?? describeFilter(search);
   const filtered = Boolean(filterText);
 
@@ -354,6 +365,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
               <button onClick={() => setDialog('search')} title={L('Αναζήτηση / φίλτρο', 'Search / filter')}>
                 <Search size={16} /> {L('Αναζήτηση', 'Search')}
               </button>
+              <button disabled={importing} onClick={()=>void applyMcpFilter()} title={L('Εφαρμογή ενεργού φίλτρου MCP','Apply active MCP filter')}>MCP filter</button>
               <button disabled={!filtered} onClick={() => setSearch({ filter: {}, fen: null })} title={L('Καθαρισμός φίλτρου', 'Clear filter')}>
                 <FilterX size={16} />
               </button>

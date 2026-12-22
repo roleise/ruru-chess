@@ -1,0 +1,1878 @@
+/* Καρτέλα «Τουρνουά OTB» — ευρύχωρη διάταξη, 100% συμβατή με φωτεινό/σκοτεινό θέμα Ruru */
+
+.otb-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+/* Κεφαλίδα */
+.otb-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 11px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.otb-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.otb-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.otb-heading-icon {
+  color: var(--accent);
+  flex: none;
+}
+
+.otb-heading h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.otb-count-badge {
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.otb-source-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.otb-source-tag {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.otb-source-tag.local {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-updated {
+  color: var(--muted);
+}
+
+.otb-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.otb-topbar-actions button {
+  font-size: 13px;
+  padding: 6px 11px;
+}
+
+.otb-btn-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.otb-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+.otb-btn-ghost:hover {
+  background: var(--panel-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+/* Overflow menu (⋯) */
+.otb-more-wrap {
+  position: relative;
+}
+
+.otb-more-btn {
+  padding: 6px 8px;
+}
+
+.otb-more-btn.active {
+  background: var(--panel-2);
+  border-color: var(--border-strong);
+}
+
+.otb-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 220px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-md);
+}
+
+.otb-more-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: var(--r-sm);
+}
+
+.otb-more-menu button:hover {
+  background: var(--panel-2);
+}
+
+@keyframes otbSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.otb-spin {
+  animation: otbSpin 0.9s linear infinite;
+}
+
+/* Μπάρα Αναζήτησης (1 καθαρή ευρύχωρη γραμμή + πτυσσόμενο panel φίλτρων) */
+.otb-searchbar-wrap {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.otb-searchbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+}
+
+/* «Χώρες / Περιοχές»: compact κουμπί + popover σταθερού ύψους */
+.otb-region-wrap {
+  position: relative;
+}
+
+.otb-region-btn {
+  height: 36px;
+  min-width: 190px;
+  max-width: 280px;
+  padding: 0 11px;
+  gap: 7px;
+  border-radius: var(--r-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.otb-region-btn > svg:first-child {
+  color: var(--accent);
+  flex: none;
+}
+
+.otb-region-btn.active,
+.otb-region-btn.open {
+  border-color: var(--accent);
+}
+
+.otb-region-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.otb-region-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 45;
+  width: 390px;
+  max-width: calc(100vw - 40px);
+  height: 460px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.otb-region-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  margin: 10px 10px 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+.otb-region-search:focus-within {
+  border-color: var(--accent);
+}
+
+.otb-region-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.otb-region-continents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.otb-region-cont {
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.otb-region-cont small {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.otb-region-cont.partial {
+  border-style: dashed;
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.otb-region-cont.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-region-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+}
+
+.otb-region-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 8px 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.otb-region-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.otb-region-row:hover {
+  background: var(--panel-2);
+}
+
+.otb-region-row.on {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.otb-region-row input,
+.otb-region-foot input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.otb-region-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otb-region-code {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+
+.otb-region-count {
+  min-width: 24px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-region-empty {
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.otb-region-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.otb-region-foot > .primary {
+  margin-left: auto;
+}
+
+/* «5 χώρες · 42 τουρνουά» σε δική της γραμμή πάνω από τα κουμπιά */
+.otb-region-sum {
+  order: -1;
+  flex-basis: 100%;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ⭐ αγαπημένα */
+.otb-fav-filter {
+  height: 36px;
+  padding: 0 11px;
+  gap: 5px;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-fav-filter.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--warn);
+}
+
+.otb-star {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  line-height: 0;
+}
+
+.otb-star:hover:not(:disabled) {
+  border: 0;
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.otb-star.on,
+.otb-star.on:hover:not(:disabled) {
+  color: var(--warn);
+}
+
+.otb-card > .otb-star {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.otb-star-lg {
+  flex: none;
+  padding: 6px;
+}
+
+.otb-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 260px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 0 11px;
+  gap: 8px;
+  height: 36px;
+}
+
+.otb-search-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+.otb-search-wrap svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.otb-search-wrap input {
+  border: 0;
+  background: transparent;
+  outline: none;
+  width: 100%;
+  min-width: 0;
+  font-size: 13.5px;
+}
+
+.otb-clear-x {
+  padding: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.otb-clear-x:hover {
+  color: var(--text);
+}
+
+.otb-filters-btn {
+  height: 36px;
+  padding: 0 13px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.otb-filters-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-filters-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.otb-search-submit {
+  position: relative;
+  height: 36px;
+  padding: 0 16px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.otb-search-submit:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.otb-pending-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffd54a;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.2);
+}
+
+/* Πτυσσόμενο ευρύχωρο Panel Φίλτρων */
+.otb-filter-panel {
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  padding: 16px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.otb-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px 18px;
+}
+
+.otb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.otb-field > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.otb-field input[type='number'],
+.otb-field input[type='date'],
+.otb-field select {
+  height: 35px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: 13.5px;
+}
+
+.otb-field input[type='number']:focus,
+.otb-field input[type='date']:focus,
+.otb-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
+.otb-date-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.otb-date-range input[type='date'] {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.otb-date-sep {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.otb-age-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.otb-side-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--panel-2, rgba(127, 127, 127, 0.14));
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.otb-side-pill.closed {
+  color: var(--text-2, var(--muted));
+}
+
+.otb-field-checks {
+  grid-column: span 1;
+}
+
+.otb-field-wide {
+  grid-column: 1 / -1;
+}
+
+.otb-field-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* «Το προφίλ μου» στην κορυφή του πάνελ φίλτρων */
+.otb-profile-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.otb-profile-row .otb-field {
+  width: 150px;
+}
+
+.otb-profile-row .otb-field-compact {
+  width: 105px;
+}
+
+.otb-profile-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+  align-self: center;
+}
+
+.otb-profile-title strong {
+  font-size: 13px;
+}
+
+.otb-profile-title span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.otb-checks-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.otb-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 35px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.otb-toggle-chip input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.otb-toggle-chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-toggle-chip.disabled {
+  opacity: 0.55;
+  cursor: help;
+}
+
+/* «· N»: πόσα τουρνουά θα έβγαιναν με το προφίλ σου */
+.otb-chip-count {
+  margin-left: -3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-toggle-chip.on .otb-chip-count {
+  color: inherit;
+}
+
+.otb-filter-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.otb-filter-panel-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Συνοπτική γραμμή ενεργών φίλτρων */
+.otb-active-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 0 18px 10px;
+}
+
+.otb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.otb-reset-link {
+  padding: 3px 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.otb-reset-link:hover {
+  color: var(--text);
+}
+
+.otb-closed-hint {
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.otb-closed-hint:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+/* Master-detail split */
+.otb-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 900px) {
+  .otb-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(220px, 40%) minmax(0, 1fr);
+  }
+}
+
+.otb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.otb-list > * {
+  flex: none;
+}
+
+.otb-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 152px;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.otb-card:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+}
+
+.otb-card.selected {
+  border-color: var(--accent);
+  background: var(--cursor);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.otb-card-badges,
+.otb-detail-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.otb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.otb-badge-country {
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.otb-badge-open {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.otb-badge-closed {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.otb-badge-tc {
+  background: var(--panel-2);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+
+.otb-badge-fide {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-badge-norms {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  border: 1px solid currentColor;
+}
+
+.otb-card .otb-card-badges {
+  padding-right: 26px;
+}
+
+.otb-badge-free {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.otb-badge-offer {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-badge-hotel,
+.otb-badge-elo {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+/* δωρεάν παροχή με λίγες θέσεις («first 5»): πιθανή, όχι βέβαιη */
+.otb-badge-limited {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+/* η σημείωση φτάνει τους 60 χαρακτήρες: κόβεται με «…», ολόκληρη στο tooltip του badge */
+.otb-badge-note {
+  font-weight: 400;
+  opacity: 0.85;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otb-badge-women {
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.otb-badge-deadline {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.otb-badge-review {
+  border: 1px dashed currentColor;
+  color: var(--warn-text);
+  font-weight: 500;
+}
+
+.otb-badge-live {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  border: 1px solid color-mix(in srgb, var(--ok-text) 35%, transparent);
+}
+
+.otb-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.otb-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.otb-card-subtitle,
+.otb-detail-subtitle {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.otb-detail-subtitle {
+  margin-top: 3px;
+}
+
+.otb-card-restr {
+  font-size: 11.5px;
+  color: var(--warn-text);
+  background: var(--warn-soft);
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.otb-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.otb-card-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.otb-card-meta svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.otb-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otb-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.otb-card-fee {
+  color: var(--text-2);
+}
+
+.otb-card-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* παράβολο «για εσένα»: δωρεάν (πράσινο) ή των ομίλων μου (accent) */
+.otb-card-fee.free strong,
+.otb-fee-free {
+  color: var(--ok-text);
+}
+
+.otb-card-fee.mine strong,
+.otb-fee-mine {
+  color: var(--accent-text);
+}
+
+.otb-fee-discount {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--ok-text);
+  cursor: help;
+}
+
+.otb-card-prize {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok-text);
+  white-space: nowrap;
+}
+
+.otb-card-prize-first {
+  font-size: 11.5px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.otb-card-prize.non-cash {
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: help;
+}
+
+/* διαμονή «Για εσένα» στην αριστερή κάρτα (μόνο όταν ισχύει δωρεάν διαμονή για το προφίλ ή έκπτωση ξενοδοχείου για όλους) */
+.otb-card-stay {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.otb-card-stay svg {
+  flex: none;
+}
+
+.otb-card-stay > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otb-card-stay.free {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+
+.otb-card-stay.limited {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.otb-card-stay.offer {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-stay-note {
+  font-weight: 400;
+  opacity: 0.9;
+}
+
+/* Δεξί panel (Detail) */
+.otb-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 22px 32px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.otb-detail > * {
+  flex: none;
+}
+
+.otb-detail-head {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+
+.otb-detail-titlerow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.otb-review-note {
+  border: 1px dashed currentColor;
+}
+
+/* Προσφορές & παροχές / Γυναικεία & ειδικά έπαθλα */
+.otb-offer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.otb-for-you {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  font-size: 13px;
+}
+
+.otb-for-you svg {
+  flex: none;
+}
+
+.otb-for-you.limited {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.otb-offer-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 7px 16px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.otb-offer-list dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.otb-offer-list dt svg {
+  color: var(--accent);
+}
+
+.otb-offer-list dd {
+  margin: 0;
+  color: var(--text);
+}
+
+.otb-offer-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.otb-offer-quote > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.otb-offer-quote blockquote {
+  margin-top: 8px;
+}
+
+.otb-detail-head h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.otb-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px 16px;
+}
+
+.otb-fact {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.otb-fact svg {
+  margin-top: 2px;
+  color: var(--accent);
+  flex: none;
+}
+
+.otb-fact strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.otb-fact span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.otb-elig-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: 12.5px;
+}
+
+.otb-elig-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.otb-skeletal-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.otb-skeletal-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.otb-links-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.otb-links-bar button {
+  font-size: 13px;
+  padding: 6px 11px;
+}
+
+.otb-links-bar button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.otb-links-bar button.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.otb-report-btn {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+/* Sections & Info Boxes */
+.otb-box {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.otb-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.otb-box-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.otb-elo-legend {
+  font-size: 12px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-weight: 600;
+}
+
+.otb-table-scroll {
+  overflow-x: auto;
+}
+
+.otb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.otb-table th,
+.otb-table td {
+  padding: 8px 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.otb-table th {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--panel-2);
+}
+
+.otb-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.otb-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-table .act {
+  text-align: right;
+}
+
+.otb-table .mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-table .muted {
+  color: var(--muted);
+}
+
+.otb-table .otb-col-titled {
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.otb-money-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.25;
+}
+
+.otb-money-orig {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.otb-row-match {
+  background: var(--cursor);
+}
+
+.otb-row-match td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.otb-prize-mine {
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+.otb-my-prizes {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12.5px;
+}
+
+.otb-my-prizes svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.otb-match-pill {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.otb-ok-mark {
+  color: var(--ok-text);
+  font-weight: 700;
+}
+
+.otb-notes-grid {
+  display: grid;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.otb-info-stack {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.otb-info-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.otb-info-line svg {
+  margin-top: 2px;
+  color: var(--accent);
+  flex: none;
+}
+
+.otb-info-line p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+/* Collapsible Quotes & Warnings */
+.otb-quotes > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  background: var(--panel-2);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.otb-quotes > summary::-webkit-details-marker {
+  display: none;
+}
+
+.otb-quotes > summary svg {
+  color: var(--warn-text);
+}
+
+.otb-quotes[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.otb-quotes-body {
+  display: grid;
+  gap: 14px;
+  padding: 14px 18px;
+}
+
+.otb-quote-block strong {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.otb-quote-block ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--warn-text);
+}
+
+.otb-quote-block blockquote,
+.otb-offer-quote blockquote {
+  margin: 0;
+  padding: 9px 12px;
+  border-left: 3px solid var(--border-strong);
+  background: var(--panel-2);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+/* Chess-Results .xlsx Scout */
+.otb-standalone-scout {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.otb-scout {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.otb-scout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.otb-scout-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.otb-scout-title svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.otb-scout-title strong {
+  display: block;
+  font-size: 13.5px;
+}
+
+.otb-scout-title span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.otb-scout-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.otb-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px 18px;
+  padding: 20px 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.otb-dropzone:hover,
+.otb-dropzone.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-inline-error {
+  margin: 10px 18px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 12.5px;
+}
+
+.otb-warn-inline {
+  color: var(--warn-text);
+  font-size: 12px;
+}
+
+.otb-scout-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 16px;
+}
+
+.otb-scout-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.otb-scout-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.otb-stat-box {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+
+.otb-stat-label {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.otb-stat-val {
+  display: block;
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-title-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.otb-pill {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.otb-pill-accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.otb-scout-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+}
+
+.otb-scout-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 12.5px;
+}
+
+.otb-scout-count {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.otb-scout-table-wrap {
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.otb-scout-table .otb-player-name {
+  font-weight: 500;
+  white-space: normal;
+}
+
+.otb-title-tag {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.otb-prep-btn {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.otb-prep-btn:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.otb-scout-more {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border-top: 1px solid var(--border);
+}
+
+/* Κενές καταστάσεις & ErrorBoundary */
+.otb-empty,
+.otb-error-boundary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex: 1;
+  padding: 36px;
+  text-align: center;
+  color: var(--text-2);
+}
+
+.otb-empty h3,
+.otb-error-card h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text);
+}
+
+.otb-empty p,
+.otb-error-card p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13px;
+}
+
+.otb-empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.otb-empty-actions button.primary,
+.otb-error-card button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.otb-error-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+
+.otb-disclaimer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--warn-text);
+  background: var(--warn-soft);
+  border-top: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  flex: none;
+}
+
+.otb-disclaimer strong {
+  font-weight: 700;
+}
+
+.otb-disclaimer svg {
+  flex: none;
+  color: var(--warn);
+}

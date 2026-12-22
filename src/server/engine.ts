@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { Worker } from 'node:worker_threads';
 import { Position } from '../core/chess.ts';
 
 export interface UciOption {
@@ -298,7 +299,7 @@ export class UciEngine {
    */
   async analyse(
     fen: string,
-    limits: { infinite?: boolean; movetime?: number; depth?: number; nodes?: number; searchMoves?: string[] },
+    limits: { infinite?: boolean; movetime?: number; depth?: number; nodes?: number },
     multipv: number,
     onUpdate: (u: AnalysisUpdate) => void,
     throttleMs = 150,
@@ -309,7 +310,6 @@ export class UciEngine {
     const gen = ++this.gen;
     await this.halt();
     const pos = Position.fromFen(fen);
-    if (limits.searchMoves?.some(u => !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u) || !pos.parseUci(u))) throw new Error('Invalid search move');
     const whiteToMove = pos.turn === 0;
     const lines = new Map<number, PvLine>();
     let hashfull = 0;
@@ -375,9 +375,6 @@ export class UciEngine {
       if (limits.depth) go += ` depth ${limits.depth}`;
       if (limits.nodes) go += ` nodes ${limits.nodes}`;
       if (go === 'go') go += ' infinite';
-    }
-    if (limits.searchMoves?.length) {
-      go += ` searchmoves ${limits.searchMoves.join(' ')}`;
     }
     this.searching = true;
     this.send(go);
@@ -519,4 +516,27 @@ export function discoverEngines(platform: NodeJS.Platform = process.platform, ro
   };
   for (const r of roots) walk(r, 2);
   return out;
+}
+
+
+// Directory scans can block on network volumes or macOS filesystem prompts.
+// Keep the HTTP event loop responsive and coalesce concurrent discovery requests.
+let engineDiscovery: Promise<string[]> | undefined;
+export async function discoverEnginesAsync(): Promise<string[]> {
+  if (!engineDiscovery) {
+    const worker = new Worker(new URL('./engineDiscoveryWorker.ts', import.meta.url));
+    worker.unref();
+    engineDiscovery = new Promise<string[]>(resolve => {
+      worker.once('message', (paths: string[]) => resolve(paths));
+      worker.once('error', () => resolve([]));
+      worker.once('exit', () => resolve([]));
+    }).finally(() => { engineDiscovery = undefined; });
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      engineDiscovery,
+      new Promise<string[]>(resolve => { timer = setTimeout(() => resolve([]), 3000); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }

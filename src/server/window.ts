@@ -69,15 +69,17 @@ export type HostMessage =
   | FileDialogRequest
   | { type: 'show-item'; path: string }
   | { type: 'set-zoom'; factor: number }
-  | ScreenSnipRequest;
+  | ScreenSnipRequest
+  | { type: 'mcp-window-open'; id: string; url: string }
+  | { type: 'mcp-window-close'; id: string };
 
 /**
  * Ό,τι κάνει ο host πέρα από παράθυρα και συνδέσμους, όπως το δηλώνει στο /api/window/host (`X-Ruru-Host-Caps`). Ένα
  * παλιότερο Electron (π.χ. της εγκατεστημένης 3.3.0) συνδεδεμένο σε νεότερο server δεν δηλώνει τίποτα: αγνοεί τα άγνωστα
  * μηνύματα, άρα ένας διάλογος μέσω αυτού θα περίμενε για πάντα. Τότε ανοίγει ο διάλογος του λειτουργικού.
  */
-export type HostCap = 'file-dialog' | 'show-item' | 'set-zoom' | 'screen-snip';
-export const HOST_CAPS: readonly HostCap[] = ['file-dialog', 'show-item', 'set-zoom', 'screen-snip'];
+export type HostCap = 'file-dialog' | 'show-item' | 'set-zoom' | 'screen-snip' | 'mcp-window';
+export const HOST_CAPS: readonly HostCap[] = ['file-dialog', 'show-item', 'set-zoom', 'screen-snip', 'mcp-window'];
 
 type WindowDelegate = (msg: HostMessage) => boolean;
 let windowDelegate: WindowDelegate | null = null;
@@ -270,6 +272,15 @@ export function setHostZoom(factor: number): boolean {
 /** Ελέγχει αν ο συνδεδεμένος Electron host υποστηρίζει τη δυνατότητα `cap`. */
 export function hasHostCap(cap: HostCap): boolean {
   return electronIpc() || (windowDelegate !== null && delegateCaps.has(cap));
+}
+
+/** Dedicated MCP renderer in the owning Electron process. Never falls back to an external browser. */
+export function sendMcpWindow(msg: Extract<HostMessage, {type:'mcp-window-open'|'mcp-window-close'}>): boolean {
+  if (electronIpc()) {
+    process.send!(msg);
+    return true;
+  }
+  return Boolean(delegateCaps.has('mcp-window') && windowDelegate?.(msg));
 }
 
 /** Ανοίγει το `url` σε δικό του παράθυρο (χωρίς γραμμή διεύθυνσης), προαιρετικά σε θέση `pos` ή μεγιστοποιημένο. */

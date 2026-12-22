@@ -146,10 +146,15 @@ function chesscomGet<T>(url: string, ttl: number, trim: (d: unknown) => T): Prom
     if (again) return again.data;
     if (Date.now() < ccBackoff) throw new HttpError(429, 'rate');
     let res: Response;
+    const request = () => fetch(CHESSCOM + url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(ttl > 0 ? 15000 : 60000) });
     try {
-      res = await fetch(CHESSCOM + url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
-    } catch {
-      throw new HttpError(502, 'net');
+      res = await request();
+    } catch (error) {
+      // An interrupted archive GET is safe to retry once. Keep the retry in
+      // the same serial provider queue and leave HTTP rate-limit handling intact.
+      if (ttl > 0 || !(error instanceof TypeError || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')))) throw new HttpError(502, 'net');
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      try { res = await request(); } catch { throw new HttpError(502, 'net'); }
     }
     if (res.status === 429) {
       ccBackoff = Date.now() + 60_000;
@@ -203,6 +208,8 @@ export async function lichessStream(url: string, signal: AbortSignal, onLine: (l
 export const lichessCached = <T = unknown>(url: string) => lichessGet<T>(url, 10 * 60_000);
 
 /** Για «Οι παρτίδες μου»: από την ίδια ουρά, χωρίς cache. */
+export const lichessSyncPgn = (url:string) => lichessGet<string>(url,0,true);
+export const lichessSyncJson = <T = unknown>(url: string) => lichessGet<T>(url,0);
 export const lichessNdjson = (url: string) => lichessGet<string>(url, 0, 'application/x-ndjson');
 
 /** Lichess-Studie oder einzelnes Kapitel anhand der ID sicher in einen API-Pfad umsetzen. */

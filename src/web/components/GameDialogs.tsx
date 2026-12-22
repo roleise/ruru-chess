@@ -546,13 +546,6 @@ export function mainlineUci(ctrl: GameController): string[] {
 // Παιχνίδι εναντίον μηχανής
 
 export interface PlaySettings {
-  engineId?: string;
-  elo?: number;
-  manualBoth?: boolean;
-  engineBoth?: boolean;
-  sessionNonce?: string;
-  mcpScope?: string;
-  engineSides?: { white?: {engineId:string;level:number;elo?:number;useBook?:boolean;useTablebases?:boolean;resigns?:boolean}; black?: {engineId:string;level:number;elo?:number;useBook?:boolean;useTablebases?:boolean;resigns?:boolean} };
   color: 'white' | 'black';
   level: number;
   movetime: number;

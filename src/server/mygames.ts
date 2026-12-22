@@ -31,7 +31,7 @@ const SOURCES = ['lichess', 'chesscom'] as const;
 export type SourceName = (typeof SOURCES)[number];
 
 /** One fetched page of PGNs and the cursor reached so sync can resume if interrupted. */
-type Page = (pgn: string[], last: number) => void;
+type Page = (pgn: string[], last: number, pending?:boolean) => void;
 
 export interface MyGames {
   lichess?: string;
@@ -47,6 +47,7 @@ interface Source {
   prevLast?: number;
   /** True while a history import pass is active so already-imported games are skipped. */
   history?: boolean;
+  pending?: boolean;
 }
 
 interface State {
@@ -58,7 +59,7 @@ interface State {
   added?: number;
   total?: number;
   error?: string | null;
-  sourceStatus?: Partial<Record<SourceName,{at:number;added:number;error:string|null}>>;
+  sourceStatus?: Partial<Record<SourceName,{user?:string;at:number;added:number;error:string|null}>>;
 }
 
 // Η ρύθμιση, καθαρή (null: κλειστή).
@@ -104,7 +105,8 @@ export function historySinceMs(months: number | null | undefined, now = Date.now
 
 // Lichess: οι παρτίδες από το `since` (createdAt), μόνο κλασικές ταχύτητες, με ρολόγια και άνοιγμα.
 /** Lichess: games since `since` (createdAt), standard time controls only, with clocks and opening, page by page. */
-export async function fromLichess(user: string, since: number, page: Page, shouldStop?: () => boolean, fetchText: (url:string)=>Promise<string> = lichessNdjson): Promise<void> {
+export async function fromLichess(user: string, since: number, page: Page, shouldStop?: () => boolean, fetchText: (url:string)=>Promise<string> = lichessNdjson, perfs?:string[]): Promise<void> {
+  let pendingSince:number|undefined;
   for (;;) {
     if (shouldStop?.()) return;
     const q = new URLSearchParams({
@@ -114,7 +116,9 @@ export async function fromLichess(user: string, since: number, page: Page, shoul
       clocks: 'true',
       opening: 'true',
       sort: 'dateAsc',
-      perfType: 'ultraBullet,bullet,blitz,rapid,classical,correspondence',
+      ongoing: 'true',
+      finished: 'true',
+      perfType: perfs?.length?perfs.join(','):'ultraBullet,bullet,blitz,rapid,classical,correspondence',
     });
     const text = await fetchText(`/api/games/user/${encodeURIComponent(user)}?${q}`);
     const pgn: string[] = [];
@@ -123,13 +127,19 @@ export async function fromLichess(user: string, since: number, page: Page, shoul
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       n++;
-      let g: { createdAt?: number; variant?: string; pgn?: string };
+      let g: { createdAt?: number; variant?: string; status?:string; pgn?: string };
       try { g = JSON.parse(line) as typeof g; } catch { throw new Error('Invalid Lichess response'); }
-      if (!g || typeof g.createdAt !== 'number' || !Number.isFinite(g.createdAt) || typeof g.variant !== 'string' || (g.variant === 'standard' && (typeof g.pgn !== 'string' || !g.pgn.trim()))) throw new Error('Incomplete Lichess game');
+      if (!g || typeof g.createdAt !== 'number' || !Number.isFinite(g.createdAt) || typeof g.variant !== 'string') throw new Error('Incomplete Lichess game');
       last = Math.max(last, g.createdAt);
-      if (g.variant === 'standard') pgn.push(g.pgn!.trim());
+      if(g.variant!=='standard'&&g.variant!=='fromPosition')continue;
+      if(g.status==='created'||g.status==='started'){
+        pendingSince=Math.min(pendingSince??g.createdAt-1,g.createdAt-1);
+        continue;
+      }
+      if(typeof g.pgn!=='string'||!g.pgn.trim())throw new Error('Incomplete Lichess game');
+      pgn.push(g.pgn.trim());
     }
-    page(pgn, last);
+    page(pgn,Math.min(last,pendingSince??last),pendingSince!==undefined);
     if (shouldStop?.() || n < LICHESS_PAGE || last === since) return;
     since = last;
   }
@@ -154,7 +164,7 @@ export function chesscomMonths(archives: string[], since: number): string[] {
  * Chess.com: games finished after `since`, one monthly archive at a time.
  * For recent syncs checks the current (and previous) month; for older syncs uses the player's archive list.
  */
-export async function fromChesscom(user: string, since: number, page: Page, shouldStop?: () => boolean, fetchJson: <T>(url:string)=>Promise<T|null> = chesscomJson): Promise<void> {
+export async function fromChesscom(user: string, since: number, page: Page, shouldStop?: () => boolean, fetchJson: <T>(url:string)=>Promise<T|null> = chesscomJson, classes?:string[]): Promise<void> {
   if (shouldStop?.()) return;
   const u = user.toLowerCase();
   const now = new Date();
@@ -166,13 +176,20 @@ export async function fromChesscom(user: string, since: number, page: Page, shou
   let last = since;
   for (const m of months) {
     if (shouldStop?.()) return;
-    const d = await fetchJson<{ games?: Array<{ end_time?: number; rules?: string; pgn?: string }> }>(`/player/${u}/games/${m}`);
+    const d = await fetchJson<{ games?: Array<{ end_time?: number; rules?: string; pgn?: string; time_class?:string }> }>(`/player/${u}/games/${m}`);
+    if (!d) {
+      // A recent month can legitimately have no archive. Confirm that using the
+      // account's archive list before treating the response as empty.
+      const available = await fetchJson<{archives?:string[]}>(`/player/${u}/games/archives`);
+      if (available && Array.isArray(available.archives) && available.archives.every(a=>typeof a==='string') &&
+          !chesscomMonths(available.archives, since).includes(m)) continue;
+    }
     if (!d || !Array.isArray(d.games) || d.games.some(g => !g || typeof g.end_time !== 'number' || !Number.isFinite(g.end_time) || typeof g.rules !== 'string' || (g.rules === 'chess' && (typeof g.pgn !== 'string' || !g.pgn.trim())))) throw new Error('Invalid Chess.com games response');
     const games = d.games.filter((g) => Number(g.end_time) * 1000 > since).sort((a, b) => Number(a.end_time) - Number(b.end_time));
     const pgn: string[] = [];
     for (const g of games) {
       last = Math.max(last, Number(g.end_time) * 1000);
-      if (g.rules === 'chess' && typeof g.pgn === 'string' && g.pgn.trim()) pgn.push(g.pgn.trim());
+      if (g.rules === 'chess' && typeof g.pgn === 'string' && g.pgn.trim() && (!classes?.length||classes.includes(g.time_class??''))) pgn.push(g.pgn.trim());
     }
     page(pgn, last);
   }
@@ -220,6 +237,25 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
   const pollMs = opts.pollMs ?? 15_000;
   let running: Promise<number> | null = null;
   let activeSource: SourceName | null = null;
+  const plannedSources=new Set<SourceName>();
+  const queuedSources=new Map<SourceName,string>();
+  let queueTimer:ReturnType<typeof setTimeout>|undefined;
+  let activeProgress={games:0,written:0};
+  const sourceKey=(source:SourceName,user:string)=>`${source}:${user.toLowerCase()}`;
+  const clearQueue=()=>{queuedSources.clear();if(queueTimer)clearTimeout(queueTimer);queueTimer=undefined;};
+  function drainQueue(){
+    if(queueTimer){clearTimeout(queueTimer);queueTimer=undefined;}
+    if(running||!queuedSources.size)return;
+    if(lib.myGamesRemoving||!lib.entries.some(e=>e.kind==='mygames')){clearQueue();return;}
+    const cfg=myGamesOf(lib.settings.myGames);
+    for(const [source,user] of queuedSources)if(cfg?.[source]?.toLowerCase()!==user.toLowerCase())queuedSources.delete(source);
+    if(!queuedSources.size)return;
+    const seconds=syncCooldownSec(lastStart,Date.now());
+    if(seconds){queueTimer=setTimeout(drainQueue,seconds*1000);queueTimer.unref();return;}
+    const source=queuedSources.keys().next().value as SourceName;
+    queuedSources.delete(source);void run(source).catch(()=>{});
+  }
+
   let importingHistory = false;
   let stopRequested = false;
   let lastCfg = '';
@@ -257,6 +293,7 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
       if (only && src !== only) continue;
       const user = cfg[src as SourceName];
       if (!user) continue;
+      activeSource=src;activeProgress={games:0,written:0};
       const addedBefore=added;let sourceError:string|null=null;
       const old = st[src];
       const cur: Source = old && old.user.toLowerCase() === user.toLowerCase() ? old : { user, last: Date.now() - FIRST };
@@ -273,9 +310,9 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
       try {
         // History import walks through games that may already be in My Games: skip those by URL
         let known: Set<string> | null = null;
-        if (cur.history) known = lib.handle(target.id).db.gameUrls();
+        if (cur.history||cur.pending) known = lib.handle(target.id).db.gameUrls();
         const isHistory = Boolean(cur.history);
-        const page: Page = (pgn, last) => {
+        const page: Page = (pgn, last, pending) => {
           const fresh = !known
             ? pgn
             : pgn.filter((p) => {
@@ -285,8 +322,10 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
                 known!.add(u);
                 return true;
               });
-          if (fresh.length) added += addPgn(target.id, fresh.join('\n\n'));
+          activeProgress.games+=pgn.length;
+          if (fresh.length) {const inserted=addPgn(target.id, fresh.join('\n\n'));added+=inserted;activeProgress.written+=inserted;}
           cur.last = last;
+          if(src==='lichess'){if(pending)cur.pending=true;else delete cur.pending;}
           st[src] = cur;
           st.added = added;
           writeState(st, stateFile);
@@ -306,7 +345,9 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
         }
       }
       st[src] = cur;
-      st.sourceStatus={...st.sourceStatus,[src]:{at:Date.now(),added:added-addedBefore,error:sourceError}};
+      st.sourceStatus={...st.sourceStatus,[src]:{user,at:Date.now(),added:added-addedBefore,error:sourceError}};
+      writeState(st,stateFile);
+      plannedSources.delete(src);
     }
     st.at = Date.now();
     st.added = added;
@@ -329,14 +370,16 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
         return Promise.resolve(0);
       }
       lastStart = Date.now();
+      plannedSources.clear();for(const source of SOURCES)if(cfg[source]&&(!only||only===source)){plannedSources.add(source);if(queuedSources.get(source)?.toLowerCase()===cfg[source]?.toLowerCase())queuedSources.delete(source);}
       activeSource=only??null;
       lastCfg = JSON.stringify(cfg);
       running = sync(only).finally(() => {
         running = null;
-        activeSource=null;
+        activeSource=null;plannedSources.clear();activeProgress={games:0,written:0};
         importingHistory = false;
         stopRequested = false;
         r.broadcast('mygamesStatus', status());
+        drainQueue();
       });
       r.broadcast('mygamesStatus', status());
     }
@@ -345,11 +388,13 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
 
   // Πριν αφαιρεθεί η βάση, δεν αφήνουμε ενεργή εργασία να ξαναγράψει τα δεδομένα.
   lib.stopMyGamesSync = async () => {
+    clearQueue();
     if (!running) return;
     stopRequested = true;
     await running.catch(() => {});
   };
   lib.resetMyGamesSync = () => {
+    clearQueue();
     fs.rmSync(stateFile, { force: true });
     lastStart = 0;
     lastCfg = '';
@@ -360,7 +405,8 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
   const prevOnSettings = lib.onSettingsChange;
   lib.onSettingsChange = (s) => {
     prevOnSettings?.(s);
-    if (!myGamesOf(s.myGames) || !lib.entries.some((e) => e.kind === 'mygames')) lastStart = 0;
+    if (!myGamesOf(s.myGames) || !lib.entries.some((e) => e.kind === 'mygames')) {lastStart = 0;clearQueue();}
+    else if(!running)drainQueue();
     r.broadcast('mygamesStatus', status());
   };
 
@@ -414,6 +460,7 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
   });
   // Stops an active history import cleanly between pages/months while keeping games already imported
   r.post('/api/mygames/stop', () => {
+    clearQueue();
     if (running) {
       stopRequested = true;
       r.broadcast('mygamesStatus', status());
@@ -423,11 +470,45 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
   return {
     status,
     sources: () => ({records:readState(stateFile).sourceStatus??{},running:Boolean(running),activeSource,autoSync:pollMs>0}),
+    listMcpSources() {
+      const config = myGamesOf(lib.settings.myGames);
+      if (!config) return [];
+      const target = lib.entries.find(e => e.kind === 'mygames');
+      const records = readState(stateFile).sourceStatus ?? {};
+      return SOURCES.filter(source => config[source]).slice().sort().map(source => {
+        const user=config[source]!;
+        const previous = records[source];
+        const record = previous?.user?.toLowerCase()===user.toLowerCase() ? previous : undefined;
+        const active=Boolean(running)&&activeSource===source;
+        const queued=queuedSources.get(source)?.toLowerCase()===user.toLowerCase()||plannedSources.has(source)&&!active;
+        return {
+          key:sourceKey(source,user),kind:source,id:user,targetDatabaseId:target?.id??null,
+          targetAvailable:Boolean(target),autoSync:pollMs>0,
+          state:active?'running':queued?'queued':'idle',
+          lastCheckedAt:record?.at?new Date(record.at).toISOString():null,
+          lastAddedCount:record?.added??null,lastUpdatedCount:record?0:null,lastMissingCount:record?0:null,lastError:record?.error??null,
+          ...(active?{progress:{...activeProgress}}:{}),
+        };
+      });
+    },
+    requestMcpSync(key:string) {
+      const cfg=myGamesOf(lib.settings.myGames);
+      const source=SOURCES.find(src=>cfg?.[src]&&(key.toLowerCase()===sourceKey(src,cfg[src]!)||key===`ruru:${src}`));
+      if(!source||!cfg?.[source])throw new Error('Unknown sync source');
+      if(lib.myGamesRemoving||!lib.entries.some(e=>e.kind==='mygames')||!lib.addPgn)throw new Error('Target database unavailable');
+      const user=cfg[source]!,record=readState(stateFile).sourceStatus?.[source];
+      const lastCheckedAt=record?.user?.toLowerCase()===user.toLowerCase()&&record.at?new Date(record.at).toISOString():null;
+      const reply={key:sourceKey(source,user),lastCheckedAt};
+      if(activeSource===source||plannedSources.has(source)||queuedSources.get(source)?.toLowerCase()===user.toLowerCase())return {...reply,status:'joined'};
+      if(running||syncCooldownSec(lastStart,Date.now())){queuedSources.set(source,user);drainQueue();return {...reply,status:'queued'};}
+      void run(source).catch(()=>{});return {...reply,status:'started'};
+    },
     startSource(source: SourceName): void {
       const cfg=myGamesOf(lib.settings.myGames);
       if(!cfg?.[source]) throw new Error('Unknown sync source');
       if(running) throw new Error('Synchronization already running');
-      if(!lib.entries.some(e=>e.kind==='mygames')) throw new Error('Target database unavailable');
+      if(lib.myGamesRemoving||!lib.entries.some(e=>e.kind==='mygames')||!lib.addPgn) throw new Error('Target database unavailable');
+      if(syncCooldownSec(lastStart,Date.now())) throw new Error('Synchronization is cooling down; try again in one minute');
       void run(source).catch(()=>{});
     },
   };

@@ -23,8 +23,6 @@ import { writeGame } from '../../core/pgn.ts';
 import { rememberStudy, type StudyRecord } from '../study.ts';
 import { MENU_NAGS, NAG_GROUPS, NAG_NAMES, isNagTextPrefix, nagGroup, nagSymbol, qualityNag, sameNag, textToNag } from '../../core/nag.ts';
 import { api, type PvLine } from '../api.ts';
-import { useMcpTest } from '../mcpTest.ts';
-import { likelyEngineLoss } from '../../../mcp/outcome-policy.ts';
 import { L, LT } from '../i18n.ts';
 import { reviewReason } from '../reviewReason.ts';
 import { controllerFor, dropController, GameController, useController, useMoveSounds } from '../gameModel.ts';
@@ -82,7 +80,7 @@ type Practice = {
 };
 
 /** Ρολόι στο παιχνίδι με μηχανή (ms): ο χρόνος της πλευράς που παίζει στο `node` τρέχει από το `since`. */
-type Clock = { w: number; b: number; inc: number; wInc?: number; bInc?: number; since: number; node: GameNode };
+type Clock = { w: number; b: number; inc: number; since: number; node: GameNode };
 
 const turnOf = (n: GameNode): 'w' | 'b' => (n.fen.split(' ')[1] === 'b' ? 'b' : 'w');
 
@@ -583,7 +581,7 @@ export function BoardWindow({
   const physicalBlocked = ctrl.locked || Boolean(liveState) || Boolean(training) || Boolean(dialog);
   const boardOwner = usePhysicalBoard({
     active: active && loaded && !physicalBlocked, fen, contextKey: String(ctrl.version),
-    canMove: !physicalBlocked && (!play || (!play.thinking && !play.engineBoth && (play.manualBoth || (pos.turn === 0 ? 'white' : 'black') === play.color))),
+    canMove: !physicalBlocked && (!play || (!play.thinking && (pos.turn === 0 ? 'white' : 'black') === play.color)),
     takebackFen: '', takebackFens: !physicalBlocked && !play ? physicalAncestors : [],
     onMove: (uci) => {
       const move = pos.parseUci(uci);
@@ -769,40 +767,23 @@ export function BoardWindow({
 
   // μηχανή αντίπαλος
   useEffect(() => {
-    if (!play || play.thinking || play.manualBoth) return;
-    const side=pos.turn===0?'white':'black';
-    const engineTurn = Boolean(play.engineBoth) || side !== play.color;
+    if (!play || play.thinking) return;
+    const engineTurn = (pos.turn === 0 ? 'white' : 'black') !== play.color;
     if (!engineTurn || pos.status() !== 'ongoing') return;
     setPlay({ ...play, thinking: true });
     // με ρολόι: απλή διαχείριση χρόνου από το υπόλοιπο της μηχανής
     const c = clockRef.current;
     const left = c ? c[pos.turn === 0 ? 'w' : 'b'] : 0;
-    const increment=c?(side==='white'?(c.wInc??c.inc):(c.bInc??c.inc)):0;
-    const movetime = c ? Math.round(Math.max(100, Math.min(left * 0.3, left / 25 + increment * 0.8))) : play.movetime;
-    const chosen=play.engineSides?.[side],nonce=play.sessionNonce;
-    const chooseMove = async (): Promise<{bestmove?:string;line?:PvLine|null}> => {
-      if(chosen?.useBook && nonce){
-        const book=await api.get<{moves:Array<{uci:string;weight:number}>}>(`/api/mcp-test/book?fen=${encodeURIComponent(fen)}`);
-        if(!playRef.current||playRef.current.sessionNonce!==nonce||ctrl.node.fen!==fen)return {};
-        const legal=book.moves.filter(x=>x.weight>0 && Position.fromFen(fen).parseUci(x.uci));
-        if(legal.length){const total=legal.reduce((sum,x)=>sum+x.weight,0);let pick=Math.random()*total;for(const x of legal){pick-=x.weight;if(pick<0)return {bestmove:x.uci};}return {bestmove:legal[legal.length-1].uci};}
-      }
-      const line=nonce?ctrl.game.pathTo(ctrl.node):[];
-      const history=nonce && line.every(n=>n.parent && !(n.move & F_NULL))?{startFen:ctrl.game.startFen,moves:line.map(n=>Position.fromFen(n.parent!.fen).moveToUci(n.move))}:{};
-      return api.post<{bestmove?:string;line?:PvLine|null}>('/api/engine/move', { fen, movetime:nonce?Math.min(movetime,play.movetime):movetime, skill: chosen?.level??play.level, engineId: chosen?.engineId??play.engineId, elo: chosen?.elo??play.elo,mcpScope:play.mcpScope,mcpTablebases:chosen?.useTablebases,...history });
-    };
-    void chooseMove()
+    const movetime = c ? Math.round(Math.max(100, Math.min(left * 0.3, left / 25 + c.inc * 0.8))) : play.movetime;
+    api
+      .post<{ bestmove?: string }>('/api/engine/move', { fen, movetime, skill: play.level })
       .then((r) => {
-        const current=playRef.current;if(!current||current.sessionNonce!==nonce||ctrl.node.fen!==fen)return;
-        if(nonce&&!current.engineBoth&&chosen?.resigns&&chosen.useTablebases&&likelyEngineLoss(r.line,side)){
-          ctrl.setHeaders({...ctrl.game.headers,Result:side==='white'?'0-1':'1-0'});playRef.current=null;setPlay(null);return;
-        }
         const m = r.bestmove ? Position.fromFen(fen).parseUci(r.bestmove) : 0;
-        // Do not apply a late result after pause, stop, or a new game.
-        if (m && ctrl.node.fen === fen && playRef.current && playRef.current.sessionNonce===nonce) ctrl.play(m, { replaceMainline: true });
+        // όχι αν το παιχνίδι τελείωσε στο μεταξύ (π.χ. έπεσε η σημαία)
+        if (m && ctrl.node.fen === fen && playRef.current) ctrl.play(m, { replaceMainline: true });
       })
-      .catch((e)=>{if(playRef.current?.sessionNonce===nonce)reportError(e);})
-      .finally(() => setPlay((p) => p && p.sessionNonce===nonce ? { ...p, thinking: false } : p));
+      .catch(reportError)
+      .finally(() => setPlay((p) => p && { ...p, thinking: false }));
   }, [play, pos, fen, ctrl]);
 
   // ρολόι: σε κάθε κίνηση σταματά ο χρόνος αυτού που έπαιξε (+ προσαύξηση) και γράφεται [%clk]
@@ -813,7 +794,7 @@ export function BoardWindow({
     while (p && p !== clock.node) p = p.parent;
     if (!p) return;
     const side = turnOf(clock.node);
-    const left = clock[side] - (Date.now() - clock.since) + (side==='w'?(clock.wInc??clock.inc):(clock.bInc??clock.inc));
+    const left = clock[side] - (Date.now() - clock.since) + clock.inc;
     node.clock = fmtClock(left, true);
     setClock({ ...clock, [side]: left, since: Date.now(), node });
   }, [node, play, clock]);
@@ -1126,10 +1107,6 @@ export function BoardWindow({
   // συνέχειες· ↑ ↓ για επιλογή, Enter / → για συνέχεια, Esc / ← για ακύρωση
 
   const [varPick, setVarPick] = useState<{ node: GameNode; index: number } | null>(null);
-  useMcpTest(ctrl, tab.id, active, loaded, source, { dialog: Boolean(dialog || varPick || ruru), playing: Boolean(play || tab.mode === 'play'), training: Boolean(training || practice || shareHideMoves), live: Boolean(tab.live || live.state || remoteLive), shared: Boolean(share), analysis: Boolean(fa.job), playColor:play?.engineBoth?'none':play?.manualBoth?'both':play?.color??null, thinking:Boolean(play?.thinking) }, setSource, {
-    start: (cfg, resume) => {const old=clockRef.current;setClock(resume&&old?{...old,since:Date.now()}:cfg.clock?{w:cfg.clock.whiteBase*1000,b:cfg.clock.blackBase*1000,inc:cfg.clock.inc*1000,wInc:cfg.clock.whiteInc*1000,bInc:cfg.clock.blackInc*1000,since:Date.now(),node:ctrl.node}:null);setPlay({color:cfg.manual==='both'||cfg.manual==='none'?'white':cfg.manual,manualBoth:cfg.manual==='both',engineBoth:cfg.manual==='none',engineSides:{white:cfg.whiteEngine,black:cfg.blackEngine},sessionNonce:crypto.randomUUID(),mcpScope:cfg.scope,level:cfg.level,movetime:cfg.movetime,clock:cfg.clock,engineId:cfg.engineId||undefined,elo:cfg.elo,thinking:false});},
-    stop: () => {const c=clockRef.current;if(c){const side=turnOf(c.node);setClock({...c,[side]:Math.max(0,remaining(c,side)),since:Date.now()});}playRef.current=null;setPlay(null);},
-  });
   const goForward = () => {
     if (shareHideMoves) return;
     if (ui.variationDialog !== false && ctrl.node.children.length > 1) setVarPick({ node: ctrl.node, index: 0 });
@@ -1381,7 +1358,7 @@ export function BoardWindow({
           : 'black'
         : 'none'
       : play
-        ? (play.engineBoth ? 'none' : play.manualBoth ? 'both' : play.color)
+        ? play.color
         : training
           ? pos.turn === 0
             ? 'white'

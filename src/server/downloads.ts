@@ -269,12 +269,12 @@ export function registerDownloads(r: Router, lib: Library): void {
   // Από 11/2026 η Lumbra's Gigabase κατεβαίνει μόνο από browser (σύντομος έλεγχος proof-of-work στη σελίδα της,
   // που δεν τον παρακάμπτουμε). Ο χρήστης κατεβάζει το αρχείο από τη σελίδα· εδώ το βρίσκουμε στις Λήψεις.
   const LOCAL_RX = /lumbra.*\.(7z|zip|pgn)$/i;
-  const localFiles = () => {
+  const scanLocalFiles = async () => {
     const out: Array<{ path: string; name: string; size: number; mtime: number; db: string | null; busy: boolean }> = [];
     for (const d of [path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'OneDrive', 'Downloads')]) {
       let names: string[] = [];
       try {
-        names = fs.readdirSync(d);
+        names = await fs.promises.readdir(d);
       } catch {
         continue;
       }
@@ -282,7 +282,7 @@ export function registerDownloads(r: Router, lib: Library): void {
         if (!LOCAL_RX.test(name)) continue;
         const p = path.join(d, name);
         try {
-          const st = fs.statSync(p);
+          const st = await fs.promises.stat(p);
           if (!st.isFile()) continue;
           const e = lib.entries.find((x) => x.source && path.resolve(x.source.path).toLowerCase() === p.toLowerCase());
           out.push({ path: p, name, size: st.size, mtime: st.mtimeMs, db: e?.id ?? null, busy: Boolean(e && lib.busy(e.id)) });
@@ -293,9 +293,24 @@ export function registerDownloads(r: Router, lib: Library): void {
     }
     return out.sort((a, b) => b.mtime - a.mtime);
   };
-  r.get('/api/reference/local', () => ({ files: localFiles() }));
+  let localScan: ReturnType<typeof scanLocalFiles> | undefined;
+  let lastLocalFiles: Awaited<ReturnType<typeof scanLocalFiles>> = [];
+  const localFiles = async () => {
+    if (!localScan) {
+      localScan = scanLocalFiles().then(files => { lastLocalFiles = files; return files; })
+        .finally(() => { localScan = undefined; });
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        localScan,
+        new Promise<typeof lastLocalFiles>(resolve => { timer = setTimeout(() => resolve(lastLocalFiles), 3000); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  };
+  r.get('/api/reference/local', async () => ({ files: await localFiles() }));
   r.post('/api/reference/import', async (req) => {
-    const f = localFiles().find((x) => x.path === String(req.body?.path ?? ''));
+    const f = (await localFiles()).find((x) => x.path === String(req.body?.path ?? ''));
     if (!f) throw new HttpError(404, 'Δεν βρέθηκε το αρχείο στις Λήψεις');
     if (!/\.pgn$/i.test(f.name) && !(await goodArchive(f.path))) throw new HttpError(422, `Το «${f.name}» δεν ανοίγει (η λήψη έμεινε μισή;) — κατέβασέ το ξανά από τη σελίδα.`);
     const { entry } = lib.openFile(f.path);

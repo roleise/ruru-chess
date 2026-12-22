@@ -4,6 +4,7 @@
  * κρατά, «Αποθήκευση» τις κρατά. Αν το παράθυρο κλείσει χωρίς αποθήκευση, όλα γυρίζουν πίσω.
  * Οι μηχανές αλλάζουν αμέσως (προσθήκη, αφαίρεση, προεπιλογή).
  */
+import { McpSettings } from '../components/McpSettings.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { AppWindow, Check, Cpu, Globe, Info, LayoutGrid, Palette, Plus, RefreshCw, Trash2, Type, Volume2 } from 'lucide-react';
 import { START_FEN } from '../../core/chess.ts';
@@ -17,6 +18,7 @@ import { StockfishInstall } from '../components/StockfishInstall.tsx';
 import { Lc0Install } from '../components/Lc0Install.tsx';
 import { AboutSection, useAppInfo } from '../components/About.tsx';
 import { MyGamesSetting } from '../components/MyGamesSetting.tsx';
+import { SyncSourcesSetting } from '../components/SyncSourcesSetting.tsx';
 import { previewSound, soundThemeName, soundThemeNote } from '../components/SoundControl.tsx';
 import { CUSTOM_SLOTS, SOUND_THEMES, playSound, soundConfig, type CustomSlot, type SoundConfig } from '../sounds.ts';
 import { boardFrameOf, snowOf, themeOf } from '../themes.ts';
@@ -52,6 +54,7 @@ const SETTINGS_CATS = [
   { id: 'set-sound', el: 'Ήχος', en: 'Sound', Icon: Volume2 },
   { id: 'set-online', el: 'Βάσεις & Online', en: 'Databases & Online', Icon: Globe },
   { id: 'set-engines', el: 'Μηχανές (UCI)', en: 'Engines (UCI)', Icon: Cpu },
+  { id: 'set-mcp', el: 'MCP Server', en: 'MCP Server', Icon: Globe },
   { id: 'set-system', el: 'Ενημερώσεις & Σύστημα', en: 'Updates & System', Icon: RefreshCw },
   { id: 'set-about', el: 'Σχετικά', en: 'About', Icon: Info },
 ] as const;
@@ -520,6 +523,7 @@ export function SettingsWindow() {
                 <span>{L('Ζωντανά: παρτίδες από το Lichess (όσο είναι ανοιχτό, ρωτά το Lichess και για μεγάλα τουρνουά σε εξέλιξη)', 'Watch Live: games from Lichess (while on, it also asks Lichess about big tournaments in progress)')}</span>
               </label>
               <MyGamesSetting value={draft.myGames} saved={saved.myGames} onChange={(v) => set({ myGames: v })} />
+              <SyncSourcesSetting language={draft.language ?? "en"} />
             </div>
           </section>
 
@@ -598,6 +602,7 @@ export function SettingsWindow() {
             </p>
           </section>
 
+          <McpSettings language={draft.language ?? "en"} />
           <section id="set-system">
             <h2>
               <RefreshCw size={17} aria-hidden /> {L('Ενημερώσεις & Σύστημα', 'Updates & System')}

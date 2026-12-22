@@ -9,7 +9,6 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { RESULT_TEXT, formatPgnDate, nameWords, parseElo, parsePgnDate, parseResult, searchKey } from '../text.ts';
 import { packJson, unpackJson } from './pack.ts';
 import { SPEED_ALL, eventNameSpeed, eventSpeed, nameDecides } from './speed.ts';
@@ -374,13 +373,11 @@ export class GameDatabase {
   growing: { count: number; maxId: number } | null = null;
 
   /** `format`: μόνο για νέο αρχείο (π.χ. 1 στα τεστ, για βάση όπως της 2.2.0). */
-  constructor(file: string, opts: { create?: boolean; reader?: boolean; immutable?: boolean; format?: number } = {}) {
+  constructor(file: string, opts: { create?: boolean; reader?: boolean; format?: number } = {}) {
     if (!opts.create && !fs.existsSync(file)) throw new Error(`Δεν βρέθηκε η βάση ${file}`);
     this.file = file;
     this.reader = Boolean(opts.reader);
-    if (opts.immutable && !this.reader) throw new Error('Immutable access requires a reader');
-    const source=opts.immutable ? `${pathToFileURL(file).href}?immutable=1` : file;
-    this.db = new DatabaseSync(source, { readOnly: this.reader });
+    this.db = new DatabaseSync(file, { readOnly: this.reader });
     // αναμονή αντί για «database is locked» όταν ανοίγουν πολλές συνδέσεις μαζί (workers)
     this.db.exec('PRAGMA busy_timeout=10000;');
     // πριν από το σχήμα: σε βάση νεότερης μορφής δεν πρέπει να φτιαχτούν ούτε πίνακες
@@ -442,6 +439,16 @@ export class GameDatabase {
       if (link) out.add(link);
     }
     return out;
+  }
+
+  /** Index only source-owned records by their stable provider game identifier. */
+  syncGameTags(source:string):Map<string,{id:number;fingerprint:string;missing:boolean}> {
+    const result=new Map<string,{id:number;fingerprint:string;missing:boolean}>();
+    for(const row of this.db.prepare(`SELECT id, ${this.tagCol} AS tags FROM games WHERE ${this.tagCol} IS NOT NULL`).iterate() as Iterable<{id:number;tags:unknown}>){
+      const tags=this.unpackTags(row.tags);if(tags?.RuruSyncSource!==source||!tags.RuruSyncId)continue;
+      result.set(tags.RuruSyncId,{id:row.id,fingerprint:tags.RuruSyncFingerprint??'',missing:!!tags.XfccMissingSince});
+    }
+    return result;
   }
 
   private unpackTags(raw: unknown): Record<string, string> | null {
@@ -702,12 +709,11 @@ export class GameDatabase {
     return gid;
   }
 
-  replaceGame(id: number, g: NewGame, check?: () => boolean): void {
+  replaceGame(id: number, g: NewGame): void {
     this.invalidateCounts();
     const cols = this.headerColumns(g.headers, g.plies, g.flags, g.fen);
-    this.db.exec(check ? 'BEGIN IMMEDIATE' : 'BEGIN');
+    this.db.exec('BEGIN');
     try {
-      if (check && !check()) throw new Error('Database game changed since opening');
       this.prep(`UPDATE games SET white=?, black=?, welo=?, belo=?, event=?, site=?, date=?, round=?, result=?, eco=?, plies=?, annotator=?, flags=?, fen=?, ${this.tagCol}=? WHERE id=?`).run(...cols, id);
       this.prep('UPDATE moves SET data=?, comments=? WHERE id=?').run(tokensToBlob(g.tokens), g.comments ? packJson(g.comments) : null, id);
       this.db.exec('COMMIT');

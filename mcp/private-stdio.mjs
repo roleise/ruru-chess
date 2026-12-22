@@ -1,1 +1,1 @@
-import './start-session.mjs';
+await import('../private-mcp/mcp/private-stdio.mjs');

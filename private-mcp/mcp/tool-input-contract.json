@@ -1,0 +1,1090 @@
+{
+  "make_move": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "san": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      },
+      "promotion": {
+        "type": "string"
+      },
+      "variationMode": {
+        "type": "string",
+        "enum": [
+          "overwrite",
+          "variation"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "previous_move": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "next_move": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "go_to_start": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "go_to_end": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "new_game": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "start_game": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "stop_game": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "resign": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "offer_draw": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "accept_draw": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "go_to_move": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pathKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_fen": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "fen": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "fen"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "validate_fen": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "fen": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "fen"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "valid_moves": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "square": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "square"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "setup_game": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "white": {
+        "anyOf": [
+          {
+            "type": "string",
+            "const": "manual"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "engine": {
+                "type": "string",
+                "minLength": 1
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "useBook": {
+                "type": "boolean",
+                "default": true
+              },
+              "book": {
+                "type": "string",
+                "minLength": 1
+              },
+              "useTablebases": {
+                "type": "boolean"
+              },
+              "resigns": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "engine"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "black": {
+        "anyOf": [
+          {
+            "$ref": "#/properties/white/anyOf/0"
+          },
+          {
+            "$ref": "#/properties/white/anyOf/1"
+          }
+        ]
+      },
+      "timeSeconds": {
+        "type": "number",
+        "default": 300
+      },
+      "incrementSeconds": {
+        "type": "number",
+        "default": 0
+      },
+      "whiteTimeSeconds": {
+        "type": "number"
+      },
+      "whiteIncrementSeconds": {
+        "type": "number"
+      },
+      "blackTimeSeconds": {
+        "type": "number"
+      },
+      "blackIncrementSeconds": {
+        "type": "number"
+      },
+      "moveTimeSeconds": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 3600
+      },
+      "variant": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "chess960"
+        ]
+      },
+      "startPosition": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 959
+      },
+      "startMoves": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "randomColor": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "white",
+      "black"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "update_player": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "side": {
+        "type": "string",
+        "enum": [
+          "w",
+          "b"
+        ]
+      },
+      "engine": {
+        "type": "string"
+      },
+      "params": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "side"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "get_position": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "allMoves": {
+        "type": "boolean"
+      },
+      "includePgn": {
+        "type": "boolean"
+      },
+      "includeVariations": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "restart_engine": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "side": {
+        "type": "string",
+        "enum": [
+          "w",
+          "b",
+          "kibitzer"
+        ]
+      },
+      "engineKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "side"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "list_kibitzers": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "get_analysis": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_search_moves": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "moves": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "moves"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_kibitzer_options": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "side": {
+        "type": "string",
+        "enum": [
+          "kibitzer"
+        ],
+        "default": "kibitzer"
+      },
+      "engineKey": {
+        "type": "string"
+      },
+      "params": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "params"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "start_kibitzer": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "stop_kibitzer": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "add_kibitzer": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "engineKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "engineKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "remove_kibitzer": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "engineKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "engineKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_kibitzer_role": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "engineKey": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "primary"
+        ]
+      }
+    },
+    "required": [
+      "engineKey",
+      "role"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_kibitzer_enabled": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "engineKey": {
+        "type": "string"
+      },
+      "enabled": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "engineKey",
+      "enabled"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "reset_kibitzers": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "reset_kibitzer_options": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "engineKey": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "save_kibitzer_options_as_default": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "engineKey": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "play_moves": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "moves": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "mode": {
+        "type": "string",
+        "const": "sameWindow",
+        "default": "sameWindow"
+      }
+    },
+    "required": [
+      "moves"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_comment": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      },
+      "comment": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pathKey",
+      "comment"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_nags": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      },
+      "nags": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      }
+    },
+    "required": [
+      "pathKey",
+      "nags"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "delete_node": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pathKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "promote_variation": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pathKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "demote_variation": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pathKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "open_game": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "uri": {
+        "type": "string"
+      },
+      "reveal": {
+        "type": "boolean",
+        "default": true
+      }
+    },
+    "required": [
+      "uri"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "search_players": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "prefix": {
+        "type": "string"
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "side": {
+        "type": "string",
+        "enum": [
+          "white",
+          "black",
+          "both"
+        ]
+      }
+    },
+    "required": [
+      "prefix"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "search_tournaments": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "limit": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "search_games": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "player": {
+        "type": "string"
+      },
+      "color": {
+        "type": "string",
+        "enum": [
+          "white",
+          "black",
+          "any"
+        ]
+      },
+      "opponent": {
+        "type": "string"
+      },
+      "event": {
+        "type": "string"
+      },
+      "site": {
+        "type": "string"
+      },
+      "dateFrom": {
+        "type": "string"
+      },
+      "dateTo": {
+        "type": "string"
+      },
+      "eco": {
+        "type": "string"
+      },
+      "result": {
+        "type": "string",
+        "enum": [
+          "1-0",
+          "0-1",
+          "1/2-1/2",
+          "win",
+          "loss",
+          "draw"
+        ]
+      },
+      "minElo": {
+        "type": "integer"
+      },
+      "maxElo": {
+        "type": "integer"
+      },
+      "playerMinElo": {
+        "type": "integer"
+      },
+      "playerMaxElo": {
+        "type": "integer"
+      },
+      "opponentMinElo": {
+        "type": "integer"
+      },
+      "opponentMaxElo": {
+        "type": "integer"
+      },
+      "fen": {
+        "type": "string"
+      },
+      "moves": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "sort": {
+        "type": "string",
+        "enum": [
+          "date",
+          "elo",
+          "moves"
+        ]
+      },
+      "sortDirection": {
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      },
+      "filterSet": {
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "savedFilter": {
+        "type": "string"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "get_games": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "get_filter": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_mode": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "library",
+          "annotation",
+          "play"
+        ]
+      }
+    },
+    "required": [
+      "mode"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "switch_database": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "dbId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "dbId"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "save_game": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "dbId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "get_database_info": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "dbId": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "copy_games": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "dbId": {
+        "type": "string"
+      },
+      "uris": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "dbId",
+      "uris"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "import_file": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "uri": {
+        "type": "string"
+      },
+      "dbId": {
+        "type": "string"
+      },
+      "newDatabase": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "uri"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "list_engines": {
+    "type": "object",
+    "properties": {
+      "includeOptions": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "render_diagram_svg": {
+    "type": "object",
+    "properties": {
+      "fen": {
+        "type": "string"
+      },
+      "flip": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "fen"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "list_sessions": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "list_databases": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "list_opening_books": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "create_database": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "path",
+      "title"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "list_sync_sources": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "sync_source": {
+    "type": "object",
+    "properties": {
+      "key": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "key"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  }
+}

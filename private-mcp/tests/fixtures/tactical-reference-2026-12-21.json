@@ -1,0 +1,2909 @@
+[
+  {
+    "name": "tactical",
+    "pgn": "[White \"Fixture I\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qd8 *\n\n[White \"Fixture J\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 e5 2. Nf3 Nc6 3. Ng1 Nf6 *\n\n[White \"Fixture K\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 a6 2. e5 d5 3. exd6 Qxd6 *\n\n[White \"Fixture L\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. d4 d5 2. c4 dxc4 3. e3 *\n\n[White \"Fixture M\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0\n\n[White \"Fixture N\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. e4 d5 2. exd5 Qxd5 (2... Nf6) 3. Nc3 *",
+    "cases": [
+      {
+        "name": "step zero to, recapture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes"
+                  }
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "step": 0,
+                    "value": "to"
+                  },
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "return to previous from zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                },
+                {
+                  "type": "move",
+                  "from": "f3",
+                  "to": {
+                    "step": 0,
+                    "value": "from"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture J"
+        ]
+      },
+      {
+        "name": "same source or destination zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": {
+                    "step": 0,
+                    "value": "to"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "not previous from",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                },
+                {
+                  "type": "move",
+                  "from": "f3",
+                  "to": {
+                    "not": {
+                      "step": 0,
+                      "value": "from"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "capture step ref",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes"
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "to"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture ref captured square",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes"
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "step": 0,
+                      "value": "capturedSquare"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "no mate last move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "gameEnd": {
+                "not": "checkmate"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material wins",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": "wins"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material even",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": "even"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material loses",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": "loses"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "noncapture capturedSquare positive",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "step": 0,
+                    "value": "capturedSquare"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "noncapture capturedSquare negated",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "not": {
+                      "step": 0,
+                      "value": "capturedSquare"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture step ref negated",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes"
+                  }
+                },
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes",
+                    "ref": {
+                      "not": {
+                        "step": 0,
+                        "value": "to"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "reference alternative step",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "anyOf",
+                  "moves": [
+                    {
+                      "type": "move",
+                      "from": "e2",
+                      "to": "e4"
+                    },
+                    {
+                      "type": "move",
+                      "from": "d2",
+                      "to": "d4"
+                    }
+                  ]
+                },
+                {
+                  "type": "move",
+                  "from": {
+                    "step": 0,
+                    "value": "to"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material specific range",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 1,
+                  "max": 1
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "capture material even alone",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "capture": {
+                "match": "yes",
+                "material": "even"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material wins alone",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "capture": {
+                "match": "yes",
+                "material": "wins"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "target occupied after",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "target occupied before",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "at": "before"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "origin occupied before",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "from"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "at": "before"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "origin vacant after",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "from"
+                  },
+                  "tests": [
+                    "occupied"
+                  ],
+                  "negate": true
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "e4 defended after",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "defended"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "e4 attacked after",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "attacked"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "d5 captured attacked after",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attacked"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "d5 captured defended after",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "defended"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "d5 attacked by d8",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "by": "d8"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "moved value equals 1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "compare": [
+                {
+                  "a": "moved",
+                  "op": "eq",
+                  "b": 1
+                }
+              ],
+              "from": "e2",
+              "to": "e4"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "moved value equals 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "compare": [
+                {
+                  "a": "moved",
+                  "op": "eq",
+                  "b": 100
+                }
+              ],
+              "from": "e2",
+              "to": "e4"
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "capture pawn value 1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes"
+              },
+              "compare": [
+                {
+                  "a": "captured",
+                  "op": "eq",
+                  "b": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture pawn value 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes"
+              },
+              "compare": [
+                {
+                  "a": "captured",
+                  "op": "eq",
+                  "b": 100
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "square value exceeds pawn",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d1",
+                  "tests": [
+                    "valueAbove"
+                  ],
+                  "than": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "empty d5 attacked after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d5",
+                  "tests": [
+                    "attacked"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "empty d5 defended after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d5",
+                  "tests": [
+                    "defended"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "empty f5 attacked after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "f5",
+                  "tests": [
+                    "attacked"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "empty e5 attacked after e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e5",
+                  "tests": [
+                    "attacked"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "e4 occupied on either of e4/f4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": [
+                    "e4",
+                    "f4"
+                  ],
+                  "tests": [
+                    "occupied"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "e4 occupied all e4/f4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": [
+                    "e4",
+                    "f4"
+                  ],
+                  "tests": [
+                    "occupied"
+                  ],
+                  "negate": true
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "multiple tests e4 occupied attacked",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "e4",
+                  "tests": [
+                    "occupied",
+                    "attacked"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "d5 attacked d8 type queen",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "by": "d8",
+                  "byPieces": [
+                    "q"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "d5 attacked d8 type rook",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "by": "d8",
+                  "byPieces": [
+                    "r"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pieceOn absent equals zero",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e2"
+                  },
+                  "op": "eq",
+                  "b": 0
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "captured equals zero on quiet",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": "captured",
+                  "op": "eq",
+                  "b": 0
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "value previous moved",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "compare": [
+                    {
+                      "a": "moved",
+                      "op": "eq",
+                      "b": {
+                        "step": 0,
+                        "value": "movedValue"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "friendly attacks queen d1 by king",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d1",
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "by": "e1"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "friendly attacks queen d1 by king type",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "squareTests": [
+                {
+                  "on": "d1",
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "by": "e1",
+                  "byPieces": [
+                    "k"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "king value equals 0",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 0
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value equals 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 100
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pieceOn array value equals one",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": [
+                      "e4",
+                      "f4"
+                    ]
+                  },
+                  "op": "eq",
+                  "b": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "pieceOn array queen and pawn 9",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": [
+                      "e4",
+                      "d1"
+                    ]
+                  },
+                  "op": "eq",
+                  "b": 9
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "pieceOn array queen and pawn 10",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": [
+                      "e4",
+                      "d1"
+                    ]
+                  },
+                  "op": "eq",
+                  "b": 10
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 9",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 9
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 10",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 10
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 20",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 20
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 99",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 99
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "king value 127",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 127
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 200",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 200
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "king value 255",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 255
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "first pawn second queen equals one",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": [
+                      "e4",
+                      "d1"
+                    ]
+                  },
+                  "op": "eq",
+                  "b": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "first queen second pawn equals nine",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": [
+                      "d1",
+                      "e4"
+                    ]
+                  },
+                  "op": "eq",
+                  "b": 9
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "first vacant second pawn equals one",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": [
+                      "f4",
+                      "e4"
+                    ]
+                  },
+                  "op": "eq",
+                  "b": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count one occupied of two",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "e4",
+                    "f4"
+                  ],
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count two occupied of two",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "e4",
+                    "f4"
+                  ],
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 2
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "count two before",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "e2",
+                    "d2"
+                  ],
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 2,
+                  "at": "before"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count zero occupied",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "e4",
+                    "f4"
+                  ],
+                  "tests": [
+                    "occupied"
+                  ],
+                  "min": 0
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count occupied or defended",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "e4",
+                    "f4"
+                  ],
+                  "tests": [
+                    "occupied",
+                    "defended"
+                  ],
+                  "min": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count attackedBy friendly",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "d1",
+                    "f1"
+                  ],
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "min": 2,
+                  "by": "e1"
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count value above pawn",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "d1",
+                    "e4"
+                  ],
+                  "tests": [
+                    "valueAbove"
+                  ],
+                  "min": 1,
+                  "than": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "count value above pawn two",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "counts": [
+                {
+                  "in": [
+                    "d1",
+                    "e4"
+                  ],
+                  "tests": [
+                    "valueAbove"
+                  ],
+                  "min": 2,
+                  "than": 1
+                }
+              ]
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "any last move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "gameEnd": "lastMove"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "last move Nf6",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "g8",
+              "to": "f6",
+              "gameEnd": "lastMove"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture J",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "last move Qd8",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d5",
+              "to": "d8",
+              "gameEnd": "lastMove"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I"
+        ]
+      },
+      {
+        "name": "last move or checkmate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "gameEnd": {
+                "not": "checkmate"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "not last Nf6",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "g8",
+              "to": "f6",
+              "gameEnd": {
+                "not": "lastMove"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture M"
+        ]
+      },
+      {
+        "name": "last e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "gameEnd": "lastMove"
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "not last e4",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "gameEnd": {
+                "not": "lastMove"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture J",
+          "Fixture K",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture wins",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": "wins"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture even",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": "even"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture loses",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": "loses"
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "capture range 0",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 0,
+                  "max": 0
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture range 1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 1,
+                  "max": 1
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "capture range 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 100,
+                  "max": 100
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture range 99",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 99,
+                  "max": 99
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "capture material at least 1",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 1
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material at least 100",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 100
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture L",
+          "Fixture M",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "capture material at most 0",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "max": 0
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture I",
+          "Fixture K",
+          "Fixture N"
+        ]
+      },
+      {
+        "name": "step one to, recapture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "consecutive",
+              "moves": [
+                {
+                  "type": "move",
+                  "capture": {
+                    "match": "yes"
+                  }
+                },
+                {
+                  "type": "move",
+                  "to": {
+                    "step": 1,
+                    "value": "to"
+                  },
+                  "capture": {
+                    "match": "yes"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      },
+      {
+        "name": "return to previous from one",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "g1",
+                  "to": "f3"
+                },
+                {
+                  "type": "move",
+                  "from": "f3",
+                  "to": {
+                    "step": 1,
+                    "value": "from"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      },
+      {
+        "name": "same source or destination one",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "sequence",
+              "moves": [
+                {
+                  "type": "move",
+                  "from": "e2",
+                  "to": "e4"
+                },
+                {
+                  "type": "move",
+                  "from": {
+                    "step": 1,
+                    "value": "to"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      },
+      {
+        "name": "d5 attacked by queen",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e4",
+              "to": "d5",
+              "squareTests": [
+                {
+                  "on": {
+                    "thisMove": "to"
+                  },
+                  "tests": [
+                    "attackedBy"
+                  ],
+                  "byPieces": [
+                    "q"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      },
+      {
+        "name": "king value equals 1000",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "e2",
+              "to": "e4",
+              "compare": [
+                {
+                  "a": {
+                    "pieceOn": "e1"
+                  },
+                  "op": "eq",
+                  "b": 1000
+                }
+              ]
+            }
+          ]
+        },
+        "error": true
+      }
+    ]
+  },
+  {
+    "name": "end",
+    "pgn": "[White \"Fixture O\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0\n\n[White \"Fixture P\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"0-1\"]\n\n1. f3 e5 2. g4 Qh4# 0-1\n\n[White \"Fixture Q\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n\n1. d4 d5 *",
+    "cases": [
+      {
+        "name": "proper result checkmate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "gameEnd": "checkmate"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture O",
+          "Fixture P"
+        ]
+      },
+      {
+        "name": "proper result last move",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "gameEnd": "lastMove"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture O",
+          "Fixture P",
+          "Fixture Q"
+        ]
+      },
+      {
+        "name": "mate with proper result",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "h5",
+              "to": "f7",
+              "gameEnd": "checkmate"
+            }
+          ]
+        },
+        "expected": [
+          "Fixture O"
+        ]
+      },
+      {
+        "name": "mate not checkmate",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "gameEnd": {
+                "not": "checkmate"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture O",
+          "Fixture P",
+          "Fixture Q"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "capture",
+    "pgn": "[White \"Fixture T\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/3r4/8/3p4/8/8/8/K2Q4 w - - 0 1\"]\n\n1. Qxd5 Rxd5 *\n\n[White \"Fixture U\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/3n4/8/8/8/8/K2R4 w - - 0 1\"]\n\n1. Rxd6 *\n\n[White \"Fixture V\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"k6r/6P1/8/8/8/8/8/K7 w - - 0 1\"]\n\n1. gxh8=Q+ *",
+    "cases": [
+      {
+        "name": "losing capture",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d5",
+              "capture": {
+                "match": "yes",
+                "material": "loses"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture T"
+        ]
+      },
+      {
+        "name": "losing capture -800",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d5",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": -800,
+                  "max": -800
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture T"
+        ]
+      },
+      {
+        "name": "winning knight capture 300",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 300,
+                  "max": 300
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "promotion capture 500",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "g7",
+              "to": "h8",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 500,
+                  "max": 500
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture V"
+        ]
+      },
+      {
+        "name": "promotion capture 1300",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "g7",
+              "to": "h8",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 1300,
+                  "max": 1300
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "promotion wins",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "g7",
+              "to": "h8",
+              "capture": {
+                "match": "yes",
+                "material": "wins"
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture V"
+        ]
+      },
+      {
+        "name": "knight capture 250",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 250,
+                  "max": 250
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "knight capture 300",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 300,
+                  "max": 300
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "knight capture 310",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 310,
+                  "max": 310
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "knight capture 320",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 320,
+                  "max": 320
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture U"
+        ]
+      },
+      {
+        "name": "knight capture 325",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 325,
+                  "max": 325
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "knight capture 330",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 330,
+                  "max": 330
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "knight capture 350",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 350,
+                  "max": 350
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "knight capture 400",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 400,
+                  "max": 400
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      }
+    ]
+  },
+  {
+    "name": "value",
+    "pgn": "[White \"Fixture W\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/3b4/8/8/8/8/K2R4 w - - 0 1\"]\n\n1. Rxd6 *\n\n[White \"Fixture X\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/3q4/8/8/8/8/K2R4 w - - 0 1\"]\n\n1. Rxd6 *\n\n[White \"Fixture Y\"]\n[Black \"Synthetic\"]\n[Event \"MCP Filter Reference\"]\n[Result \"*\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/3r4/8/8/8/8/K2R4 w - - 0 1\"]\n\n1. Rxd6 *",
+    "cases": [
+      {
+        "name": "free capture 300",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 300,
+                  "max": 300
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "free capture 320",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 320,
+                  "max": 320
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "free capture 330",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 330,
+                  "max": 330
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture W"
+        ]
+      },
+      {
+        "name": "free capture 350",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 350,
+                  "max": 350
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "free capture 500",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 500,
+                  "max": 500
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture Y"
+        ]
+      },
+      {
+        "name": "free capture 900",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 900,
+                  "max": 900
+                }
+              }
+            }
+          ]
+        },
+        "expected": [
+          "Fixture X"
+        ]
+      },
+      {
+        "name": "free capture 950",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 950,
+                  "max": 950
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      },
+      {
+        "name": "free capture 1000",
+        "filterSet": {
+          "name": "",
+          "blocks": [
+            {
+              "type": "move",
+              "from": "d1",
+              "to": "d6",
+              "capture": {
+                "match": "yes",
+                "material": {
+                  "min": 1000,
+                  "max": 1000
+                }
+              }
+            }
+          ]
+        },
+        "expected": []
+      }
+    ]
+  }
+]

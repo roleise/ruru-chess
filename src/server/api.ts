@@ -6,6 +6,8 @@ import { once } from 'node:events';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { Position, START_FEN } from '../core/chess.ts';
+import { EcoBook } from '../core/eco.ts';
+import { classifySyncEco } from '../core/ecoSync.ts';
 import { GF_COMMENTS, GF_NAGS, GF_SHAPES, GF_VARIATIONS, decodeGame, encodeGame, replayMainline, tokenToMove } from '../core/codec.ts';
 import type { Game, GameNode } from '../core/game.ts';
 import { normalizeIndexMaxPly } from '../core/indexDepth.ts';
@@ -19,7 +21,7 @@ import { HANDLED, type Req, type Router } from './http.ts';
 import { HttpError, Library, type EngineConfig } from './library.ts';
 import { AnalysisManager, addEngine, probeEngine, validHistory } from './analysis.ts';
 import { pressureMove } from './pressure.ts';
-import { discoverEngines } from './engine.ts';
+import { discoverEnginesAsync } from './engine.ts';
 import { bookMoves, polyglotKey, polyglotMove, writeBook } from './book.ts';
 import { quickFolders } from './paths.ts';
 import { RESULT_TEXT, parsePgnDate, searchKey } from './text.ts';
@@ -31,7 +33,7 @@ import { parsePawns, type PawnMode } from '../core/pawns.ts';
 import { tiebreakOrder, tiebreaks } from '../core/tiebreak.ts';
 import { computeFills, planRenames, type Fills, type ImproveOptions, type RenamePlan } from './improve.ts';
 import { HOST_CAPS, askHostScreenSnip, hasHostCap, normalizeZoomFactor, openAppWindow, resolveHostReply, resolveHostSnipReply, setHostZoom, setWindowDelegate, showItem, type HostCap } from './window.ts';
-import { fileDialog, listFolder, revealCommand } from './fileDialog.ts';
+import { fileDialog, listFolderAsync, revealCommand } from './fileDialog.ts';
 import { spawnDetached } from './desktop.ts';
 import { VERSION } from './about.ts';
 import { browserStatus, markAsked, maximizeOnOpen } from './browser.ts';
@@ -129,10 +131,16 @@ export function releaseQueryDb(file: string): void {
 }
 
 /** Οι παρτίδες ενός PGN όπως γράφονται στη βάση (Αποθήκευση / Ctrl+S της σκακιέρας, επικόλληση): και θέση χωρίς κινήσεις. */
-export function gameFromPgn(pgn: string) {
+let syncEcoBook:EcoBook|undefined;
+export function gameFromPgn(pgn: string, reclassifyEco=false) {
   const parsed = parseGames(pgn);
   if (!parsed.length) throw new HttpError(400, 'Δεν βρέθηκε παρτίδα στο PGN');
   return parsed.map(({ game, error }) => {
+    if(reclassifyEco&&game.isStandardStart){
+      syncEcoBook??=new EcoBook(fs.readFileSync(OPENINGS_TSV,'utf8'));
+      const eco=classifySyncEco(syncEcoBook,game.mainline().map(node=>node.san));
+      if(eco)game.headers.ECO=eco;
+    }
     const enc = encodeGame(game);
     return {
       headers: game.headers,
@@ -212,7 +220,7 @@ export function registerWindowHost(r: Router, onConnect?: (caps: HostCap[]) => v
   });
 }
 
-export function registerApi(r: Router, lib: Library, analysis: AnalysisManager): { invalidateViews: (dbId: string) => void } {
+export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) {
   const views = new Map<string, CachedView>();
 
   const db = (req: Req): GameDatabase => lib.handle(req.params.id).db;
@@ -505,33 +513,6 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     return { id: g.row.id, row: g.row, pgn: writeGame(game, { maxLine: 0 }) };
   });
 
-  if (process.env.RURU_MCP_TEST === '1') r.get('/api/mcp-test/db/:id/game/:gid', async (req) => {
-    const testHome=fs.realpathSync(os.homedir()),file=fs.realpathSync(lib.find(req.params.id).file);
-    if(!file.startsWith(testHome+path.sep))throw new HttpError(403,'Test read outside isolated home forbidden');
-    const {openReadSnapshot}=await import('../../mcp/read-snapshot.ts');const snapshot=openReadSnapshot(file);
-    try{const g=snapshot.db.getGame(num(req.params.gid));if(!g)throw new HttpError(404,'Game not found');const game=decodeGame(g.tokens,g.comments,g.fen??START_FEN);game.headers={...game.headers,...g.headers};const result={id:g.row.id,row:g.row,pgn:writeGame(game,{maxLine:0})};snapshot.verify();return result;}finally{snapshot.close();}
-  });
-
-  if (process.env.RURU_MCP_TEST === '1') r.post('/api/mcp-test/db/:id/game/:gid', (req) => {
-    if (typeof req.body?.expected !== 'string' || typeof req.body?.pgn !== 'string') throw new HttpError(400, 'Invalid test save');
-    const testHome = fs.realpathSync(os.homedir());
-    const dbFile = fs.realpathSync(lib.find(req.params.id).file);
-    if (!dbFile.startsWith(testHome + path.sep)) throw new HttpError(403, 'Test save outside isolated home forbidden');
-    const id = num(req.params.gid), gdb = db(req);
-    const [replacement] = gameFromPgn(req.body.pgn);
-    const currentPgn = () => {
-      const stored = gdb.getGame(id);
-      if (!stored) throw new HttpError(404, 'Game no longer exists');
-      const game = decodeGame(stored.tokens, stored.comments, stored.fen ?? START_FEN);
-      game.headers = { ...game.headers, ...stored.headers };
-      return writeGame(game, { maxLine: 0 });
-    };
-    gdb.replaceGame(id, replacement, () => currentPgn() === req.body.expected);
-    lib.markChanged(req.params.id);
-    invalidateViews(req.params.id);
-    return { pgn: currentPgn() };
-  });
-
   r.put('/api/db/:id/game/:gid', (req) => {
     const [g] = gameFromPgn(String(req.body?.pgn ?? ''));
     db(req).replaceGame(num(req.params.gid), g);
@@ -540,8 +521,8 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     return { ok: true };
   });
 
-  const insertPgn = (id: string, pgn: string): number[] => {
-    const games = gameFromPgn(pgn);
+  const insertPgn = (id: string, pgn: string, reclassifyEco=false): number[] => {
+    const games = gameFromPgn(pgn,reclassifyEco);
     const gdb = lib.handle(id).db;
     const ids: number[] = [];
     gdb.db.exec('BEGIN');
@@ -557,18 +538,7 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     return ids;
   };
   // και για το «Οι παρτίδες μου» (mygames.ts)
-  lib.addPgn = (id, pgn) => insertPgn(id, pgn).length;
-
-  if (process.env.RURU_MCP_TEST === '1') r.post('/api/mcp-test/db/:id/save-copy', (req) => {
-    const testHome = fs.realpathSync(os.homedir());
-    const dbFile = fs.realpathSync(lib.find(req.params.id).file);
-    if (!dbFile.startsWith(testHome + path.sep)) throw new HttpError(403, 'Test save outside isolated home forbidden');
-    if (typeof req.body?.pgn !== 'string') throw new HttpError(400, 'Invalid test save');
-    const parsed = parseGames(req.body.pgn);
-    if (parsed.length !== 1 || parsed[0].error) throw new HttpError(400, 'Invalid game');
-    const [id] = insertPgn(req.params.id, req.body.pgn);
-    return { id };
-  });
+  lib.addPgn = (id, pgn) => insertPgn(id, pgn,true).length;
 
   r.post('/api/db/:id/games', (req) => ({ ids: insertPgn(req.params.id, String(req.body?.pgn ?? '')) }));
 
@@ -1443,12 +1413,12 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
   // -------------------------------------------------------------------------
   // Μηχανές
 
-  r.get('/api/engines', () => {
+  r.get('/api/engines', async () => {
     const known = new Set(lib.settings.engines.map((e) => path.resolve(e.path).toLowerCase()));
     return {
       engines: lib.settings.engines,
       defaultEngine: lib.settings.defaultEngine,
-      discovered: discoverEngines().filter((p) => !known.has(path.resolve(p).toLowerCase())),
+      discovered: (await discoverEnginesAsync()).filter((p) => !known.has(path.resolve(p).toLowerCase())),
     };
   });
 
@@ -1508,10 +1478,7 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     const depth = req.body?.depth ? Math.max(1, Math.min(60, Math.round(num(req.body.depth, 10)))) : 0;
     const limits = nodes ? { nodes } : depth ? { depth } : { movetime: Math.max(50, num(req.body?.movetime, 1000)) };
     const multipv = Math.max(1, Math.min(5, Math.round(num(req.body?.multipv, 1))));
-    const scope = process.env.RURU_MCP_TEST === '1' && typeof req.body?.mcpScope === 'string' && /^[0-9a-f-]{36}$/.test(req.body.mcpScope) ? req.body.mcpScope : undefined;
-    if(req.body?.mcpTablebases&&!scope)throw new HttpError(403,'Tablebases require an isolated game');
-    if(scope){if(req.body?.mcpTablebases){const {isolatedTablebaseDir}=await import('../../mcp/tablebase.ts');extra.SyzygyPath=isolatedTablebaseDir(lib);}else extra.SyzygyPath='';}
-    const u = await analysis.evaluate(engineId, String(req.body?.fen), limits, extra, play, multipv, validHistory(req.body?.startFen, req.body?.moves, String(req.body?.fen)), undefined, scope);
+    const u = await analysis.evaluate(engineId, String(req.body?.fen), limits, extra, play, multipv, validHistory(req.body?.startFen, req.body?.moves, String(req.body?.fen)));
     return { bestmove: u.bestmove, line: u.lines[0] ?? null, ...(multipv > 1 ? { lines: u.lines } : {}) };
   });
   /**
@@ -1555,15 +1522,6 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
   });
 
   // -------------------------------------------------------------------------
-  if (process.env.RURU_MCP_TEST === '1') r.get('/api/mcp-test/book', (req) => {
-    const configured = lib.settings.bookPath;
-    if (!configured) return { moves: [] };
-    const testHome = fs.realpathSync(os.homedir()), file = fs.realpathSync(configured);
-    if (!file.startsWith(testHome + path.sep)) throw new HttpError(403, 'Opening book outside isolated home');
-    const stat=fs.statSync(file);if(!stat.isFile()||stat.size>64*1024*1024||stat.size%16)throw new HttpError(400, 'Invalid isolated opening book');
-    return { moves: bookMoves(file, req.query.get('fen') ?? START_FEN) };
-  });
-
   // Online (Lichess): βιβλίο ανοιγμάτων, cloud αξιολόγηση, tablebases
 
   const onlineCache = new Map<string, unknown>();
@@ -1671,7 +1629,7 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
 
   r.get('/api/fs/quick', () => quickFolders());
   // χωρίς φάκελο: οι δίσκοι (Windows) ή η ρίζα «/» (Linux / macOS)
-  r.get('/api/fs/list', (req) => listFolder(req.query.get('dir') || ''));
+  r.get('/api/fs/list', (req) => listFolderAsync(req.query.get('dir') || ''));
 
   // Electron (και στα Windows) αν υπάρχει, αλλιώς ο διάλογος του λειτουργικού (fileDialog.ts)
   r.post('/api/dialog/open', async (req) => ({ paths: await fileDialog('open', String(req.body?.initialDir ?? ''), '') }));
@@ -1692,5 +1650,38 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
   });
 
   void RESULT_TEXT;
-  return { invalidateViews };
+  return { saveMcpCopy(id: string, pgn: string) {
+    const entry = lib.find(id);
+    if (entry.kind !== 'mygames') throw new Error('Only My Games accepts persistent MCP copies');
+    if (lib.myGamesRemoving) throw new Error('My Games is being removed');
+    const parsed = parseGames(pgn);
+    if (parsed.length !== 1 || parsed[0].error) throw new Error('Expected exactly one valid PGN game');
+    const [game] = gameFromPgn(pgn);
+    const db = lib.handle(id).db;
+    // Receipts live in the destination database and are committed with the copy.
+    // Repeating the same save after a lost reply or restart returns the existing ID.
+    const key = 'mcpCopy:' + crypto.createHash('sha256').update(pgn).digest('hex');
+    let gameId: number;
+    let result: 'added' | 'existing';
+    db.db.exec('BEGIN IMMEDIATE');
+    try {
+      const previous = Number(db.getMeta(key));
+      const stored = previous > 0 ? db.getGame(previous) : null;
+      if (stored && !(stored.row.flags & GF_DELETED)) {
+        gameId = previous;
+        result = 'existing';
+      } else {
+        gameId = db.insertGame(game);
+        db.setMeta(key, String(gameId));
+        result = 'added';
+      }
+      db.db.exec('COMMIT');
+    } catch (e) {
+      db.rollback();
+      throw e;
+    }
+    lib.markChanged(id);
+    invalidateViews(id);
+    return { result, uri: `db://${id}/${gameId}`, persistent: true };
+  } };
 }
