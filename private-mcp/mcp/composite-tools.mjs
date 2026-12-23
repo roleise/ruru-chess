@@ -49,10 +49,13 @@ function summary(s, p, catalogue, requested) {
   const moveNumbers=Number.isInteger(halfmoves)&&startBlack!==null?(halfmoves?Math.ceil((halfmoves+(startBlack?1:0))/2):0):null;
   const boardDb = p.gameUri?.match(/^db:\/\/([^/]+)\//)?.[1] ?? s.gameUri?.match(/^db:\/\/([^/]+)\//)?.[1];
   const db = catalogue.find(d => d.id === boardDb);
-  return { database: requested?.title ?? db?.title ?? null, databaseId: requested?.id ?? boardDb ?? null,
+  const white=headers.White ?? s.white ?? null;
+  const black=headers.Black ?? s.black ?? null;
+  const factsDe=[`Weiß: ${white??"unbekannt"}`,`Schwarz: ${black??"unbekannt"}`,`Ergebnis: ${resultLabel(storedResult)}`,`Gespeicherte Halbzüge: ${halfmoves??"unbekannt"}`,`Vollständige Zugpaare: ${pairs??"unbekannt"}`,`Brettcursor (Halbzug): ${cursor??"unbekannt"}`].join("\n");
+  return { factsDe, database: requested?.title ?? db?.title ?? null, databaseId: requested?.id ?? boardDb ?? null,
     selectedDatabase: catalogue.find(d => d.id === s.dbId)?.title ?? s.databaseName ?? null,
     gameUri: requested?.uri ?? p.gameUri ?? s.gameUri ?? null, sessionId: s.id,
-    white: headers.White ?? s.white ?? null, black: headers.Black ?? s.black ?? null,
+    white, black,
     event: headers.Event ?? s.event ?? null, date: headers.Date ?? null, eco: p.gameInfo?.extra?.ECO ?? null,
     result: storedResult, resultDe: resultLabel(storedResult), storedResultStatusDe: facts.resultStatusDe ?? null,
     halfmoves,completeFullMovePairs:pairs,fullmoveNumbers:moveNumbers,unpairedHalfmoves:pairs===null?null:halfmoves-2*pairs,cursorHalfmove:cursor,
@@ -131,8 +134,8 @@ export async function executeComposite(name, args, invoke) {
     const exact = names.find(n => normalize(n) === normalize(criteria[field]));
     if (exact) criteria[field] = exact;
     else if (names.length === 1) criteria[field] = names[0];
-    else if (names.length > 1) return {database:db.title, databaseId:db.id, ambiguousPlayer:criteria[field], candidates:names, summaryDe:'Bitte den gemeinten Spieler aus den gefundenen Namen wählen.'};
-    else return {database:db.title,databaseId:db.id,total:0,rows:[],summaryDe:'Kein passender Spieler gefunden: '+criteria[field]};
+    else if (names.length > 1) return {database:db.title, databaseId:db.id, ambiguousPlayer:criteria[field], ambiguousField:field, candidates:names, needsClarification:true, summaryDe:`Mehrere Treffer für ${field==='player'?'Spieler':'Gegner'}: ${criteria[field]}. Bitte den gemeinten Namen auswählen.`};
+    else return {database:db.title,databaseId:db.id,total:0,rows:[],unresolvedPlayer:criteria[field],unresolvedField:field,summaryDe:`Kein passender ${field==='player'?'Spieler':'Gegner'} gefunden: ${criteria[field]}.`};
   }
   const result = await invoke('search_games', { ...criteria, limit, sessionId:s.id });
   // Native compact arrays are efficient for general clients, but named rows prevent
@@ -141,7 +144,9 @@ export async function executeComposite(name, args, invoke) {
     const game = Array.isArray(row) && Array.isArray(result.columns) ? Object.fromEntries(result.columns.map((key,i)=>[key,row[i]])) : row;
     return { uri:game.uri,white:game.white,black:game.black,result:game.result,resultDe:resultLabel(game.result),date:game.date,event:game.event,site:game.site,eco:game.eco,halfmoves:game.plies,whiteElo:game.whiteElo,blackElo:game.blackElo };
   });
-  return { database:db.title, databaseId:db.id, total:result.total ?? rows.length, rows, ...(result.hint ? {hint:result.hint} : {}) };
+  const cell=value=>String(value??'–').replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/[\r\n]+/g,' ');
+  const table=['| Weiß | Schwarz | Datum | Ergebnis | ECO | Halbzüge |','|---|---|---|---|---|---:|',...rows.map(row=>'| '+[row.white,row.black,row.date,row.resultDe,row.eco,row.halfmoves].map(cell).join(' | ')+' |')].join('\n');
+  return { database:db.title, databaseId:db.id, total:result.total ?? rows.length, rows, tableDe:table, ...(result.hint ? {hint:result.hint} : {}) };
 }
 
 /** Curated German/English paraphrases for the native and composite catalogue. */

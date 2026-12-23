@@ -54,6 +54,33 @@ export function makeUnifiedCatalogue(native){
  const direct=directNames.map(name=>name==='get_game_segment'?segmentTool:native.get(name)).filter(Boolean);
  return [...direct,...compositeTools,findTool,invokeTool,writeTool].map(t=>({...t,description:visibleDescriptions[t.name],inputSchema:compactSchema(t.inputSchema)}));
 }
+// Narrow combinations of action and object words distinguish similar embeddings.
+// A match only affects discovery: execution still uses the normal validated route.
+const intentRules = [
+ ['get_database_summary', /\b(zähl\w*|anzahl|umfang|bestand|wie viele|how many|count)\b/, /\b(schachbibliothek\w*|partienarchiv\w*|partiensammlung\w*|library)\b/],
+ ['get_database_summary', /\b(zähl\w*|anzahl|umfang|bestand|wie viele|how many|count)\b/, /\b(partien|spiele|games)\b/, /\b(datenbank\w*|database\w*|bibliothek\w*|megabase|mega database|my games)\b/],
+ ['list_databases', /\b(wie viele|how many|welche|which|list)\b/, /\b(datenbanken|databases|bibliotheken)\b/],
+ ['search_database_games', /\b(such\w*|find\w*|hätte gern|show|find|search)\b/, /\b(duell\w*|begegnung\w*|partien|spiele|games)\b/, /\b(gegen|zwischen|rival\w*|opponent|between|against)\b/],
+ ['get_game_segment', /\b(patzer\w*|fehler\w*|analysier\w*|erklär\w*|comment\w*|mistake\w*)\b/, /\b(?:halbzüge[n]?|vollzüge[n]?|züge[n]?|moves)\s+\d+\s*(?:bis|to|–|-)\s*\d+/],
+ ['get_analysis', /\b(rechner|stockfish|engine|computer)\b/, /\b(vorteil|besser|bewert\w*|advantage|ahead|evaluation)\b/, /\b(seite|weiß|schwarz|stellung|position|chancen|side|white|black|advantage|vorteil)\b/],
+ ['stop_kibitzer', /\b(rechnerei|rechnen|analyse\w*|stockfish|engine|calculation|analysis)\b/, /\b(ende haben|beend\w*|stopp\w*|aufhören|hör\w* auf|nicht weiter|stop|halt|cease)\b/],
+ ['start_kibitzer', /\b(rechnerei|rechnen|analyse\w*|stockfish|engine|calculation|analysis)\b/, /\b(start\w*|beginn\w*|einschalt\w*|hochfahr\w*|begin|start)\b/],
+ ['next_move', /\b(nächsten|folgenden|next|weiter)\b/, /\b(einzelzug\w*|halbzug\w*|zug|move)\b/],
+ ['previous_move', /\b(vorigen|vorherigen|previous|zurück|back)\b/, /\b(einzelzug\w*|halbzug\w*|zug|move)\b/],
+ ['set_comment', /\b(setz\w*|schreib\w*|füg\w*|trag\w*|add|write|insert)\b/, /\b(kommentar\w*|anmerkung\w*|notiz\w*|erklärenden satz|comment|annotation)\b/],
+ ['promote_variation', /\b(alternativlinie\w*|nebenvariante\w*|side line|variation)\b.*\b(hauptstamm\w*|hauptlinie\w*|hauptvariante\w*|main line)\b/, /\b(in den|in die|zur|zum|als|make|promote|to the)\b/],
+ ['demote_variation', /\b(hauptlinie\w*|hauptvariante\w*|main line)\b.*\b(alternativlinie\w*|nebenvariante\w*|side line)\b/, /\b(zur|zum|als|make|demote|to the)\b/],
+ ['import_file', /\b(pgn\w*|partiedatei\w*)\b/, /\b(import\w*|einles\w*|einlesen|einlad\w*|einladen|lade\b.*\bein|übernehm\w*|import|load\b.*\binto)\b/],
+ ['sync_source', /\b(lichess|chesscom|chess\.com|online)\b/, /\b(synchronisier\w*|aktualisier\w*|neu\w*|sync|fetch|retrieve)\b/, /\b(hol\w*|abruf\w*|abhol\w*|synchronisier\w*|aktualisier\w*|sync|fetch|retrieve)\b/],
+];
+function matchedIntents(query){
+ const text=String(query).toLowerCase().normalize('NFC');
+ return intentRules.filter(([, ...patterns])=>patterns.every(pattern=>pattern.test(text))).map(([name])=>name);
+}
+function intentCandidates(candidates,query){
+ const intents=new Set(matchedIntents(query));
+ return candidates.filter(({t})=>intents.has(t.name));
+}
 function lexicalCandidates(native,query){
  const q=norm(query);if(!q)throw Error('Suchbegriff erforderlich.');
  return [...native.values(),...compositeTools].map(t=>{
@@ -65,7 +92,7 @@ function lexicalCandidates(native,query){
 }
 function renderCandidates(native,ranked,method){
  const found=ranked.slice(0,4).map(({t,similarity})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool',...(similarity===undefined?{}:{semanticSimilarity:Number(similarity.toFixed(3))})}));
- return found.length?{tools:found,matchMethod:method}:{tools:[],matchMethod:method,availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
+ return found.length?{firstCandidateDe:`Werkzeug: ${found[0].name}\nAufrufweg: ${found[0].invokeVia}`,tools:found,matchMethod:method}:{tools:[],matchMethod:method,availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
 }
 export function lookupTools(native,query){
  return renderCandidates(native,lexicalCandidates(native,query).filter(row=>row.score),'lexical');
@@ -74,21 +101,41 @@ export async function lookupToolsSemantic(native,query,semanticSearch){
  const candidates=lexicalCandidates(native,query);
  const first=candidates[0],second=candidates[1];
  const lexical=candidates.filter(row=>row.score);
- // Exact logical names and decisive phrase matches stay deterministic and fast.
- if(!semanticSearch||first?.score>=80||(first?.score>=65&&first.score-(second?.score??0)>=12))return renderCandidates(native,lexical,'lexical');
+ // Exact logical names always take precedence over natural-language rules.
+ if(first?.score===100)return {...renderCandidates(native,lexical,'lexical'),needsClarification:false};
+ const intents=intentCandidates(candidates,query);
+ const negative=/\b(?:nicht|keine[nmr]?|niemals|never|don't|do not|no)\b/i.test(query);
+ const uncertainIntent=negative&&intents[0]?.t.name!=='stop_kibitzer';
+ if(intents.length===1){
+  const target=intents[0];
+  const ranked=[target,...lexical.filter(row=>row.t.name!==target.t.name)];
+  // The actual schema and manual approval route remain authoritative.
+  return {...renderCandidates(native,ranked,'intent'),needsClarification:uncertainIntent};
+ }
+ if(!semanticSearch||first?.score>=80||(first?.score>=65&&first.score-(second?.score??0)>=12))return {...renderCandidates(native,lexical,'lexical'),needsClarification:negative||intents.length>1||!first?.score||first.score<65||first.score-(second?.score??0)<3};
  let scores;
- try{scores=await semanticSearch(query);}catch{return renderCandidates(native,lexical,'lexical-fallback');}
+ try{scores=await semanticSearch(query);}catch{return {...renderCandidates(native,lexical,'lexical-fallback'),needsClarification:negative||intents.length>1||!first?.score||first.score<65||first.score-(second?.score??0)<4};}
  const ranked=candidates.map(row=>{
   const similarity=scores.get(row.t.name);
   return {...row,similarity,hybrid:(similarity??-1)*100+Math.min(row.score,65)*0.20};
  }).filter(row=>row.score>0||(row.similarity??-1)>=0.42).sort((a,b)=>b.hybrid-a.hybrid);
  const result=renderCandidates(native,ranked,'semantic-hybrid');
  const confidence=ranked[0]?.similarity??0;const margin=(ranked[0]?.hybrid??0)-(ranked[1]?.hybrid??0);
- return {...result,needsClarification:confidence<0.54||margin<3};
+ return {...result,needsClarification:negative||intents.length>1||confidence<0.54||margin<4};
+}
+// Names are suggested in errors only. Never silently execute a corrected name.
+function unknownToolMessage(name,native){
+ const logical=String(name).replace(/^mcp__[^_]+__/,'').replace(/_[a-f0-9]{12,}$/i,'');
+ const key=norm(logical);
+ const names=[...native.keys(),...compositeTools.map(t=>t.name)];
+ const exact=names.filter(candidate=>norm(candidate)===key);
+ const candidates=exact.length?exact:names.filter(candidate=>key.length>=5&&(norm(candidate).includes(key)||key.includes(norm(candidate)))).slice(0,4);
+ const suggestions=candidates.map(candidate=>`${candidate} über ${manualTools.has(candidate)?'call_chess_write':'call_chess_tool'}`);
+ return 'Unbekannte Schachfunktion '+JSON.stringify(name)+'. '+(suggestions.length?'Passende gültige Kennung: '+suggestions.join(', ')+'. ':'')+'Einmal find_chess_tool mit dem ursprünglichen Auftrag aufrufen und das zurückgegebene Schema verwenden.';
 }
 export function validateInvocation(route,params,native){
  if(!params||typeof params.name!=='string'||!params.arguments||typeof params.arguments!=='object'||Array.isArray(params.arguments))throw Error('name und arguments aus find_chess_tool übergeben.');
- if(!native.has(params.name))throw Error('Unbekannte native Schachfunktion.');
+ if(!native.has(params.name))throw Error(unknownToolMessage(params.name,native));
  if(manualTools.has(params.name)!==(route==='call_chess_write'))throw Error(manualTools.has(params.name)?'Manuelle Freigabe über call_chess_write erforderlich.':'Diese Funktion über call_chess_tool aufrufen.');
  if(params.name==='set_comment'&&params.arguments.comment===''&&params.allowClear!==true)throw Error('Leerer Kommentar löscht bestehenden Text. Nur ausdrücklich gewünschtes Löschen mit allowClear=true und manueller Freigabe.');
  return {name:params.name,arguments:focusedArguments(params.name,params.arguments,native)};
@@ -112,7 +159,7 @@ export async function serveUnified(childPath,childArgs){
   const item=raw?.content?.find(x=>x.type==='text');if(raw?.isError||!item)throw Error(item?.text??'Vollständige Partie nicht verfügbar.');
   return text(await getGameSegment(JSON.parse(item.text),normalized));
  }
- const compositeName=name==='call_chess_tool'&&compositeTools.some(t=>t.name===args.name)?args.name:name;const compositeArgs=compositeName===name?args:args.arguments;if(compositeTools.some(t=>t.name===compositeName)){const invoke=async(n,a)=>{const r=await rpc('tools/call',{name:n,arguments:focusedArguments(n,a,map)});const c=r?.content?.find(x=>x.type==='text');if(r?.isError||!c)throw Error(c?.text??'Native tool failed: '+n);return JSON.parse(c.text);};return text(await executeComposite(compositeName,compositeArgs,invoke));}if(name==='call_chess_tool'||name==='call_chess_write'){const invocation=validateInvocation(name,args,map);const result=await rpc('tools/call',invocation);return invocation.name==='get_position'?compactPositionResult(result,invocation.arguments):result;}if(!legacyDirectNames.includes(name)||!map.has(name))throw Error('Werkzeug über find_chess_tool suchen.');const result=await rpc('tools/call',{name,arguments:focusedArguments(name,args,map)});return name==='get_position'?compactPositionResult(result,args):result;}
+ const compositeName=name==='call_chess_tool'&&compositeTools.some(t=>t.name===args.name)?args.name:name;const compositeArgs=compositeName===name?args:args.arguments;if(compositeTools.some(t=>t.name===compositeName)){const invoke=async(n,a)=>{const r=await rpc('tools/call',{name:n,arguments:focusedArguments(n,a,map)});const c=r?.content?.find(x=>x.type==='text');if(r?.isError||!c)throw Error(c?.text??'Native tool failed: '+n);return JSON.parse(c.text);};return text(await executeComposite(compositeName,compositeArgs,invoke));}if(name==='call_chess_tool'||name==='call_chess_write'){const invocation=validateInvocation(name,args,map);const result=await rpc('tools/call',invocation);return invocation.name==='get_position'?compactPositionResult(result,invocation.arguments):result;}if(!legacyDirectNames.includes(name)||!map.has(name))throw Error(unknownToolMessage(name,map));const result=await rpc('tools/call',{name,arguments:focusedArguments(name,args,map)});return name==='get_position'?compactPositionResult(result,args):result;}
  const write=m=>process.stdout.write(JSON.stringify(m)+'\n');const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});let chain=Promise.resolve();
  input.on('line',line=>{chain=chain.then(async()=>{let m;try{m=JSON.parse(line);}catch{write({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}});return;}try{if(!Object.hasOwn(m,'id')){notify(m.method,m.params);return;}let result;
  if(m.method==='tools/list')result={tools:makeUnifiedCatalogue(await native())};else if(m.method==='tools/call'){try{result=await call(m.params?.name,m.params?.arguments??{});}catch(e){result=failure(e.message??e);}}else result=await rpc(m.method,m.params);write({jsonrpc:'2.0',id:m.id,result});}catch(e){if(Object.hasOwn(m,'id'))write({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:String(e.message??e)}});}}).catch(e=>console.error(e));});

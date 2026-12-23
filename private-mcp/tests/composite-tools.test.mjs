@@ -26,7 +26,7 @@ test('informal player name resolves to the exact database spelling before search
 
 test('compact search rows use named halfmove fields and distinguish PGN unknown result',async()=>{
  const result=await executeComposite('search_database_games',{database:'Megabase 2027'},async(n)=>n==='list_databases'?dbs:n==='list_sessions'?[{id:'s',dbId:'db-1',gameMode:'library'}]:{total:1,columns:['uri','white','result','whiteElo','plies'],rows:[['db://db-1/1','A','*',2400,40]]});
- assert.equal(result.rows[0].halfmoves,40);assert.equal(result.rows[0].whiteElo,2400);assert.match(result.rows[0].resultDe,/unbekannt/);
+ assert.equal(result.rows[0].halfmoves,40);assert.equal(result.rows[0].whiteElo,2400);assert.match(result.rows[0].resultDe,/unbekannt/);assert.match(result.tableDe,/A \| – \| – \| Ergebnis unbekannt.*\| – \| 40 \|/);assert.doesNotMatch(result.tableDe,/2400/);
 });
 
 test('current game with a square queries legal moves without changing the board',async()=>{
@@ -51,4 +51,14 @@ test('navigation uses verified native path keys and distinguishes fullmove and h
  const invoke=async(n,a)=>{if(n==='list_databases')return dbs;if(n==='list_sessions')return [{id:'s',dbId:'db-1',gameUri:'db://db-1/1'}];if(n==='get_position')return {pgn,moves,mainlineLength:6,ply,turn:ply%2?'b':'w',gameInfo:{standard:{Result:'*'}}};if(n==='go_to_move'){path=a.pathKey;ply=Number(path.split('-')[1]);return true;}throw Error(n);};
  const full=await executeComposite('get_current_game',{navigate:{number:2,unit:'fullmove',side:'black'}},invoke);assert.equal(path,'native-4');assert.equal(full.cursorHalfmove,4);assert.equal(full.completeFullMovePairs,3);
  const half=await executeComposite('get_current_game',{navigate:{number:2,unit:'halfmove'}},invoke);assert.equal(path,'native-2');assert.equal(half.cursorHalfmove,2);assert.equal(half.navigation.side,'Schwarz');
+});
+
+
+test('ambiguous and unresolved player searches identify the affected parameter without guessing',async()=>{
+ const s={id:'s',dbId:'db-1',gameMode:'library'};
+ const invoke=async(n,a)=>{if(n==='list_databases')return dbs;if(n==='list_sessions')return [s];if(n==='search_players')return {rows:a.prefix==='A'?[{name:'A'}]:a.prefix==='B'?[{name:'B, One'},{name:'B, Two'}]:[]};throw Error('Search must stop before execution: '+n);};
+ const ambiguous=await executeComposite('search_database_games',{database:'Megabase 2027',player:'A',opponent:'B'},invoke);
+ assert.equal(ambiguous.ambiguousField,'opponent');assert.equal(ambiguous.needsClarification,true);assert.equal(ambiguous.ambiguousPlayer,'B');
+ const absent=await executeComposite('search_database_games',{database:'Megabase 2027',player:'Unknown'},invoke);
+ assert.equal(absent.unresolvedField,'player');assert.equal(absent.total,0);assert.deepEqual(absent.rows,[]);
 });
