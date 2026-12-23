@@ -9,7 +9,9 @@ import {referencePathKey,pathIndices} from '../../private-mcp/mcp/path-keys.ts';
 import {orderedLegalMoves,terminalPositionResult} from '../../private-mcp/mcp/position-response.ts';
 import { writeGame, parseGames } from '../core/pgn.ts';
 import {loadEco} from './eco.ts';
-import {useApp} from './store.ts';
+import {classifySyncEco} from '../core/ecoSync.ts';
+import {renderDiagramPng} from '../../private-mcp/mcp/diagram-png.ts';
+import { useApp, newTabId } from './store.ts';
 import {BOARD_THEMES,DEFAULT_BOARD_THEME,pieceUrl} from './components/Board.tsx';
 
 type Source = {dbId:string;gameId:number;viewKey?:string}|undefined;
@@ -38,20 +40,9 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
    const current=stateRef.current;
    const blocked=busy(current);
    if(method==='render_diagram_svg'){
-    const canvas=document.createElement('canvas');canvas.width=1600;canvas.height=1600;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas unavailable');
-    const ranks=String(args.fen).split(/\s+/)[0].split('/');if(ranks.length!==8)throw new Error('Invalid FEN');
     const settings=useApp.getState().settings;const theme=BOARD_THEMES[settings?.boardTheme??DEFAULT_BOARD_THEME]??BOARD_THEMES[DEFAULT_BOARD_THEME];
     const pieceSet=settings?.pieceSet==='merida'?'merida':'cburnett';
-    const images=new Map<string,HTMLImageElement>();
-    await Promise.all([...new Set(ranks.join('').replace(/[1-8]/g,'').split(''))].map(async piece=>{
-     if(!/^[pnbrqkPNBRQK]$/.test(piece))throw new Error('Invalid FEN piece');const type=' PNBRQK'.indexOf(piece.toUpperCase())+(piece===piece.toLowerCase()?8:0);const img=new Image();img.src=pieceUrl(pieceSet,type);
-     await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error('Piece artwork unavailable'));});images.set(piece,img);
-    }));
-    const squareSize=canvas.width/8;
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){ctx.fillStyle=(r+c)%2?theme.dark:theme.light;ctx.fillRect(c*squareSize,r*squareSize,squareSize,squareSize);}
-    if(theme.boardImg){const texture=new Image();texture.src=theme.boardImg;try{await new Promise<void>((resolve,reject)=>{texture.onload=()=>resolve();texture.onerror=()=>reject(Error('Board texture unavailable'));});ctx.drawImage(texture,0,0,canvas.width,canvas.height);}catch{ /* use theme's solid colors */ }}
-    for(let r=0;r<8;r++){let c=0;for(const piece of ranks[r]){if(/[1-8]/.test(piece)){c+=Number(piece);continue;}const x=args.flip?7-c:c,y=args.flip?7-r:r;const img=images.get(piece);if(!img)throw new Error('Piece artwork unavailable');ctx.drawImage(img,x*squareSize,y*squareSize,squareSize,squareSize);c++;}}
-    return {data:canvas.toDataURL('image/png').split(',')[1]};
+    return {data:await renderDiagramPng(String(args.fen),Boolean(args.flip),theme,pieceSet,pieceUrl)};
    }
    if(method==='guard'){if(blocked)throw new Error('Ruru window busy: '+blocked);return {ok:true};}
    if((method==='get_position'||method==='valid_moves') && current.training)throw new Error('Ruru window busy: training');
@@ -63,14 +54,17 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
     const extraKeys=['WhiteElo','BlackElo','Opening','ECO','TimeControl','Annotator','Termination'];
     const generated=generatedGame.current===ctrl.game&&!source;
     const headers={...ctrl.game.headers};
-    if(generated&&ctrl.game.isStandardStart){const opening=(await loadEco()).classifySan(main.map(x=>x.san));if(opening)headers.ECO=opening.eco;}
+    let ecoDerived=false;
+    if(ctrl.game.isStandardStart&&main.length&&(generated||!headers.ECO?.trim()||headers.ECO==='?')){
+     try{const code=classifySyncEco(await loadEco(),main.map(x=>x.san));if(code){headers.ECO=code;ecoDerived=!generated;}}catch{/* retain existing metadata if the opening reference is unavailable */}
+    }
     const standard=Object.fromEntries(standardKeys.filter(key=>headers[key]!==undefined).map(key=>{const value=headers[key];return [key,source&&(['Event','Site','Round'].includes(key)&&value==='?'||key==='Date'&&value==='????.??.??')?'':value];}));
     const extra=Object.fromEntries(extraKeys.filter(key=>source||headers[key]!==undefined).map(key=>[key,headers[key]??'']));
     const custom=Object.fromEntries(Object.entries(headers).filter(([key])=>!standardKeys.includes(key)&&!extraKeys.includes(key)));
     const terminalResult=terminalPositionResult(p);
     if(terminalResult)standard.Result=terminalResult;
     if(generated)for(const key of ['Event','Site','Round'])if(standard[key]==='?')delete standard[key];
-    const r:Record<string,unknown>={fen:n.fen,turn:p.turn===0?'w':'b',ply:n.ply,currentPathKey:pathKey(n),moves:main.map(x=>({ply:x.ply,san:x.san,pathKey:pathKey(x)})),mainlineLength:main.length,legalMoves:orderedLegalMoves(p).map(x=>p.san(x)),isGameOver:Boolean(terminalResult),gameInfo:generated?{standard,extra}:{standard,extra,custom,tags:[]},lastMove:n.isRoot?null:n.san};
+    const r:Record<string,unknown>={fen:n.fen,turn:p.turn===0?'w':'b',ply:n.ply,currentPathKey:pathKey(n),moves:main.map(x=>({ply:x.ply,san:x.san,pathKey:pathKey(x)})),mainlineLength:main.length,legalMoves:orderedLegalMoves(p).map(x=>p.san(x)),isGameOver:Boolean(terminalResult),gameInfo:generated?{standard,extra}:{standard,extra,custom,tags:[],...(ecoDerived?{ecoDerived:true}:{})},lastMove:n.isRoot?null:n.san};
     if(args.includePgn){
      let pgn=ctrl.pgn().trimEnd();
      if(generated){
@@ -183,8 +177,14 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
     ctrl.newGame(fen,method==='set_fen');onOpen(undefined);return {ok:true};
    }
    if(method==='open_game'){
-    if(ctrl.dirty)throw new Error('Opening a game would replace unsaved changes');
     const parsed=parseGames(args.pgn);if(parsed.length!==1||parsed[0].error)throw new Error('Invalid game');
+    if(ctrl.dirty){
+     // A native game switch must not discard unsaved analysis. Open a new visible owner window instead.
+     const tabId=newTabId('mcp-game'),headers=parsed[0].game.headers;
+     const title=`${headers.White??'?'} – ${headers.Black??'?'}`;
+     await api.post('/api/window',{origin:location.origin,tab:{id:tabId,kind:'game',title,...(args.source?{source:args.source}:{pgn:args.pgn})}});
+     return {ok:true,openedTabId:tabId,preservedUnsaved:true};
+    }
     ctrl.load(parsed[0].game);onOpen(args.source??undefined);return {ok:true};
    }
    if(method==='save_as'){

@@ -136,7 +136,7 @@ export function gameFromPgn(pgn: string, reclassifyEco=false) {
   const parsed = parseGames(pgn);
   if (!parsed.length) throw new HttpError(400, 'Δεν βρέθηκε παρτίδα στο PGN');
   return parsed.map(({ game, error }) => {
-    if(reclassifyEco&&game.isStandardStart){
+    if(game.isStandardStart&&game.mainline().length&&(reclassifyEco||!game.headers.ECO?.trim()||game.headers.ECO==='?')){
       syncEcoBook??=new EcoBook(fs.readFileSync(OPENINGS_TSV,'utf8'));
       const eco=classifySyncEco(syncEcoBook,game.mainline().map(node=>node.san));
       if(eco)game.headers.ECO=eco;

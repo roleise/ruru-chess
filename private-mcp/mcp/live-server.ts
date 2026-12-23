@@ -203,16 +203,7 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
    });
   }
   const tool=(name:string,schema:z.ZodType,fn:(a:any)=>unknown|Promise<unknown>)=>register(name,schema,fn);
-  tool('list_engines',z.object({includeOptions:z.boolean().optional()}).strict(),async a=>{
-   const rows=[];
-   for(const e of lib.settings.engines){
-    let identity;try{identity=await kibitzers.identity(e.id);}catch{/* Unavailable configured engine remains in inventory. */}
-    const base={key:e.id,name:e.name,uciName:identity?.name??e.name,defaultParams:Object.fromEntries(Object.entries(e.options??{}).map(([k,v])=>[k,String(v)]))};
-    if(!a.includeOptions){rows.push(base);continue;}
-    rows.push({...base,options:(identity?.options??[]).map(o=>({name:o.name,type:o.type,default:o.default==='<empty>'?'':o.default??null,min:o.min===undefined?null:String(o.min),max:o.max===undefined?null:String(o.max),vars:o.vars??null}))});
-   }
-   return rows;
-  });
+  tool('list_engines',z.object({includeOptions:z.boolean().optional()}).strict(),a=>kibitzers.engineCatalogue(Boolean(a.includeOptions)));
   tool('list_opening_books',z.object({}),()=>listOpeningBooks(lib.settings.bookPath,home,Boolean(native)));
   tool('create_database',z.object({path:z.string(),title:z.string().min(1)}).strict(),a=>{const made=createIsolatedDatabase(a.path,a.title);return {dbId:made.entry.id,id:made.entry.id,title:made.entry.name,path:made.dir};});
   tool('list_sync_sources',z.object({}),()=>{
@@ -333,7 +324,16 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
     if((!native&&!file.startsWith(home+path.sep))||!fs.statSync(file).isFile()||!file.toLowerCase().endsWith('.pgn'))throw new Error('Game file outside isolated home or unsupported');
     if(fs.statSync(file).size>4*1024*1024)throw new Error('PGN file too large');pgn=fs.readFileSync(file,'utf8');const parsed=parseGames(pgn);if(parsed.length!==1||parsed[0].error)throw new Error('File must contain one valid game');
    }
-   const before=s.bridgeId,changesSource=(source?a.uri:null)!==s.gameUri;const result=await command(s.id,'open_game',{pgn,source});if(changesSource)await waitForBridge(s.id,before);const current=sessions.get(s.id);if(current){current.dbId=source?.dbId??null;current.gameUri=source?`db://${source.dbId}/${source.gameId}`:null;}if(source)selectedDbs.set(s.id,source.dbId);else selectedDbs.delete(s.id);nextSearchVersion(s.id);searchFilters.delete(s.id);if(kibitzers.isRunning(s.id))await start(s);return sourceUri?{...result,sourceUri,uri:`db://${source!.dbId}/${source!.gameId}`,workingCopy:true}:true;
+   const before=s.bridgeId,changesSource=(source?a.uri:null)!==s.gameUri;const result=await command(s.id,'open_game',{pgn,source});
+   if(native&&typeof result.openedTabId==='string'){
+    const deadline=Date.now()+8000;
+    while(Date.now()<deadline){const opened=valid().find(x=>x.id.endsWith(':'+result.openedTabId));if(opened){
+     if(source&&opened.gameUri!==`db://${source.dbId}/${source.gameId}`)throw new Error('New board registered with an unexpected game');
+     return {success:true,sessionId:opened.id,gameUri:opened.gameUri,preservedUnsaved:true};
+    }await new Promise(r=>setTimeout(r,50));}
+    throw new Error('New board has not registered; the previous unsaved board remains open');
+   }
+   if(changesSource)await waitForBridge(s.id,before);const current=sessions.get(s.id);if(current){current.dbId=source?.dbId??null;current.gameUri=source?`db://${source.dbId}/${source.gameId}`:null;}if(source)selectedDbs.set(s.id,source.dbId);else selectedDbs.delete(s.id);nextSearchVersion(s.id);searchFilters.delete(s.id);if(kibitzers.isRunning(s.id))await start(s);return sourceUri?{...result,sourceUri,uri:`db://${source!.dbId}/${source!.gameId}`,workingCopy:true}:true;
   });
   tool('import_file',z.object({...sid,uri:z.string(),dbId:z.string().optional(),newDatabase:z.object({path:z.string(),title:z.string().min(1)}).strict().optional()}).strict(),async a=>{
    const s=select(a.sessionId);await command(s.id,'guard',{operation:'import'});if(Boolean(a.dbId)===Boolean(a.newDatabase))throw new Error('Pass exactly one of dbId or newDatabase.');
@@ -444,7 +444,7 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
    return {success:true};
   });
   tool('get_filter',z.object(sid).strict(),a=>{const s=select(a.sessionId);const f=searchFilters.get(s.id);if(f&&!f.exportable)throw new Error('Export of this filter is not yet supported');if(!f&&s.viewKey&&!selectedDbs.has(s.id)){if(!native)throw new Error('Existing Ruru database view is not yet supported');const view=s.dbId?native.view(s.dbId,s.viewKey,0,0):undefined;return {filterSet:view?.filterSet??null,activeFilterName:null};}return {filterSet:f?.filterSet??null,activeFilterName:f?.activeFilterName??null};});
-  tool('list_sessions',z.object({}),()=>valid().sort((a,b)=>Number(b.active)-Number(a.active)).map(s=>({id:s.id,gameMode:s.playing?'play':s.mode,white:s.white,black:s.black,event:s.event==='?'?null:s.event,gameUri:s.gameUri,dbId:s.dbId,...(native?{active:s.active,databaseName:dbTitle(s.dbId)}:{}),busy:lib.jobs.get(importJobs.get(s.id)??'')?.status==='running'||stagedImports.get(s.id)?.status==='running'?'import':s.busy,lastImport:(()=>{const staged=stagedImports.get(s.id);if(staged)return staged.status==='running'?null:{status:staged.status==='done'?'complete':staged.status,dbId:staged.dbId,added:staged.added,skipped:staged.skipped,...(staged.error?{error:staged.error}:{})};const j=lib.jobs.get(importJobs.get(s.id)??'');return j&&j.status!=='running'?{status:j.status==='done'?'complete':j.status,dbId:j.dbId,added:j.progress.games,skipped:j.progress.skipped??0,...(j.error?{error:j.error}:{})}:null;})()})));
+  tool('list_sessions',z.object({}),()=>{const list=valid();const focused=list.find(s=>s.active)??(list.length===1?list[0]:undefined);return list.map(s=>({id:s.id,gameMode:s.playing?'play':s.mode,white:s.white,black:s.black,event:s.event==='?'?null:s.event,gameUri:s.gameUri,dbId:s.dbId,...(native?{active:s.id===focused?.id,databaseName:dbTitle(s.dbId)}:{}),busy:lib.jobs.get(importJobs.get(s.id)??'')?.status==='running'||stagedImports.get(s.id)?.status==='running'?'import':s.busy,lastImport:(()=>{const staged=stagedImports.get(s.id);if(staged)return staged.status==='running'?null:{status:staged.status==='done'?'complete':staged.status,dbId:staged.dbId,added:staged.added,skipped:staged.skipped,...(staged.error?{error:staged.error}:{})};const j=lib.jobs.get(importJobs.get(s.id)??'');return j&&j.status!=='running'?{status:j.status==='done'?'complete':j.status,dbId:j.dbId,added:j.progress.games,skipped:j.progress.skipped??0,...(j.error?{error:j.error}:{})}:null;})() }));});
   tool('validate_fen',z.object({...sid,fen:z.string()}).strict(),a=>{select(a.sessionId);return validFenSyntax(a.fen);});
   tool('valid_moves',z.object({...sid,square:z.string()}).strict(),a=>command(select(a.sessionId).id,'valid_moves',a));
   tool('get_game_segment',z.object({...sid,fromMove:z.number().int().min(1),toMove:z.number().int().min(1),analysis:z.boolean().optional()}).strict(),async a=>{const s=select(a.sessionId);const pos=await command(s.id,'get_position',{allMoves:true,includePgn:true});return getGameSegment(pos,a);});

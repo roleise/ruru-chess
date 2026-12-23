@@ -8,7 +8,7 @@ type Slot={key:string;enabled:boolean;primary:boolean;overrides:Record<string,st
 type Group={slots:Slot[];running:boolean;generation:number;searchFen:string|null;searchMoves:string[]};
 type Saved={key:string;primary:boolean;overrides:Record<string,string>};
 export class TestKibitzers {
- private groups=new Map<string,Group>();private owners=new Map<string,{sid:string;key:string}>();private identities=new Map<string,EngineIdentity>();
+ private groups=new Map<string,Group>();private owners=new Map<string,{sid:string;key:string}>();private identities=new Map<string,{signature:string;identity:EngineIdentity}>();private probing=new Map<string,Promise<EngineIdentity>>();
  private lib:Library;private analysis:AnalysisManager;private defaultEngine:()=>string;private saveOwnerOptions?:(id:string,params:Record<string,string>)=>Promise<unknown>;
  constructor(lib:Library,analysis:AnalysisManager,defaultEngine:()=>string,saveOwnerOptions?:(id:string,params:Record<string,string>)=>Promise<unknown>){this.lib=lib;this.analysis=analysis;this.defaultEngine=defaultEngine;this.saveOwnerOptions=saveOwnerOptions;}
  private engine(key:string):EngineConfig {const e=this.lib.settings.engines.find(x=>x.id===key||x.name===key);if(!e)throw new Error('Unknown engine');return e;}
@@ -29,13 +29,38 @@ export class TestKibitzers {
  async stop(sid:string){const g=this.groups.get(sid);if(!g)return;g.running=false;g.generation++;await Promise.all(g.slots.map(s=>this.analysis.stop(this.id(sid,s.key))));}
  close(sid:string){const g=this.groups.get(sid);if(!g)return;g.running=false;g.generation++;for(const s of g.slots){const id=this.id(sid,s.key);this.analysis.close(id);this.owners.delete(id);}this.groups.delete(sid);}
  closeAll(){for(const sid of [...this.groups.keys()])this.close(sid);}
- analysisFor(sid:string,fen:string){const g=this.group(sid);return {fen,kibitzer:g.running?'running':'stopped',searching:g.running,engines:g.slots.map(s=>({engineKey:s.key,name:this.engine(s.key).name,primary:s.primary,enabled:s.enabled,searching:g.running&&s.enabled,lines:(s.latest?.fen===fen?s.latest.lines:[]).map(l=>({multipv:l.multipv,depth:l.depth,nodes:l.nodes,scoreWhite:{...(l.cp===null?{}:{cp:l.cp}),...(l.mate===null?{}:{mate:l.mate})},moves:l.san}))}))};}
+ analysisFor(sid:string,fen:string){const g=this.group(sid);return {fen,kibitzer:g.running?'running':'stopped',searching:g.running,engines:g.slots.map(s=>({engineKey:s.key,name:this.engine(s.key).name,primary:s.primary,enabled:s.enabled,searching:g.running&&s.enabled,lines:(s.latest?.fen===fen?s.latest.lines:[]).map(l=>({multipv:l.multipv,depth:l.depth,nodes:l.nodes,scoreWhite:{...(l.cp===null?{}:{cp:l.cp}),...(l.mate===null?{}:{mate:l.mate})},...(l.wdlWhite?{wdlWhite:l.wdlWhite}:{}),moves:l.san}))}))};}
  async add(sid:string,key:string,fen:string){const g=this.group(sid),e=this.engine(key);if(g.slots.some(s=>s.key===e.id))throw new Error('Engine already added');if(g.slots.length>=4)throw new Error('At most four kibitzers');g.slots.push({key:e.id,primary:false,enabled:true,overrides:{},latest:null});this.persist(g);if(g.running)await this.start(sid,fen);}
  async remove(sid:string,key:string){const g=this.group(sid),s=this.slot(g,key);if(s.primary)throw new Error('Cannot remove primary');const id=this.id(sid,s.key);this.analysis.close(id);this.owners.delete(id);g.slots=g.slots.filter(x=>x!==s);this.persist(g);}
  role(sid:string,key:string){const g=this.group(sid),s=this.slot(g,key);if(!s.enabled)throw new Error('Cannot make a paused engine primary');for(const x of g.slots)x.primary=x===s;this.persist(g);}
  async enabled(sid:string,key:string,enabled:boolean,fen:string){const g=this.group(sid),s=this.slot(g,key);if(s.primary&&!enabled)throw new Error('Cannot pause primary');s.enabled=enabled;if(!enabled){const id=this.id(sid,s.key);this.analysis.close(id);this.owners.delete(id);s.latest=null;}else if(g.running)await this.start(sid,fen);}
  async reset(sid:string,fen:string){const g=this.group(sid),wasRunning=g.running;for(const s of g.slots){const id=this.id(sid,s.key);this.analysis.close(id);this.owners.delete(id);}const key=this.defaultEngine()||this.lib.settings.engines[0]?.id;if(!key)throw new Error('No default engine');g.slots=[{key,primary:true,enabled:true,overrides:{},latest:null}];g.searchFen=null;g.searchMoves=[];this.persist(g);if(wasRunning)await this.start(sid,fen);}
- async identity(key:string){let i=this.identities.get(key);if(!i){const e=this.engine(key);i=await probeEngine(e.path,e.args??[]);this.identities.set(key,i);}return i;}
+ private signature(e:EngineConfig){return JSON.stringify([e.path,e.args??[]]);}
+ cachedIdentity(key:string):EngineIdentity|undefined {const e=this.engine(key),cached=this.identities.get(e.id);return cached?.signature===this.signature(e)?cached.identity:undefined;}
+ async identity(key:string,catalogueTimeout?:number){
+  const e=this.engine(key),signature=this.signature(e),cached=this.cachedIdentity(e.id);if(cached)return cached;
+  const probeKey=e.id+':'+signature;let pending=this.probing.get(probeKey);
+  if(!pending){pending=probeEngine(e.path,e.args??[],catalogueTimeout!==undefined?{identifyOnly:true,startupTimeoutMs:catalogueTimeout}:{}).then(identity=>{this.identities.set(e.id,{signature,identity});return identity;}).finally(()=>this.probing.delete(probeKey));this.probing.set(probeKey,pending);}
+  return pending;
+ }
+ async engineCatalogue(includeOptions=false){
+  const engines=[...this.lib.settings.engines];
+  if(includeOptions){
+   // Bound total duration and running child processes. Incomplete probes are explicitly marked, not invented.
+   const deadline=Date.now()+16000;
+   const pass=async(limit:number)=>{
+    const pending=engines.filter(e=>!this.cachedIdentity(e.id)&&!this.probing.has(e.id+':'+this.signature(e)));let index=0;
+    const probe=async()=>{while(index<pending.length){const remaining=deadline-Date.now()-1800;if(remaining<300)return;const e=pending[index++];try{await this.identity(e.id,Math.min(limit,remaining));}catch{ /* configured engine remains in inventory */ }}};
+    await Promise.all(Array.from({length:Math.min(4,pending.length)},()=>probe()));
+   };
+   await pass(2500);
+   // Slow-starting engines get one longer attempt with the remaining shared budget.
+   await pass(8000);
+  }
+  return engines.map(e=>{const identity=this.cachedIdentity(e.id);const base={key:e.id,name:e.name,uciName:identity?.name??e.name,defaultParams:Object.fromEntries(Object.entries(e.options??{}).map(([k,v])=>[k,String(v)]))};
+   if(!includeOptions)return base;
+   return {...base,options:(identity?.options??[]).map(o=>({name:o.name,type:o.type,default:o.default==='<empty>'?'':o.default??null,min:o.min===undefined?null:String(o.min),max:o.max===undefined?null:String(o.max),vars:o.vars??null})),...(!identity?{optionsAvailable:false}:{})};});
+ }
  async setOptions(sid:string,key:string|undefined,params:Record<string,string>,fen:string,guard:()=>Promise<unknown>){const g=this.group(sid),s=this.slot(g,key),i=await this.identity(s.key),next={...s.overrides};await guard();
   for(const [name,value] of Object.entries(params)){const option=i.options.find(o=>o.name.toLowerCase()===name.toLowerCase());if(!option||option.type==='button'||/file|path/i.test(name)||/[\r\n\x00]/.test(value)||value.length>256)throw new Error('Unsupported engine option');
    if(option.type==='spin'){const n=Number(value);if(!Number.isInteger(n)||(option.min!==undefined&&n<option.min)||(option.max!==undefined&&n>option.max)||(/threads/i.test(name)&&n>4)||(/hash/i.test(name)&&n>256)||(/multipv/i.test(name)&&n>5))throw new Error('Invalid or unsafe engine option');}

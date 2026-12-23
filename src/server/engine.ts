@@ -35,6 +35,8 @@ export interface PvLine {
   cp: number | null;
   /** ματ σε n (θετικό: κερδίζουν τα λευκά) */
   mate: number | null;
+  /** Win/draw/loss probabilities in permille, from White’s perspective when provided by UCI. */
+  wdlWhite?: { win: number; draw: number; loss: number };
   bound: '' | 'lower' | 'upper';
   nodes: number;
   nps: number;
@@ -131,7 +133,8 @@ export class UciEngine {
     return () => this.listeners.delete(fn);
   }
 
-  async start(): Promise<EngineIdentity> {
+  async start(timeoutMs?: number, waitReady = true): Promise<EngineIdentity> {
+    const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
     if (!fs.existsSync(this.exe)) throw new Error(`Δεν βρέθηκε η μηχανή: ${this.exe}`);
     let proc: ChildProcessWithoutNullStreams;
     try {
@@ -174,9 +177,9 @@ export class UciEngine {
         if (o) id.options.push(o);
       }
       return line === 'uciok';
-    }, 10000);
+    }, timeoutMs === undefined ? 10000 : Math.max(1, deadline! - Date.now()));
     this.identity = id;
-    await this.ready();
+    if(waitReady)await this.ready(deadline === undefined ? 30000 : Math.max(1, deadline - Date.now()));
     return id;
   }
 
@@ -251,8 +254,8 @@ export class UciEngine {
     });
   }
 
-  ready(): Promise<void> {
-    return this.request('isready', (l) => l === 'readyok', 30000);
+  ready(timeoutMs = 30000): Promise<void> {
+    return this.request('isready', (l) => l === 'readyok', timeoutMs);
   }
 
   /**
@@ -401,7 +404,7 @@ export class UciEngine {
   }
 }
 
-function parseInfo(line: string, pos: Position, whiteToMove: boolean): PvLine | null {
+export function parseInfo(line: string, pos: Position, whiteToMove: boolean): PvLine | null {
   const t = line.split(/\s+/);
   const pv: PvLine = { multipv: 1, depth: 0, seldepth: 0, cp: null, mate: null, bound: '', nodes: 0, nps: 0, time: 0, tbhits: 0, uci: [], san: [] };
   for (let i = 1; i < t.length; i++) {
@@ -434,6 +437,15 @@ function parseInfo(line: string, pos: Position, whiteToMove: boolean): PvLine | 
         else if (kind === 'mate') pv.mate = whiteToMove ? v : -v;
         if (t[i + 1] === 'lowerbound' || t[i + 1] === 'upperbound') {
           pv.bound = t[++i] === 'lowerbound' ? 'lower' : 'upper';
+        }
+        break;
+      }
+      case 'wdl': {
+        const values = t.slice(i + 1, i + 4).map(Number);
+        if (values.length === 3 && values.every(v => Number.isInteger(v) && v >= 0 && v <= 1000) && values.reduce((a,b) => a+b, 0) === 1000) {
+          const [win, draw, loss] = values;
+          pv.wdlWhite = whiteToMove ? {win, draw, loss} : {win:loss, draw, loss:win};
+          i += 3;
         }
         break;
       }

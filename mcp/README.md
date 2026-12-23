@@ -45,6 +45,16 @@ Saved synchronization sources can be configured in Settings → Databases & Onli
 
 The server supports PGN, Ruru databases, CBH, CBV, HCE, Scid, ZIP and 7z imports through the registered desktop library or the isolated test profile, additional search filters, engine and opening-book settings, and Syzygy tablebases. Full behavioral parity with ChessRoller for every possible input is not established.
 
+### Engine catalogue, WDL, ECO and diagrams
+
+`list_engines` without `includeOptions` returns configured engine identities and parameters immediately; it does not start engine processes. With `includeOptions: true`, UCI identity probes use bounded startup time and concurrency. The entire inventory is returned with an explicit engine count in the compact adapter; `optionsAvailable: false` marks entries whose detailed metadata was not available within the bounded probe. Cached identities are associated with the configured executable and arguments. The compact response also reports the number and names of engines whose option metadata is unavailable. Detailed rows shared across engine profiles are deduplicated losslessly: `options.rowRefs` are zero-based indices into `engineOptionRows.rows` in the additional summary content, interpreted using its columns.
+
+`get_analysis` includes `wdlWhite` (win, draw, loss in permille from White's perspective) when the selected UCI engine supplies valid WDL information. The analysis session enables the engine's WDL option when supported unless an explicit engine option overrides it. Missing WDL is omitted.
+
+`get_position` derives a missing ECO code from the full stored standard-game mainline and sets `gameInfo.ecoDerived` without editing the saved game. New PGN records with missing ECO receive a classification; explicitly supplied tags remain as recorded.
+
+`render_diagram_svg` historically returns PNG. The desktop and isolated test board share an opaque truecolor RGB 1600 × 1600 PNG renderer using the selected Ruru board theme and piece assets, with optional 180-degree orientation. It exports only the board, without window chrome. A textured theme naturally compresses less efficiently than a flat-colour theme. The PNG is encoded as lossless 8-bit RGB without a redundant alpha channel.
+
 ## Tool reference
 
 A star (★) marks a required top-level input. Session-specific tools accept `sessionId` where listed by `tools/list`. The complete schema is available in [tool-input-contract.json](../private-mcp/mcp/tool-input-contract.json).
@@ -77,7 +87,7 @@ A star (★) marks a required top-level input. Session-specific tools accept `se
 | `new_game` | – | Begin a new game in the window. |
 | `next_move` | – | Advance one half-move. |
 | `offer_draw` | – | Offer a draw. |
-| `open_game` | `uri`★, `reveal` | Open a database game URI. Open the selected game in the real desktop board. Protected sources may be saved as copies. |
+| `open_game` | `uri`★, `reveal` | Open a database game URI. Open the selected game in the real desktop board. If the current board has unsaved edits, a new visible board is opened and the old one is retained (the response contains preservedUnsaved and the new sessionId). Protected sources may be saved as copies. |
 | `play_moves` | `moves`★, `mode` | Submit a sequence of moves to the game controller. |
 | `previous_move` | – | Go back one half-move. |
 | `promote_variation` | `pathKey`★ | Promote a variation. |

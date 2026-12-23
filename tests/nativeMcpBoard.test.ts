@@ -1,4 +1,8 @@
 import { createServer } from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import { expect, it } from 'vitest';
 import { registerNativeMcpManager } from '../src/server/native-mcp-manager.ts';
 
@@ -11,6 +15,10 @@ it('registers only real owner board sessions and follows their focus, never a fi
     post: (path: string, handler: (req: any) => any) => handlers.set(path, handler),
     broadcast: (_event: string, data: { id: string; sid: string; method: string }) => {
       commands.push(data);
+      if(data.method==='open_game'){
+        callRoute('/api/mcp-board/heartbeat',{id:'new-window:mcp-folder',bridgeId:'new',active:true,focusedAt:Date.now(),white:'Loaded White',black:'Loaded Black',gameUri:null,dbId:null});
+        callRoute('/api/mcp-board/reply',{id:data.id,sid:data.sid,result:{openedTabId:'mcp-folder',preservedUnsaved:true}});return;
+      }
       callRoute('/api/mcp-board/reply', { id: data.id, sid: data.sid, result: { fen: '7k/8/8/8/8/8/8/K7 b - - 0 10', ply: 19, turn: 'b', mainlineLength: 21, gameInfo: { standard: { White: 'Synthetic White', Black: 'Synthetic Black', Result: '1-0' } } } });
     },
   };
@@ -34,12 +42,13 @@ it('registers only real owner board sessions and follows their focus, never a fi
     await expect.poll(() => callRoute('/api/mcp/control').state).toBe('running');
   }
   const hb = (id: string, focus: number) => callRoute('/api/mcp-board/heartbeat', { id, bridgeId: id, active: true, focusedAt: focus, gameUri: 'db://my/1', dbId: 'my', white: 'Synthetic White', black: 'Synthetic Black', event: 'Bot game' });
+  const fixtureDir=fs.mkdtempSync(path.join(os.tmpdir(),'mcp-open-'));
   try {
     await start();
     expect(await tool('list_sessions')).toEqual([]);
     const now = Date.now(); hb('older:board', now - 1000); hb('current:board', now);
     const sessions = await tool('list_sessions');
-    expect(sessions.map((s: { id: string }) => s.id)).toEqual(['current:board', 'older:board']);
+    expect(sessions.map((s: { id: string; active:boolean }) => [s.id,s.active])).toEqual([['current:board',true],['older:board',false]]);
     const pos = await tool('get_position');
     expect(pos).toMatchObject({ ply: 19, databaseName: 'My Games', gameUri: 'db://my/1', sessionId: 'current:board' });
     expect(commands.at(-1)?.sid).toBe('current:board');
@@ -47,9 +56,13 @@ it('registers only real owner board sessions and follows their focus, never a fi
     expect(commands.at(-1)?.sid).toBe('older:board');
     const protectedCopy = await tool('copy_games', {dbId:'ref',uris:['db://my/1']});
     expect(protectedCopy.error).toMatch(/read-only/);
+    const pgn=path.join(fixtureDir,'game.pgn');fs.writeFileSync(pgn,'[Event "Synthetic game"]\n[Result "*"]\n\n1. e4 e5 *');
+    const opened=await tool('open_game',{sessionId:'current:board',uri:pathToFileURL(pgn).href});
+    expect(opened).toMatchObject({success:true,sessionId:'new-window:mcp-folder',preservedUnsaved:true});
+    expect((await tool('list_sessions')).map((s:{id:string})=>s.id)).toContain('current:board');
     callRoute('/api/mcp/control/stop');
     expect(callRoute('/api/mcp/control').state).toBe('stopped');
     await start();
     expect(await tool('list_sessions')).toEqual([]);
-  } finally { stop(); }
+  } finally { stop();fs.rmSync(fixtureDir,{recursive:true,force:true}); }
 });

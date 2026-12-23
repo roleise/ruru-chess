@@ -214,10 +214,16 @@ export class AnalysisManager {
     const s = await this.session(sessionId, engineId);
     const name = s.engine.identity.name;
     if (this.seq.get(sessionId) !== my) return { engine: name };
-    if (testOptions && Object.keys(testOptions).length) {
-      await s.engine.stop();
-      if (this.seq.get(sessionId) !== my) return { engine: name };
-      for (const [key,value] of Object.entries(testOptions)) s.engine.setOption(key,value);
+    if (testOptions) {
+      const options = {...testOptions};
+      // MCP analyses should expose WDL when supported, without persisting an engine setting.
+      const wdl = s.engine.identity.options.find(o => o.name.toLowerCase() === 'uci_showwdl' && o.type === 'check');
+      if (wdl && !Object.keys(options).some(key => key.toLowerCase() === 'uci_showwdl')) options[wdl.name] = 'true';
+      if (Object.keys(options).length) {
+        await s.engine.stop();
+        if (this.seq.get(sessionId) !== my) return { engine: name };
+        for (const [key,value] of Object.entries(options)) s.engine.setOption(key,value);
+      }
     }
     const ticket = ++s.ticket;
     void s.engine
@@ -554,11 +560,12 @@ export const PROBE_SEARCH_MS = 5000;
  * thread, το πολύ 5″) που πρέπει να δώσει έγκυρη κίνηση — ένα build με εντολές που δεν έχει ο επεξεργαστής κρασάρει
  * εκεί, όχι στο «uci». Σε αποτυχία η διεργασία κλείνει και πετιέται καθαρό μήνυμα.
  */
-export async function probeEngine(exe: string, args: string[] = [], opts: { search?: boolean } = {}): Promise<EngineIdentity> {
+export async function probeEngine(exe: string, args: string[] = [], opts: { search?: boolean; startupTimeoutMs?: number; identifyOnly?: boolean } = {}): Promise<EngineIdentity> {
   const e = new UciEngine(exe, args);
   try {
-    const identity = await e.start();
+    const identity = await e.start(opts.startupTimeoutMs, !opts.identifyOnly);
     if (opts.search) await searchCheck(e);
+    if (opts.identifyOnly) return identity;
     const build = await e.buildInfo();
     return build ? { ...identity, build } : identity;
   } finally {

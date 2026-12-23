@@ -10,6 +10,23 @@ export function compactTable(rows) {
   return JSON.stringify(table).length < JSON.stringify(rows).length ? table : rows;
 }
 
+// A detailed inventory often contains the same UCI option rows for many engines.
+// Share identical rows within this response only; references are zero-based and reversible.
+export function compactEngineInventory(engines){
+  const ordinary=engines.map(engine=>Array.isArray(engine.options)?{...engine,options:compactTable(engine.options)}:engine);
+  const options=engines.flatMap(e=>Array.isArray(e.options)?e.options:[]);
+  if(!options.length)return {engines:ordinary};
+  const columns=Object.keys(options[0]);
+  if(!columns.length||options.some(row=>!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).length!==columns.length||columns.some(key=>!Object.hasOwn(row,key))))return {engines:ordinary};
+  const rows=[],index=new Map();
+  const refs=engines.map(e=>{if(!Array.isArray(e.options)||!e.options.length)return e;
+    const rowRefs=e.options.map(option=>{const values=columns.map(k=>option[k]),key=JSON.stringify(values);let i=index.get(key);if(i===undefined){i=rows.length;rows.push(values);index.set(key,i);}return i;});
+    return {...e,options:{columns,rowRefs,sharedRows:'engineOptionRows'}};
+  });
+  const engineOptionRows={columns,rows};
+  return JSON.stringify(refs).length+JSON.stringify(engineOptionRows).length<JSON.stringify(ordinary).length?{engines:refs,engineOptionRows}:{engines:ordinary};
+}
+
 // Distinguish the saved score from the position at the cursor. These are
 // derived display facts; the native move tree, tags and position fields remain intact.
 export function gameCursorFacts(value) {
@@ -38,7 +55,7 @@ export function compactChatResult(name,result) {
   if(result?.isError||!Array.isArray(result?.content))return result;
   const text=result.content.find(item=>item.type==='text');
   if(!text)return result;
-  let value;
+  let value,engineOptionRows;
   try {value=JSON.parse(text.text);} catch {return result;}
   if(!value||typeof value!=='object')return result;
   if(['get_position','render_diagram_svg'].includes(name)&&value.positionFacts){
@@ -54,9 +71,16 @@ export function compactChatResult(name,result) {
     const table=compactTable(value.rows);
     if(!Array.isArray(table))value={...value,...table};
   } else if(name==='list_engines'&&Array.isArray(value)){
-    value=value.map(engine=>Array.isArray(engine.options)?{...engine,options:compactTable(engine.options)}:engine);
+    const compact=compactEngineInventory(value);value=compact.engines;engineOptionRows=compact.engineOptionRows;
   }
-  return {...result,content:result.content.map(item=>item===text?{...item,text:JSON.stringify(value)}:item)};
+  const content=result.content.map(item=>item===text?{...item,text:JSON.stringify(value)}:item);
+  if(name==='list_engines'&&Array.isArray(value)){
+    const detailed=value.some(e=>Array.isArray(e.options)||e.options?.columns||e.optionsAvailable===false);
+    const missing=value.filter(e=>e.optionsAvailable===false).map(e=>e.name);
+    const summaryDe=`${value.length} konfigurierte Engines. Verwende engineCount als Anzahl.`+(detailed?` Detailoptionen verfügbar: ${value.length-missing.length}. Nicht verfügbar: ${missing.length}${missing.length?' ('+missing.join(', ')+')':''}.`:'' );
+    content.push({type:'text',text:JSON.stringify({engineCount:value.length,...(detailed?{optionsAvailableCount:value.length-missing.length,optionsMissingCount:missing.length,optionsMissingEngines:missing}:{}),...(engineOptionRows?{engineOptionRows}:{}),summaryDe})});
+  }
+  return {...result,content};
 }
 export function compactDescription(name) {
   if(name==='get_position')return ' Deutsch: gameCursorFacts.summaryDe und positionFacts.summaryDe verwenden. mainlineLength ist die gesamte gespeicherte Hauptlinie; moves und movesWindow sind ggf. nur ein Zugfenster. Result * bedeutet offen/nicht angegeben. Niemals aus Brettstatus ongoing auf das gespeicherte Ergebnis schließen. Fokussiertes Fenster: sessionId weglassen; allMoves/includePgn nur bei ausdrücklichem Wunsch.';
