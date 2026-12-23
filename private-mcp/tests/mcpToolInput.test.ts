@@ -4,8 +4,8 @@ import {compatibleToolInput} from '../mcp/tool-input.ts';
 import contract from '../mcp/tool-input-contract.json' with {type:'json'};
 
 describe('public MCP argument contract',()=>{
-  it('advertises the 58 reference argument structures and uses the public error format',()=>{
-    expect(Object.keys(contract)).toHaveLength(58);
+  it('advertises the 58 reference argument structures and segment extension and uses the public error format',()=>{
+    expect(Object.keys(contract)).toHaveLength(59);
     const schema=compatibleToolInput('get_games',z.object({sessionId:z.string().optional(),limit:z.number().int().min(1).max(100).optional(),offset:z.number().int().min(0).optional()}).strict())['~standard'];
     expect(schema.jsonSchema.input()).toEqual(contract.get_games);
     expect(schema.validate({limit:0}).value).toEqual({ok:false,message:'MCP error -32602: Input validation error: Invalid arguments for tool get_games: Number must be greater than or equal to 1 at limit'});

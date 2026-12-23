@@ -299,7 +299,7 @@ export class UciEngine {
    */
   async analyse(
     fen: string,
-    limits: { infinite?: boolean; movetime?: number; depth?: number; nodes?: number },
+    limits: { infinite?: boolean; movetime?: number; depth?: number; nodes?: number; searchMoves?: string[] },
     multipv: number,
     onUpdate: (u: AnalysisUpdate) => void,
     throttleMs = 150,
@@ -310,6 +310,7 @@ export class UciEngine {
     const gen = ++this.gen;
     await this.halt();
     const pos = Position.fromFen(fen);
+    if (limits.searchMoves?.some(u => !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u) || !pos.parseUci(u))) throw new Error('Invalid search move');
     const whiteToMove = pos.turn === 0;
     const lines = new Map<number, PvLine>();
     let hashfull = 0;
@@ -376,6 +377,7 @@ export class UciEngine {
       if (limits.nodes) go += ` nodes ${limits.nodes}`;
       if (go === 'go') go += ' infinite';
     }
+    if (limits.searchMoves?.length) go += ` searchmoves ${limits.searchMoves.join(' ')}`;
     this.searching = true;
     this.send(go);
     return done;

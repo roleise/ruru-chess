@@ -234,6 +234,11 @@ export class Library {
     return undefined;
   }
 
+  inspectOpen(id: string): { open: boolean; gameCount: number | null } {
+    const h = this.open.get(id);
+    return h ? { open: true, gameCount: h.db.count(false) } : { open: false, gameCount: null };
+  }
+
   /** Ανοιχτή σύνδεση στη βάση (με το ευρετήριο θέσεων αν υπάρχει). */
   handle(id: string): OpenDb {
     const e = this.find(id);

@@ -11,7 +11,7 @@ const directionOrder: Record<number, number[]> = {
   [KING]: [15, 16, 17, 1, -15, -16, -17, -1],
 };
 
-export function orderedLegalMoves(position: Position): number[] {
+export function orderedLegalMoves(position: Pick<Position,'board'|'turn'|'legalMoves'>): number[] {
   function key(move: number): number[] {
     const from = moveFrom(move), to = moveTo(move);
     const piece = pieceType(position.board[from]);
@@ -33,7 +33,7 @@ export function orderedLegalMoves(position: Position): number[] {
   }).map(entry => entry.move);
 }
 
-export function terminalPositionResult(position: Position): string | undefined {
+export function terminalPositionResult(position: Pick<Position,'status'|'turn'>): string | undefined {
   const status = position.status();
   if (status === 'ongoing') return undefined;
   return status === 'checkmate' ? (position.turn === 0 ? '0-1' : '1-0') : '1/2-1/2';

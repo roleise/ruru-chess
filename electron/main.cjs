@@ -1324,6 +1324,7 @@ function attachNavigationGuards(wc) {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
+            backgroundThrottling: false, // Keep the native MCP board registered while Cherry is foreground.
           },
         },
       };
@@ -1367,6 +1368,7 @@ function createWindow(targetUrl, opts = {}) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false, // Native MCP uses the actual board even when the app is in the background.
     },
   });
 

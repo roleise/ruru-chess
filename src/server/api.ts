@@ -18,7 +18,7 @@ import { checkPgnFile, pgnForSending } from '../core/pgnFile.ts';
 import { FILE_MAX_GAMES } from '../core/social.ts';
 import { GF_DELETED, GameDatabase, type DictName, type GameRow, type SearchCriteria } from './db/store.ts';
 import { HANDLED, type Req, type Router } from './http.ts';
-import { HttpError, Library, type EngineConfig } from './library.ts';
+import { HttpError, Library, originOf, type EngineConfig } from './library.ts';
 import { AnalysisManager, addEngine, probeEngine, validHistory } from './analysis.ts';
 import { pressureMove } from './pressure.ts';
 import { discoverEnginesAsync } from './engine.ts';
@@ -233,6 +233,8 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
     const n = Number(v);
     return Number.isFinite(n) ? n : def;
   };
+
+  const mcpWritable=(id:string)=>{const entry=lib.find(id);return entry.kind==='mygames'||entry.kind==='user'&&originOf(entry)!=='book'&&(lib.settings.ui as Record<string,unknown>|undefined)?.referenceDb!==id;};
 
   // -------------------------------------------------------------------------
   // Θέσεις: ευρετήριο ή σάρωση
@@ -513,6 +515,30 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
     return { id: g.row.id, row: g.row, pgn: writeGame(game, { maxLine: 0 }) };
   });
 
+  r.get('/api/mcp-board/db/:id/game/:gid', async (req) => {
+    const file=fs.realpathSync(lib.find(req.params.id).file);
+    const {openReadSnapshot}=await import('../../private-mcp/mcp/read-snapshot.ts');const snapshot=openReadSnapshot(file);
+    try{const g=snapshot.db.getGame(num(req.params.gid));if(!g)throw new HttpError(404,'Game not found');const game=decodeGame(g.tokens,g.comments,g.fen??START_FEN);game.headers={...game.headers,...g.headers};const result={id:g.row.id,row:g.row,pgn:writeGame(game,{maxLine:0})};snapshot.verify();return result;}finally{snapshot.close();}
+  });
+
+  r.post('/api/mcp-board/db/:id/game/:gid', (req) => {
+    if (typeof req.body?.expected !== 'string' || typeof req.body?.pgn !== 'string') throw new HttpError(400, 'Invalid test save');
+    if(!mcpWritable(req.params.id))throw new HttpError(403,'Save a copy into an editable database');
+    const id = num(req.params.gid), gdb = db(req);
+    const [replacement] = gameFromPgn(req.body.pgn);
+    const currentPgn = () => {
+      const stored = gdb.getGame(id);
+      if (!stored) throw new HttpError(404, 'Game no longer exists');
+      const game = decodeGame(stored.tokens, stored.comments, stored.fen ?? START_FEN);
+      game.headers = { ...game.headers, ...stored.headers };
+      return writeGame(game, { maxLine: 0 });
+    };
+    gdb.replaceGame(id, replacement, () => currentPgn() === req.body.expected);
+    lib.markChanged(req.params.id);
+    invalidateViews(req.params.id);
+    return { pgn: currentPgn() };
+  });
+
   r.put('/api/db/:id/game/:gid', (req) => {
     const [g] = gameFromPgn(String(req.body?.pgn ?? ''));
     db(req).replaceGame(num(req.params.gid), g);
@@ -539,6 +565,17 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
   };
   // και για το «Οι παρτίδες μου» (mygames.ts)
   lib.addPgn = (id, pgn) => insertPgn(id, pgn,true).length;
+
+  r.post('/api/mcp-board/db/:id/save-copy', (req) => {
+    const entry=lib.find(req.params.id);
+    if(!mcpWritable(req.params.id))throw new HttpError(403,'Choose an editable database');
+    if (typeof req.body?.pgn !== 'string') throw new HttpError(400, 'Invalid test save');
+    const parsed = parseGames(req.body.pgn);
+    if (parsed.length !== 1 || parsed[0].error) throw new HttpError(400, 'Invalid game');
+    if(entry.kind==='mygames'){const copy=saveMcpCopy(req.params.id,req.body.pgn);return {id:Number(copy.uri.split('/').at(-1)),result:copy.result};}
+    const [id] = insertPgn(req.params.id, req.body.pgn);
+    return { id };
+  });
 
   r.post('/api/db/:id/games', (req) => ({ ids: insertPgn(req.params.id, String(req.body?.pgn ?? '')) }));
 
@@ -1478,7 +1515,10 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
     const depth = req.body?.depth ? Math.max(1, Math.min(60, Math.round(num(req.body.depth, 10)))) : 0;
     const limits = nodes ? { nodes } : depth ? { depth } : { movetime: Math.max(50, num(req.body?.movetime, 1000)) };
     const multipv = Math.max(1, Math.min(5, Math.round(num(req.body?.multipv, 1))));
-    const u = await analysis.evaluate(engineId, String(req.body?.fen), limits, extra, play, multipv, validHistory(req.body?.startFen, req.body?.moves, String(req.body?.fen)));
+    const scope = typeof req.body?.mcpScope==='string' && /^[0-9a-f-]{36}$/.test(req.body.mcpScope) ? req.body.mcpScope : undefined;
+    if(req.body?.mcpTablebases&&!scope)throw new HttpError(403,'Tablebases require an MCP game');
+    if(scope){if(req.body?.mcpTablebases){const {isolatedTablebaseDir}=await import('../../private-mcp/mcp/tablebase.ts');extra.SyzygyPath=isolatedTablebaseDir(lib as unknown as Parameters<typeof isolatedTablebaseDir>[0],true);}else extra.SyzygyPath='';}
+    const u = await analysis.evaluate(engineId, String(req.body?.fen), limits, extra, play, multipv, validHistory(req.body?.startFen, req.body?.moves, String(req.body?.fen)), undefined, scope);
     return { bestmove: u.bestmove, line: u.lines[0] ?? null, ...(multipv > 1 ? { lines: u.lines } : {}) };
   });
   /**
@@ -1522,6 +1562,8 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
   });
 
   // -------------------------------------------------------------------------
+  r.get('/api/mcp-board/book', async (req) => {const {openingBookMoves}=await import('../../private-mcp/mcp/opening-books.ts');return {moves:openingBookMoves(lib.settings.bookPath,req.query.get('book')??undefined,req.query.get('fen')??START_FEN,undefined,true)};});
+
   // Online (Lichess): βιβλίο ανοιγμάτων, cloud αξιολόγηση, tablebases
 
   const onlineCache = new Map<string, unknown>();
@@ -1650,7 +1692,12 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
   });
 
   void RESULT_TEXT;
-  return { saveMcpCopy(id: string, pgn: string) {
+  function mcpView(dbId:string,key:string,offset:number,limit:number) {
+    if(!key.startsWith(dbId+':'))return undefined;
+    const v=views.get(key);if(!v)return undefined;
+    return {total:v.ids.length,ids:Array.from(v.ids.slice(offset,offset+limit)),filterSet:{filter:v.spec.filter??{},...(v.spec.fen?{fen:v.spec.fen}:{}),...(v.spec.sort?{sort:v.spec.sort}:{})}};
+  }
+  function saveMcpCopy(id: string, pgn: string) {
     const entry = lib.find(id);
     if (entry.kind !== 'mygames') throw new Error('Only My Games accepts persistent MCP copies');
     if (lib.myGamesRemoving) throw new Error('My Games is being removed');
@@ -1683,5 +1730,6 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager) 
     lib.markChanged(id);
     invalidateViews(id);
     return { result, uri: `db://${id}/${gameId}`, persistent: true };
-  } };
+  }
+  return {invalidateViews,mcpView,saveMcpCopy};
 }

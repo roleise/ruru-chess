@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 export type CatalogueEntry = {id:string;name:string;file:string;kind:string;category?:string|null;role?:string|null};
-export function loadCatalogue(home:string) {
+export function loadCatalogue(home:string,empty=false) {
  const manifest=path.join(home,'.ruru-mcp-catalogue.json');
  const entries=new Map<string,CatalogueEntry>();
  const registeredPaths=new Map<string,string>();
@@ -23,7 +23,7 @@ export function loadCatalogue(home:string) {
   entries.clear();registeredPaths.clear();
   for(const [id,entry] of next){entries.set(id,entry);registeredPaths.set(id,nextPaths.get(id)!);}
  }
- if(fs.existsSync(manifest))replace(JSON.parse(fs.readFileSync(manifest,'utf8')));
+ if(!empty&&fs.existsSync(manifest))replace(JSON.parse(fs.readFileSync(manifest,'utf8')));
  function resolve(id:string) {
   const entry=entries.get(id);if(!entry)throw new Error('Unknown Ruru source database');
   const file=fs.realpathSync(entry.file);

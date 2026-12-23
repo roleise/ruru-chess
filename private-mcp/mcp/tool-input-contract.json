@@ -1086,5 +1086,29 @@
     ],
     "additionalProperties": false,
     "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "get_game_segment": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "fromMove": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "toMove": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "analysis": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "fromMove",
+      "toMove"
+    ],
+    "additionalProperties": false
   }
 }

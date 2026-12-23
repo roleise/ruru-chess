@@ -5,10 +5,10 @@ import {openingBookKey} from './opening-books.ts';
 export type EngineSide={engineId:string;level:number;elo?:number;useBook:boolean;book?:string;useTablebases:boolean;resigns:boolean};
 export type PlayClock={base:number;inc:number;whiteBase:number;blackBase:number;whiteInc:number;blackInc:number};
 export type PlayConfig={scope?:string;manual:'white'|'black'|'both'|'none';engineId:string;level:number;elo?:number;whiteEngine?:EngineSide;blackEngine?:EngineSide;movetime:number;clock:PlayClock|null;startFen:string;startMoves:string[];randomColor:boolean;status:'configured'|'running'|'paused'|'over';started?:boolean;drawOffered?:boolean};
-function engineSide(lib:Library,player:any):EngineSide|undefined {
+function engineSide(lib:Library,player:any,native=false):EngineSide|undefined {
  if(player==='manual')return undefined;if(!player||typeof player!=='object')throw new Error('Invalid engine player');
  const engine=lib.settings.engines.find(e=>e.id===player.engine||e.name===player.engine);if(!engine)throw new Error('Unknown engine');
- if(player.useTablebases)isolatedTablebaseDir(lib);
+ if(player.useTablebases)isolatedTablebaseDir(lib,native);
  const book=openingBookKey(lib.settings.bookPath,player.book);
  const params=player.params??{};for(const key of Object.keys(params))if(!['Skill Level','UCI_Elo','UCI_LimitStrength'].includes(key))throw new Error('Unsupported play engine option');
  const level=params['Skill Level']===undefined?20:Number(params['Skill Level']);if(!Number.isInteger(level)||level<0||level>20)throw new Error('Invalid skill level');
@@ -17,9 +17,9 @@ function engineSide(lib:Library,player:any):EngineSide|undefined {
  if(params.UCI_LimitStrength==='false'&&elo!==undefined)throw new Error('Inconsistent strength options');
  return {engineId:engine.id,level,useBook:player.useBook!==false,...(book?{book}:{}),useTablebases:Boolean(player.useTablebases),resigns:player.resigns!==false,...(elo!==undefined?{elo}:{})};
 }
-export function makePlayConfig(lib:Library,a:any):PlayConfig {
+export function makePlayConfig(lib:Library,a:any,native=false):PlayConfig {
  const wm=a.white==='manual',bm=a.black==='manual';if(wm===bm&&a.randomColor)throw new Error('randomColor requires one manual side');
- const whiteEngine=engineSide(lib,a.white),blackEngine=engineSide(lib,a.black),engine=whiteEngine??blackEngine;
+ const whiteEngine=engineSide(lib,a.white,native),blackEngine=engineSide(lib,a.black,native),engine=whiteEngine??blackEngine;
  const base=a.timeSeconds??300,inc=a.incrementSeconds??0,wb=a.whiteTimeSeconds??base,bb=a.blackTimeSeconds??base,wi=a.whiteIncrementSeconds??inc,bi=a.blackIncrementSeconds??inc;
  if(![wb,bb,wi,bi].every(x=>Number.isFinite(x)&&x>=0&&x<=86400))throw new Error('Invalid clocks');
  const movetime=Math.round((a.moveTimeSeconds??2)*1000);if(movetime<50||movetime>60000)throw new Error('Move time outside isolated test limits');

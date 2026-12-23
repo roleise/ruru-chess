@@ -122,4 +122,4 @@ Ruru Chess is licensed under **[GPL-3.0-or-later](LICENSE)**, with components un
 
 See [macOS extensions and validation](README_macOS.md), [HIARCS import](README_HCE.md) and [Millennium ChessLink](README_EBOARD.md).
 
-[Privater MCP-Server: Start, Clientanbindung und alle 58 Werkzeuge](mcp/README.md)
+[MCP-Server: Start, Clientanbindung und alle 59 Werkzeuge](mcp/README.md)

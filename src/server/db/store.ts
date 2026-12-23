@@ -709,11 +709,12 @@ export class GameDatabase {
     return gid;
   }
 
-  replaceGame(id: number, g: NewGame): void {
+  replaceGame(id: number, g: NewGame, check?: () => boolean): void {
     this.invalidateCounts();
     const cols = this.headerColumns(g.headers, g.plies, g.flags, g.fen);
-    this.db.exec('BEGIN');
+    this.db.exec(check ? 'BEGIN IMMEDIATE' : 'BEGIN');
     try {
+      if (check && !check()) throw new Error('Database game changed since opening');
       this.prep(`UPDATE games SET white=?, black=?, welo=?, belo=?, event=?, site=?, date=?, round=?, result=?, eco=?, plies=?, annotator=?, flags=?, fen=?, ${this.tagCol}=? WHERE id=?`).run(...cols, id);
       this.prep('UPDATE moves SET data=?, comments=? WHERE id=?').run(tokensToBlob(g.tokens), g.comments ? packJson(g.comments) : null, id);
       this.db.exec('COMMIT');

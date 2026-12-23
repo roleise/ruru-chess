@@ -2,6 +2,12 @@
 import {serveStdio} from './stdio.mjs';
 import {groupTools} from './chat-groups.mjs';
 
+import {fileURLToPath} from 'node:url';
+import {serveUnified} from './unified-stdio.mjs';
+
+if(process.argv.includes('--unified')){
+ await serveUnified(fileURLToPath(import.meta.url),['--compact','--preview-text']);
+}else{
 const group=process.argv.find(arg=>arg.startsWith('--group='))?.slice(8);
 const allowedTools=group===undefined?undefined:groupTools(group);
 const compact=process.argv.includes('--compact');
@@ -19,3 +25,5 @@ await serveStdio(undefined, undefined, async () => {
   const {token} = await request(control+'/token',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   return {url:'http://127.0.0.1:'+port+'/mcp',token};
 },{previewText:compact||process.argv.includes('--preview-text'),compact,allowedTools});
+
+}

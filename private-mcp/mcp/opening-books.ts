@@ -22,9 +22,9 @@ export function buildBuiltinBook(tsv:string,file:string):number {
   }
   return writeBook(file,[...entries.values()]);
 }
-function availableBook(home:string,file:string|undefined){
+function availableBook(home:string,file:string|undefined,native=false){
   if(!file)return undefined;
-  try{const real=fs.realpathSync(file);if(!real.startsWith(fs.realpathSync(home)+path.sep))return undefined;const stat=fs.statSync(real);if(!stat.isFile()||!stat.size||stat.size>64*1024*1024||stat.size%16)return undefined;return {file:real,entries:stat.size/16};}catch{return undefined;}
+  try{const real=fs.realpathSync(file);if(!native&&!real.startsWith(fs.realpathSync(home)+path.sep))return undefined;const stat=fs.statSync(real);if(!stat.isFile()||!stat.size||stat.size>64*1024*1024||stat.size%16)return undefined;return {file:real,entries:stat.size/16};}catch{return undefined;}
 }
 function builtinBook(home:string){
   const file=path.join(home,'.ruru-mcp-builtin-book-v2.bin');
@@ -46,12 +46,12 @@ export function openingBookKey(configured:string|undefined,requested?:string):st
   if(configured&&[ 'ruru-default-book',path.basename(configured),path.parse(configured).name ].includes(requested))return 'ruru-default-book';
   throw Error('Unknown opening book');
 }
-export function listOpeningBooks(configured:string|undefined,home=fs.realpathSync(os.homedir())) {
-  const custom=availableBook(home,configured),builtin=builtinBook(home);
+export function listOpeningBooks(configured:string|undefined,home=fs.realpathSync(os.homedir()),native=false) {
+  const custom=availableBook(home,configured,native),builtin=builtinBook(home);
   return [{key:'builtin',name:'Built-in',format:'polyglot',isDefault:!custom,available:true,entries:builtin.entries},...(configured?[{key:'ruru-default-book',name:path.parse(configured).name,format:'polyglot',isDefault:Boolean(custom),available:Boolean(custom),entries:custom?.entries??null}]:[])];
 }
-export function openingBookMoves(configured:string|undefined,requested:string|undefined,fen:string,home=fs.realpathSync(os.homedir())) {
-  const key=openingBookKey(configured,requested),custom=availableBook(home,configured);
+export function openingBookMoves(configured:string|undefined,requested:string|undefined,fen:string,home=fs.realpathSync(os.homedir()),native=false) {
+  const key=openingBookKey(configured,requested),custom=availableBook(home,configured,native);
   if(key==='ruru-default-book'&&!custom)throw Error('Configured opening book unavailable');
   const selected=key==='builtin'||!custom?builtinBook(home):custom;
   return bookMoves(selected.file,fen);

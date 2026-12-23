@@ -9,6 +9,7 @@ export const descriptions: Record<string, string> = {
   "get_database_info": "Metadaten einer Datenbank lesen.",
   "get_filter": "Den aktuellen exportierbaren Filter lesen.",
   "get_games": "Eine Seite der aktuell gefilterten Partien lesen.",
+  "get_game_segment": "Vollzugbereich beider Seiten lesen, Kommentare und exakte Zugpfade, gespeichertes Ergebnis und aktuelle Zugseite; optional kurze Stockfish-Bewertungen. Brettcursor und gespeicherte Partie getrennt. Keine Brettänderung.",
   "get_position": "Stellung, Partieinformationen und optional Varianten oder PGN lesen.",
   "go_to_end": "Ans Ende der Linie springen.",
   "go_to_move": "Einen Knoten über seinen Pfad auswählen.",

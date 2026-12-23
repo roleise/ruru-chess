@@ -17,14 +17,21 @@ export function gameCursorFacts(value) {
   const resultPGN=typeof tag==='string' && tag.length ? tag : null;
   const labels={'1-0':'Weiß gewinnt (1-0)','0-1':'Schwarz gewinnt (0-1)','1/2-1/2':'Remis (1/2-1/2)','*':'Ergebnis offen oder nicht angegeben (PGN *)'};
   const resultDe=Object.hasOwn(labels,resultPGN)?labels[resultPGN]:'Ergebnis nicht bekannt';
+  const completed=['1-0','0-1','1/2-1/2'].includes(resultPGN);
+  const resultStatusDe=completed?'Gespeicherte Partie ist abgeschlossen.':'Gespeichertes Partieergebnis ist offen oder unbekannt.';
   const cursorPly=Number.isInteger(value.ply)&&value.ply>=0?value.ply:null;
   const mainlineHalfmoves=Number.isInteger(value.mainlineLength)&&value.mainlineLength>=0?value.mainlineLength:null;
   const returnedMoveEntries=Array.isArray(value.moves)?value.moves.length:null;
   const window=Array.isArray(value.moves)&&Number.isInteger(value.movesWindow?.from)&&Number.isInteger(value.movesWindow?.to)?value.movesWindow:null;
+  const fenFields=typeof value.fen==='string'?value.fen.split(/\s+/):[];
+  const fullmoveNumber=fenFields.length===6&&/^\d+$/.test(fenFields[5])?Number(fenFields[5]):null;
+  const currentSide=fenFields[1]==='w'?'Weiß':fenFields[1]==='b'?'Schwarz':null;
+  const lastMoveSide=cursorPly&&currentSide?(currentSide==='Weiß'?'Schwarz':'Weiß'):null;
+  const fullmoveDe=fullmoveNumber===null?'':`Aktueller Vollzug laut FEN: ${fullmoveNumber}, ${currentSide} am Zug. ${lastMoveSide?`Der letzte Halbzug wurde von ${lastMoveSide} ausgeführt.`:''}`;
   const cursorDe=cursorPly===0?'Brettcursor 0 (Startstellung vor dem ersten Halbzug).':cursorPly===null?'Brettcursor unbekannt.':`Brettcursor bei Halbzug ${cursorPly}.`;
   const mainlineDe=mainlineHalfmoves===null?'Gesamtlänge der Hauptlinie unbekannt.':`Gespeicherte Hauptlinie: ${mainlineHalfmoves} Halbzüge.`;
   const windowDe=returnedMoveEntries===null?'':`Die Rückgabe moves enthält ${returnedMoveEntries} Zug-Einträge${window?` im Zugfenster ${window.from}–${window.to}`:''}. Die Gesamtlänge stammt ausschließlich aus mainlineLength.`;
-  return {cursorPly,mainlineHalfmoves,returnedMoveEntries,movesWindow:window,resultPGN,resultDe,summaryDe:`${cursorDe} ${mainlineDe} Gespeichertes Partieergebnis: ${resultDe}. ${windowDe} Schachstatus beschreibt die aktuelle Brettstellung und gibt kein gespeichertes Partieergebnis oder einen laufenden Spielprozess an.`.replace(/\s+/g,' ').trim()};
+  return {cursorPly,fullmoveNumber,currentSide,lastMoveSide,resultStatusDe,mainlineHalfmoves,returnedMoveEntries,movesWindow:window,resultPGN,resultDe,summaryDe:`${cursorDe} ${fullmoveDe} ${mainlineDe} Gespeichertes Partieergebnis: ${resultDe}. ${resultStatusDe} ${windowDe} Schachstatus beschreibt die aktuelle Brettstellung und gibt kein gespeichertes Partieergebnis oder einen laufenden Spielprozess an.`.replace(/\s+/g,' ').trim()};
 }
 
 export function compactChatResult(name,result) {
@@ -40,7 +47,7 @@ export function compactChatResult(name,result) {
     value.positionFacts=facts;
     // The FEN and authoritative occupied-square map convey the same board.
     if(name==='get_position'&&value.fen&&facts.pieceSquaresDe)delete value.board;
-    if(name==='get_position')value={gameCursorFacts:gameCursorFacts(value),...value};
+    if(name==='get_position'){value={gameCursorFacts:gameCursorFacts(value),...value};if(value.sessionId&&['1-0','0-1','1/2-1/2'].includes(value.gameCursorFacts.resultPGN)){delete facts.status;delete value.isGameOver;}}
   } else if(name==='get_position'){
     value={gameCursorFacts:gameCursorFacts(value),...value};
   } else if(['get_games','search_games'].includes(name)&&Array.isArray(value.rows)){

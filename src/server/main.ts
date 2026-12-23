@@ -4,7 +4,7 @@
  */
 // πρώτο: η μετονομασία των φακέλων SkakiBase → Ruru, πριν το paths.ts διαλέξει φακέλους
 import './boot.ts';
-import {registerMcpManager} from './mcp-manager.ts';
+import {registerNativeMcpManager} from './native-mcp-manager.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -29,7 +29,7 @@ import { registerTactics } from './tactics/index.ts';
 import { registerSounds } from './sounds.ts';
 import { connectBrowser, maximizeOnOpen } from './browser.ts';
 import { discoverEnginesAsync } from './engine.ts';
-import { openAppWindow, hasHostCap, sendMcpWindow } from './window.ts';
+import { openAppWindow } from './window.ts';
 import { registerEBoard } from './boards/service.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -62,9 +62,11 @@ registerWatch(router, lib);
 const myGamesRuntime = registerMyGames(router, lib);
 const additionalSync = registerSyncSources(router,lib);
 const isAdditionalSource=(key:string)=>additionalSync.listMcpSources().some(source=>source.key===key);
-const stopManagedMcp = registerMcpManager(router, ROOT, () => lib.entries.map(entry => ({id:entry.id,name:entry.name,file:entry.file,kind:entry.kind,category:(lib.settings.ui as Record<string,unknown>|undefined)?.referenceDb===entry.id?'Reference':originOf(entry)==='book'?'Book':null})), apiRuntime.saveMcpCopy, {list:()=>[...myGamesRuntime.listMcpSources(),...additionalSync.listMcpSources()],start:key=>isAdditionalSource(key)?additionalSync.requestMcpSync(key):myGamesRuntime.requestMcpSync(key),isAdditionalSource}, {available:()=>hasHostCap('mcp-window'), send:sendMcpWindow}, () => {const value=(lib.settings.ui as Record<string,unknown>|undefined)?.mcpTablebasePath;return typeof value==='string'?value:undefined;}, () => lib.settings.bookPath, () => ({boardTheme:lib.settings.boardTheme,pieceSet:lib.settings.pieceSet}), {
-  read:()=>({engines:lib.settings.engines,defaultEngine:lib.settings.defaultEngine}),
-  save:(id,params)=>{lib.saveSettings({engines:lib.settings.engines.map(e=>e.id===id?{...e,options:{...e.options,...params}}:e)});return {success:true};}
+const stopManagedMcp=registerNativeMcpManager(router,lib,analysis,apiRuntime.invalidateViews,myGamesRuntime as unknown as Parameters<typeof registerNativeMcpManager>[4],{
+  listSync:()=>[...myGamesRuntime.listMcpSources(),...additionalSync.listMcpSources()],
+  sync:key=>isAdditionalSource(key)?additionalSync.requestMcpSync(key):myGamesRuntime.requestMcpSync(key),
+  category:id=>{const entry=lib.entries.find(e=>e.id===id);return (lib.settings.ui as Record<string,unknown>|undefined)?.referenceDb===id?'Reference':entry&&originOf(entry)==='book'?'Book':null;},
+  view:apiRuntime.mcpView,
 });
 registerPrep(router, lib);
 registerOtb(router);

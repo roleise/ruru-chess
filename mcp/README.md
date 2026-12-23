@@ -1,6 +1,6 @@
 # Ruru Chess MCP server
 
-Ruru Chess supports 58 MCP tools for board navigation, game analysis, annotations, databases, engines and synchronization. The managed server runs with the desktop application on localhost and opens its working board in the native Electron window on macOS.
+Ruru Chess supports 59 MCP tools for board navigation, game analysis, annotations, databases, engines and synchronization. The managed server runs with the desktop application on localhost and uses the actual open game tab in the native desktop application. It observes the last focused board even when a client is in the foreground.
 
 ## Installation from source
 
@@ -13,7 +13,7 @@ npm run build
 npm --prefix private-mcp run build
 ```
 
-The `private-mcp` directory is the isolated MCP worker and its public source dependencies. The owner app controls the worker and retains the actual library and settings.
+The `private-mcp` directory contains the shared MCP implementation and the standalone isolated test tooling. The managed desktop endpoint is served by the owner application and operates on its registered board sessions.
 
 ## Connect to a running Ruru Chess app
 
@@ -25,7 +25,7 @@ For clients using stdio, set the command to the absolute path to Node and use th
 {"mcpServers":{"ruru":{"command":"/absolute/path/to/node","args":["/absolute/path/to/repo/mcp/managed-stdio.mjs"]}}}
 ```
 
-The adapter resolves the running Ruru desktop control endpoint on localhost port 4747. Optional `--compact` reduces model-facing responses and `--group=analysis`, `--group=database`, `--group=game`, or `--group=sync` exposes only the corresponding tool group (29, 15, 32, or 9 tools). Omit the group for the full catalog. All groups use the same running server and working board.
+The adapter resolves the running Ruru desktop control endpoint on localhost port 4747. Optional `--compact` reduces model-facing responses and `--group=analysis`, `--group=database`, `--group=game`, or `--group=sync` exposes only the corresponding tool group (29, 15, 32, or 9 tools). Omit the group for the full catalog. All groups use the same running server and actual desktop game tab. Optional `--unified` exposes eight compact gateway tools that provide access to all 59 functions through `find_chess_tool`, `call_chess_tool`, and `call_chess_write`. Clients should require manual approval for `call_chess_write`.
 
 For an independent test session, use `mcp/private-stdio.mjs` instead, optionally with `--headless`. The standalone test launcher requires Google Chrome at the usual macOS path, creates a temporary profile with a sample game and removes it when finished. The managed native desktop mode does not require Chrome.
 
@@ -37,13 +37,13 @@ Send `initialize`, then `notifications/initialized`. Discover the current schema
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"valid_moves","arguments":{"square":"e2"}}}
 ```
 
-Check `result.isError` before using a response. Most results contain JSON in `result.content`; additional Ruru fields may be available in `_meta`. Use the explicit position status and current FEN for descriptions; the full game's moves may extend beyond the selected node.
+Check `result.isError` before using a response. Most results contain JSON in `result.content`; additional Ruru fields may be available in `_meta`. Use the explicit position status and current FEN for descriptions; the full game's moves may extend beyond the selected node. The FEN fullmove number, halfmove cursor, stored result, and total mainline are distinct. If no game window is registered, `list_sessions` returns an empty list.
 
-For analysis, call `list_engines`, `list_kibitzers`, `start_kibitzer`, `get_analysis`, and `stop_kibitzer`. For annotations, switch to annotation mode and read the selected node with `get_position` before setting `set_comment` or `set_nags`. For database workflows, use library mode and `list_databases`, `switch_database`, `search_games`, and `open_game`. Registered source databases are read-only to the worker. To retain edits, call `save_game` with the My Games `dbId` when its catalog entry supports saving copies. The owner creates a persistent copy and prevents duplicate unchanged saves.
+For analysis, call `list_engines`, `list_kibitzers`, `start_kibitzer`, `get_analysis`, and `stop_kibitzer`. For annotations, switch to annotation mode and read the selected node with `get_position` before setting `set_comment` or `set_nags`. For database workflows, use library mode and `list_databases`, `switch_database`, `search_games`, and `open_game`. The actual database and game URI are returned by `list_sessions` and `get_position`. Reference and imported sources remain protected from MCP writes. To retain edits, use an editable database or explicitly save a copy into My Games. The owner prevents duplicate unchanged My Games copies.
 
 Saved synchronization sources can be configured in Settings → Databases & Online Services. Supported providers include Lichess, Chess.com, broadcasts, TWIC and ICCF/XFCC. Use `list_sync_sources` followed by `sync_source` with the configured source key. Poll status until the source returns to idle. The owner performs imports and keeps account credentials in its local profile. ICCF requires an account; its transport was verified with synthetic data.
 
-The worker supports PGN, Ruru databases, CBH, CBV, HCE, Scid, ZIP and 7z imports from the isolated profile, additional search filters, engine and opening-book settings, and Syzygy tablebases. Full behavioral parity with ChessRoller for every possible input is not established.
+The server supports PGN, Ruru databases, CBH, CBV, HCE, Scid, ZIP and 7z imports through the registered desktop library or the isolated test profile, additional search filters, engine and opening-book settings, and Syzygy tablebases. Full behavioral parity with ChessRoller for every possible input is not established.
 
 ## Tool reference
 
@@ -61,6 +61,7 @@ A star (★) marks a required top-level input. Session-specific tools accept `se
 | `get_database_info` | `dbId` | Read database metadata. |
 | `get_filter` | – | Read the active filter if it can be exported. |
 | `get_games` | `offset`, `limit` | Read a page of games matching the active filter. |
+| `get_game_segment` | `fromMove`★, `toMove`★, `analysis` | Read up to eight full moves from the stored mainline, with exact paths and optional Stockfish analysis. |
 | `get_position` | `allMoves`, `includePgn`, `includeVariations` | Read the current board, explicit side to move and game status, and optionally PGN or variations. |
 | `go_to_end` | – | Go to the end of the current line. |
 | `go_to_move` | `pathKey`★ | Select a node by its path. |
@@ -76,7 +77,7 @@ A star (★) marks a required top-level input. Session-specific tools accept `se
 | `new_game` | – | Begin a new game in the window. |
 | `next_move` | – | Advance one half-move. |
 | `offer_draw` | – | Offer a draw. |
-| `open_game` | `uri`★, `reveal` | Open a database game URI. Registered source games open as editable working copies. |
+| `open_game` | `uri`★, `reveal` | Open a database game URI. Open the selected game in the real desktop board. Protected sources may be saved as copies. |
 | `play_moves` | `moves`★, `mode` | Submit a sequence of moves to the game controller. |
 | `previous_move` | – | Go back one half-move. |
 | `promote_variation` | `pathKey`★ | Promote a variation. |
@@ -86,7 +87,7 @@ A star (★) marks a required top-level input. Session-specific tools accept `se
 | `reset_kibitzers` | – | Reset the analysis engine lineup. |
 | `resign` | – | Resign on behalf of the human player. |
 | `restart_engine` | `side`★, `engineKey` | Restart a playing or analysis engine. |
-| `save_game` | `dbId` | Save an edited game in the session or explicitly create a persistent copy in My Games. |
+| `save_game` | `dbId` | Save the edited game with conflict checking or explicitly create a persistent copy in My Games. |
 | `save_kibitzer_options_as_default` | `engineKey` | Save analysis engine options as defaults. |
 | `search_games` | `player`, `color`, `opponent`, `event`, `site`, `dateFrom`, `dateTo`, `eco`, `result`, `minElo`, `maxElo`, `playerMinElo`, `playerMaxElo`, `opponentMinElo`, `opponentMaxElo`, `fen`, `moves`, `sort`, `sortDirection`, `filterSet`, `savedFilter`, `limit` | Search for games and replace the session filter. |
 | `search_players` | `prefix`★, `limit`, `side` | Find matching player names in the current database. |
