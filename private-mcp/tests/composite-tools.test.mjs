@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {executeComposite,resolveDatabase,vocabularyScore} from '../mcp/composite-tools.mjs';
+const dbs=[{id:'db-1',title:'Mega Database 2027',available:true},{id:'db-2',title:'Mega Database 2025',available:true},{id:'db-3',title:'My Games',available:true},{id:'db-4',title:'Offline',available:false}];
+test('database aliases are deterministic and ambiguous names never select a database',()=>{
+ assert.equal(resolveDatabase(dbs,'Megabase 2027').id,'db-1');assert.equal(resolveDatabase(dbs,'Mega Datenbank 2027').id,'db-1');assert.throws(()=>resolveDatabase(dbs,'Mega'),/nicht eindeutig/);assert.throws(()=>resolveDatabase(dbs,'Offline'),/nicht verfügbar/);
+});
+test('partie ID opens the exact URI and checks the actual game before reporting data',async()=>{
+ const calls=[];let s={id:'s',dbId:'db-3',active:true,gameUri:'db://db-3/2'};
+ const invoke=async(n,a)=>{calls.push([n,a]);if(n==='list_databases')return dbs;if(n==='list_sessions')return [s];if(n==='open_game'){s={...s,gameUri:a.uri,dbId:'db-1'};return true;}if(n==='get_position')return {mainlineLength:25,ply:0,gameInfo:{standard:{White:'A',Black:'B',Result:'*'},extra:{ECO:'C53'}}};throw Error(n);};
+ const r=await executeComposite('get_game_by_id',{database:'Megabase 2027',gameId:1},invoke);assert.equal(r.gameUri,'db://db-1/1');assert.equal(r.halfmoves,25);assert.equal(r.result,'*');assert.deepEqual(calls.map(c=>c[0]),['list_databases','list_sessions','open_game','list_sessions','get_position']);assert.equal(calls[2][1].uri,'db://db-1/1');
+ await assert.rejects(executeComposite('get_game_by_id',{gameId:0},invoke),/Ungültige Zahl/);
+});
+test('no stale game result if opening did not select the specified URI',async()=>{
+ await assert.rejects(executeComposite('get_game_by_id',{database:'Megabase 2027',gameId:1},async n=>n==='list_databases'?dbs:n==='list_sessions'?[{id:'s',gameUri:'db://db-3/2',dbId:'db-3'}]:true),/verifiziert/);
+});
+test('common informal language is mapped to the relevant functions',()=>{
+ for(const [name,q] of [['get_current_game','Was ist auf dem Brett?'],['get_game_by_id','welches Spiel Nummer 1'],['search_database_games','Spiele von Carlsen'],['valid_moves','Wohin darf mein Springer?']])assert.ok(vocabularyScore(name,q)>0, q);
+});
+
+test('informal player name resolves to the exact database spelling before search',async()=>{
+ const calls=[];const s={id:'s',dbId:'db-1',gameMode:'library'};
+ const result=await executeComposite('search_database_games',{database:'Megabase 2027',player:'Saduleto',year:1590,limit:5},async(n,a)=>{calls.push([n,a]);if(n==='list_databases')return dbs;if(n==='list_sessions')return [s];if(n==='search_players')return {rows:[{name:'Saduleto, Giovanni',count:2}]};if(n==='search_games')return {total:2,rows:[]};throw Error(n);});
+ assert.equal(result.total,2);assert.deepEqual(calls.at(-1),['search_games',{player:'Saduleto, Giovanni',dateFrom:'1590',dateTo:'1590',limit:5,sessionId:'s'}]);
+});
+
+test('compact search rows use named halfmove fields and distinguish PGN unknown result',async()=>{
+ const result=await executeComposite('search_database_games',{database:'Megabase 2027'},async(n)=>n==='list_databases'?dbs:n==='list_sessions'?[{id:'s',dbId:'db-1',gameMode:'library'}]:{total:1,columns:['uri','white','result','whiteElo','plies'],rows:[['db://db-1/1','A','*',2400,40]]});
+ assert.equal(result.rows[0].halfmoves,40);assert.equal(result.rows[0].whiteElo,2400);assert.match(result.rows[0].resultDe,/unbekannt/);
+});
+
+test('current game with a square queries legal moves without changing the board',async()=>{
+ const calls=[];const r=await executeComposite('get_current_game',{square:'e2'},async(n,a)=>{calls.push(n);return n==='list_databases'?dbs:n==='list_sessions'?[{id:'s',dbId:'db-1',gameUri:'db://db-1/1'}]:n==='get_position'?{mainlineLength:25,ply:0,gameInfo:{standard:{Result:'*'}},positionFacts:{status:'ongoing',inCheck:false}}:[{san:'e3'},{san:'e4'}];});
+ assert.deepEqual(calls,['list_databases','list_sessions','get_position','valid_moves']);assert.equal(r.legalMoves.length,2);assert.equal(r.positionFacts.status,undefined);assert.equal(r.result,'*');
+});

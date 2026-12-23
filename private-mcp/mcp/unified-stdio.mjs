@@ -2,12 +2,15 @@
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 import {segmentTool} from './game-segment.mjs';
+import {compositeTools,executeComposite,vocabularyScore} from './composite-tools.mjs';
 
 // The six previous manually approved operations and explicit annotation changes.
 export const manualTools=new Set(['create_database','sync_source','import_file','copy_games','save_game','save_kibitzer_options_as_default','set_comment','set_nags','delete_node','promote_variation','demote_variation']);
-const directNames=['list_sessions','get_position','list_databases','list_sync_sources','get_game_segment'];
+// Keep the visible catalogue at eight tools so Cherry can expose them directly.
+const directNames=['get_game_segment'];
+const legacyDirectNames=['list_sessions','get_position','list_databases','list_sync_sources',...directNames];
 const schema=(properties,required)=>({type:'object',properties,required,additionalProperties:false});
-const findTool={name:'find_chess_tool',description:'Sucht native Schachfunktionen nach englischem Namen oder Stichwort. Liefert exaktes Eingabeschema und Aufrufweg.',inputSchema:schema({query:{type:'string'}},['query'])};
+const findTool={name:'find_chess_tool',description:'Findet Schachfunktionen anhand deutscher oder englischer Alltagssprache und Fachbegriffe. Liefert das genaue Eingabeschema und den Aufrufweg.',inputSchema:schema({query:{type:'string'}},['query'])};
 const invokeSchema=schema({name:{type:'string'},arguments:{type:'object',additionalProperties:true}},['name','arguments']);
 const invokeTool={name:'call_chess_tool',description:'Führt eine native Funktion aus find_chess_tool mit exakt deren Argumenten aus. Für normale Lese- und Sitzungsaktionen.',inputSchema:invokeSchema};
 const writeTool={name:'call_chess_write',description:'Manuelle Freigabe: dauerhafte Speicherung, Import, Synchronisierung oder Kommentar-/Variantenänderung. Nur auf ausdrücklichen Auftrag.',inputSchema:schema({...invokeSchema.properties,allowClear:{type:'boolean'}},['name','arguments'])};
@@ -30,14 +33,14 @@ export function compactPositionResult(result,args){
 }
 
 export function makeUnifiedCatalogue(native){
- const direct=directNames.map(name=>name==='get_game_segment'?segmentTool:native.get(name)).filter(Boolean).map(t=>({...t,description:t.name==='get_position'?'Fokussierte aktuelle Stellung, Schachstatus, Zugseite, Halbzugcursor, Vollzug, Partie und vorhandene Datenbankinformationen lesen. sessionId weglassen.':t.name==='list_sessions'?'Aktuelle Brettfenster, Spieler, Modus und jeweilige Datenbank lesen.':t.name==='list_databases'?'Katalog der verfügbaren Datenbanken und IDs lesen. Für die aktive Datenbank list_sessions verwenden.':t.name==='list_sync_sources'?'Synchronisationsquellen und Status lesen.':t.description}));
- return [...direct,findTool,invokeTool,writeTool];
+ const direct=directNames.map(name=>name==='get_game_segment'?segmentTool:native.get(name)).filter(Boolean).map(t=>({...t,description:t.name==='get_position'?'Fokussierte aktuelle Stellung, Schachstatus, Zugseite, Halbzugcursor, Vollzug, Partie und vorhandene Datenbankinformationen lesen. sessionId weglassen.':t.name==='list_sessions'?'Aktuelle Brettfenster, Spieler, Modus und jeweilige Datenbank lesen.':t.name==='list_databases'?'Katalog der verfügbaren Datenbanken und IDs lesen. Für die aktive Datenbank list_sessions verwenden.':t.name==='list_sync_sources'?'Synchronisationsquellen und Status lesen.':t.name==='get_game_segment'?'Erkläre, kommentiere oder analysiere einen Zugabschnitt der aktuell geöffneten gespeicherten Partie. Beispiel: erste zwei Züge = fromMove 1, toMove 2; Züge 33 bis 36 = fromMove 33, toMove 36. Vollzüge beide Farben. analysis=true für Stockfish-Kurzanalyse.':t.description}));
+ return [...direct,...compositeTools,findTool,invokeTool,writeTool];
 }
 export function lookupTools(native,query){
  const q=norm(query);if(!q)throw Error('Suchbegriff erforderlich.');
- const sorted=[...native.values()].map(t=>({t,score:norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0})).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4);
- const found=sorted.map(({t})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:directNames.includes(t.name)?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool'}));
- return found.length?{tools:found}:{tools:[],availableNames:[...native.keys()]};
+ const sorted=[...native.values(),...compositeTools].map(t=>({t,score:Math.max(norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0,vocabularyScore(t.name,query))})).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4);
+ const found=sorted.map(({t})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool'}));
+ return found.length?{tools:found}:{tools:[],availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
 }
 export function validateInvocation(route,params,native){
  if(!params||typeof params.name!=='string'||!params.arguments||typeof params.arguments!=='object'||Array.isArray(params.arguments))throw Error('name und arguments aus find_chess_tool übergeben.');
@@ -55,7 +58,7 @@ export async function serveUnified(childPath,childArgs){
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(Error('MCP-Zeitlimit: '+method));},40000);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
  const notify=(method,params)=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n');let catalogue;
  async function native(){if(!catalogue){const list=await rpc('tools/list');catalogue=new Map(list.tools.map(t=>[t.name,t]));}return catalogue;}
- async function call(name,args){const map=await native();if(name==='find_chess_tool')return text(lookupTools(map,args.query??''));if(name==='call_chess_tool'||name==='call_chess_write')return rpc('tools/call',validateInvocation(name,args,map));if(!directNames.includes(name)||!map.has(name))throw Error('Werkzeug über find_chess_tool suchen.');const result=await rpc('tools/call',{name,arguments:focusedArguments(name,args,map)});return name==='get_position'?compactPositionResult(result,args):result;}
+ async function call(name,args){const map=await native();if(name==='find_chess_tool')return text(lookupTools(map,args.query??''));const compositeName=name==='call_chess_tool'&&compositeTools.some(t=>t.name===args.name)?args.name:name;const compositeArgs=compositeName===name?args:args.arguments;if(compositeTools.some(t=>t.name===compositeName)){const invoke=async(n,a)=>{const r=await rpc('tools/call',{name:n,arguments:focusedArguments(n,a,map)});const c=r?.content?.find(x=>x.type==='text');if(r?.isError||!c)throw Error(c?.text??'Native tool failed: '+n);return JSON.parse(c.text);};return text(await executeComposite(compositeName,compositeArgs,invoke));}if(name==='call_chess_tool'||name==='call_chess_write'){const invocation=validateInvocation(name,args,map);const result=await rpc('tools/call',invocation);return invocation.name==='get_position'?compactPositionResult(result,invocation.arguments):result;}if(!legacyDirectNames.includes(name)||!map.has(name))throw Error('Werkzeug über find_chess_tool suchen.');const result=await rpc('tools/call',{name,arguments:focusedArguments(name,args,map)});return name==='get_position'?compactPositionResult(result,args):result;}
  const write=m=>process.stdout.write(JSON.stringify(m)+'\n');const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});let chain=Promise.resolve();
  input.on('line',line=>{chain=chain.then(async()=>{let m;try{m=JSON.parse(line);}catch{write({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}});return;}try{if(!Object.hasOwn(m,'id')){notify(m.method,m.params);return;}let result;
  if(m.method==='tools/list')result={tools:makeUnifiedCatalogue(await native())};else if(m.method==='tools/call'){try{result=await call(m.params?.name,m.params?.arguments??{});}catch(e){result=failure(e.message??e);}}else result=await rpc(m.method,m.params);write({jsonrpc:'2.0',id:m.id,result});}catch(e){if(Object.hasOwn(m,'id'))write({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:String(e.message??e)}});}}).catch(e=>console.error(e));});

@@ -120,3 +120,7 @@ A star (★) marks a required top-level input. Session-specific tools accept `se
 | `update_player` | `side`★, `engine`, `params` | Change the configuration of one side. |
 | `valid_moves` | `square`★ | List the legal moves for the piece on the specified square. |
 | `validate_fen` | `fen`★ | Check FEN syntax. A valid result does not establish a legal game history. |
+
+### Task-oriented chat tools
+
+The unified managed gateway keeps all 59 native functions accessible through discovery and invocation. Its eight-tool direct catalogue includes four workflows: `get_current_game`, `get_game_by_id`, `get_database_summary`, and `search_database_games`. The first combines session and board facts and optionally returns legal moves from a square; the second opens the verified internal database game URI and returns metadata without saving; the third resolves a database title and reads its statistics; the fourth selects the library/database and uses native search with bounded named results, resolving informal player names against the database. Ambiguous database titles are rejected. The German/English synonym table in `private-mcp/mcp/composite-tools.mjs` supports informal vocabulary in `find_chess_tool`. No durable write is routed through these workflows. Existing native tools and manual approval routes remain available.
