@@ -1,13 +1,14 @@
 /** Small, task-oriented tools shared by both managed chess gateways. */
 import {chessVocabulary as vocabulary} from './chess-vocabulary.mjs';
+import {segmentFromPosition} from './game-segment.mjs';
 const schema = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const database = { type: 'string', description: 'Name der Datenbank oder ID. Beispiel: Megabase 2027, My Games, MySpiele.' };
 const sessionId = { type: 'string', description: 'Optional; ohne Angabe das aktuelle Brettfenster.' };
 export const compositeTools = [
-  { name: 'get_current_game', description: 'Welche Partie ist offen? Wer spielt, wer ist dran, wie viele Halbzüge, Ergebnis, Stellung, Schach/Matt/Patt, ECO, Datenbank. Für Fragen wie wohin darf die Figur auf e2 ziehen, square=e2 angeben; liefert legale Züge. Liest alles am aktiven Brett in einem Aufruf.', inputSchema: schema({ sessionId, square: {type:'string', description:'Optional: Brettfeld für legale Züge, z. B. e2.'} }) },
+  { name: 'get_current_game', description: 'Welche Partie ist offen? Wer spielt, wer ist dran, wie viele Halbzüge, Ergebnis, Stellung, Schach/Matt/Patt, ECO, Datenbank. Für legale Züge square=e2. Nur bei ausdrücklich gewünschter Navigation navigate={number:10,unit:fullmove,side:white} für Weiß im 10. Vollzug oder unit:halfmove für den 10. einzelnen Zug. Vollzug und Halbzug getrennt.', inputSchema: schema({ sessionId, square: {type:'string', description:'Optional: Brettfeld für legale Züge, z. B. e2.'},navigate:{type:'object',description:'Nur wenn der Nutzer ausdrücklich zum Zug springen möchte.',properties:{number:{type:'integer',minimum:0},unit:{type:'string',enum:['fullmove','halfmove']},side:{type:'string',enum:['white','black'],description:'Optional für Vollzug: Weiß (Standard) oder Schwarz.'}},required:['number','unit'],additionalProperties:false} }) },
   { name: 'get_game_by_id', description: 'Partie nach interner Nummer/ID in einer Datenbank öffnen und Spieler, Ergebnis, Halbzuganzahl, ECO und Stellung lesen. Beispiel: Megabase 2027, Partie 1. Ändert das angezeigte Brett; speichert nicht.', inputSchema: schema({ database, gameId: { type: 'integer', minimum: 1, description: 'Interne Partie-ID, keine Zeilennummer und keine externe Lichess-ID.' }, sessionId }, ['gameId']) },
   { name: 'get_database_summary', description: 'Datenbank anhand ihres Namens finden und Anzahl der Partien, Verfügbarkeit und Eigenschaften abfragen. Beispiel: Wie viele Spiele sind in Megabase 2027?', inputSchema: schema({ database, sessionId }, ['database']) },
-  { name: 'search_database_games', description: 'In einer benannten oder aktuellen Datenbank Partien finden, z. B. Spiele von Carlsen gegen Nakamura, Turnier, Jahr, Schachöffnung/ECO oder Ergebnis. Wählt Bibliotheksmodus und Datenbank, speichert nicht.', inputSchema: schema({ database, sessionId, player: { type: 'string' }, opponent: { type: 'string' }, color: { type: 'string', enum: ['white', 'black', 'any'] }, event: { type: 'string' }, year: { type: 'integer', minimum: 1, maximum: 9999 }, eco: { type: 'string' }, result: { type: 'string', enum: ['1-0','0-1','1/2-1/2','win','loss','draw'] }, limit: { type: 'integer', minimum: 1, maximum: 30 } }) },
+  { name: 'search_database_games', description: 'In einer benannten oder aktuellen Datenbank Partien finden, z. B. Spiele von Carlsen gegen Nakamura, Turnier, Jahr, Schachöffnung/ECO oder Ergebnis. Wählt Bibliotheksmodus und Datenbank, speichert nicht.', inputSchema: schema({ database, sessionId, player: { type: 'string' }, opponent: { type: 'string' }, color: { type: 'string', enum: ['white', 'black', 'any'] }, event: { type: 'string' }, year: { type: 'integer', minimum: 1, maximum: 9999 }, date:{type:'string',description:'Genaues Datum YYYY.MM.DD oder YYYY-MM-DD, z. B. 1929.08.13.'}, eco: { type: 'string' }, result: { type: 'string', enum: ['1-0','0-1','1/2-1/2','win','loss','draw'] }, limit: { type: 'integer', minimum: 1, maximum: 30 } }) },
 ];
 
 const normalize = value => String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/[^a-z0-9]/g, '');
@@ -42,6 +43,10 @@ function summary(s, p, catalogue, requested) {
   const facts = p.gameCursorFacts ?? {};
   const {status: _boardStatus, ...positionFacts} = p.positionFacts ?? {};
   const storedResult = headers.Result ?? facts.resultPGN ?? null;
+  const halfmoves=p.mainlineLength??facts.mainlineHalfmoves??null;const cursor=p.ply??facts.cursorPly??null;
+  const startBlack=Number.isInteger(cursor)&&['w','b'].includes(p.turn)?((p.turn==='b')!==(cursor%2===1)):null;
+  const pairs=Number.isInteger(halfmoves)&&startBlack!==null?Math.floor(Math.max(0,halfmoves-(startBlack?1:0))/2):null;
+  const moveNumbers=Number.isInteger(halfmoves)&&startBlack!==null?(halfmoves?Math.ceil((halfmoves+(startBlack?1:0))/2):0):null;
   const boardDb = p.gameUri?.match(/^db:\/\/([^/]+)\//)?.[1] ?? s.gameUri?.match(/^db:\/\/([^/]+)\//)?.[1];
   const db = catalogue.find(d => d.id === boardDb);
   return { database: requested?.title ?? db?.title ?? null, databaseId: requested?.id ?? boardDb ?? null,
@@ -50,7 +55,7 @@ function summary(s, p, catalogue, requested) {
     white: headers.White ?? s.white ?? null, black: headers.Black ?? s.black ?? null,
     event: headers.Event ?? s.event ?? null, date: headers.Date ?? null, eco: p.gameInfo?.extra?.ECO ?? null,
     result: storedResult, resultDe: resultLabel(storedResult), storedResultStatusDe: facts.resultStatusDe ?? null,
-    halfmoves: p.mainlineLength ?? facts.mainlineHalfmoves ?? null, cursorHalfmove: p.ply ?? facts.cursorPly ?? null,
+    halfmoves,completeFullMovePairs:pairs,fullmoveNumbers:moveNumbers,unpairedHalfmoves:pairs===null?null:halfmoves-2*pairs,cursorHalfmove:cursor,
     fullmove: facts.fullmoveNumber ?? null, sideToMove: facts.currentSide ?? null, fen: p.fen,
     positionFacts, summaryDe: facts.summaryDe };
 }
@@ -74,9 +79,26 @@ export async function executeComposite(name, args, invoke) {
   let s = pickSession(await invoke('list_sessions', {}), args.sessionId);
   if (name === 'get_current_game') {
     if (args.square && !/^[a-h][1-8]$/.test(args.square)) throw Error('Brettfeld muss a1 bis h8 sein.');
-    const game = summary(s, await invoke('get_position', {sessionId:s.id}), catalogue);
-    if (!args.square) return game;
-    return { ...game, square:args.square, legalMoves:await invoke('valid_moves',{sessionId:s.id,square:args.square}) };
+    let navigation;
+    if (args.navigate!==undefined) {
+      const a=args.navigate;
+      if(!a||typeof a!=='object'||Array.isArray(a)||Object.keys(a).some(k=>!['number','unit','side'].includes(k))||!Number.isSafeInteger(a.number)||a.number<0||!['fullmove','halfmove'].includes(a.unit)||(a.side!==undefined&&(!['white','black'].includes(a.side)||a.unit!=='fullmove'))||(a.unit==='fullmove'&&a.number===0))throw Error('Navigation: gültige Zugnummer, Einheit fullmove oder halfmove und gegebenenfalls Seite white/black angeben.');
+      if(a.unit==='halfmove'&&a.number===0){await invoke('go_to_start',{sessionId:s.id});navigation={unit:a.unit,number:0,expectedPly:0};}
+      else {
+        const source=await invoke('get_position',{sessionId:s.id,allMoves:true,includePgn:true});
+        const segment=segmentFromPosition(source,{fromMove:a.number,toMove:a.number,unit:a.unit});
+        const side=a.side==='black'?'Schwarz':'Weiß';
+        const target=a.unit==='halfmove'?segment.moves[0]:segment.moves.find(m=>m.side===side)??(a.side===undefined?segment.moves[0]:undefined);
+        if(!target)throw Error('Die gewünschte Farbe hat in diesem Vollzug keinen gespeicherten Halbzug.');
+        await invoke('go_to_move',{sessionId:s.id,pathKey:target.pathKey});
+        navigation={unit:a.unit,number:a.number,side:target.side,expectedPly:target.ply,move:target.move,san:target.san};
+      }
+    }
+    const position=await invoke('get_position',{sessionId:s.id});
+    if(navigation&&position.ply!==navigation.expectedPly)throw Error('Die angeforderte Brettposition wurde nicht erreicht.');
+    const game={...summary(s,position,catalogue),...(navigation?{navigation}: {})};
+    if(!args.square)return game;
+    return {...game,square:args.square,legalMoves:await invoke('valid_moves',{sessionId:s.id,square:args.square})};
   }
   const db = resolveDatabase(catalogue, args.database ?? s.dbId ?? '');
   if (name === 'get_game_by_id') {
@@ -95,8 +117,13 @@ export async function executeComposite(name, args, invoke) {
   }
   if (s.gameMode !== 'library') await invoke('set_mode', { sessionId:s.id, mode:'library' });
   if (s.dbId !== db.id) await invoke('switch_database', { sessionId:s.id, dbId:db.id });
-  const { database: _, sessionId: __, year, limit = 10, ...criteria } = args;
-  if (year != null) { criteria.dateFrom = String(year).padStart(4,'0'); criteria.dateTo = criteria.dateFrom; }
+  const { database: _, sessionId: __, year, date, limit = 10, ...criteria } = args;
+  if(date!=null){
+    const normalized=date.replaceAll('.','-');const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
+    const end=m?new Date(`${normalized}T00:00:00Z`):null;
+    if(!m||!end||!Number.isFinite(end.getTime())||end.toISOString().slice(0,10)!==normalized||(year!=null&&year!==Number(m[1])))throw Error('Ungültiges oder widersprüchliches Partiedatum.');
+    criteria.dateFrom=normalized;criteria.dateTo=normalized;
+  } else if (year != null) { criteria.dateFrom = String(year).padStart(4,'0'); criteria.dateTo = criteria.dateFrom; }
   for (const field of ['player','opponent']) {
     if (!criteria[field]) continue;
     const matches = await invoke('search_players', {sessionId:s.id,prefix:criteria[field],limit:10});

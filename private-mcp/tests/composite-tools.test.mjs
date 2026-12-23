@@ -45,3 +45,10 @@ test('all 59 native and four combined tools have informal vocabulary; common req
  for(const [phrase,expected] of Object.entries(cases))assert.equal(lookupTools(native,phrase).tools[0]?.name,expected,phrase);
  for(const name of Object.keys(contract))assert.equal(lookupTools(native,name).tools[0]?.name,name);
 });
+
+test('navigation uses verified native path keys and distinguishes fullmove and halfmove',async()=>{
+ const pgn='[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *';const moves=['e4','e5','Nf3','Nc6','Bb5','a6'].map((san,i)=>({san,ply:i+1,pathKey:'native-'+(i+1)}));let ply=0;let path;
+ const invoke=async(n,a)=>{if(n==='list_databases')return dbs;if(n==='list_sessions')return [{id:'s',dbId:'db-1',gameUri:'db://db-1/1'}];if(n==='get_position')return {pgn,moves,mainlineLength:6,ply,turn:ply%2?'b':'w',gameInfo:{standard:{Result:'*'}}};if(n==='go_to_move'){path=a.pathKey;ply=Number(path.split('-')[1]);return true;}throw Error(n);};
+ const full=await executeComposite('get_current_game',{navigate:{number:2,unit:'fullmove',side:'black'}},invoke);assert.equal(path,'native-4');assert.equal(full.cursorHalfmove,4);assert.equal(full.completeFullMovePairs,3);
+ const half=await executeComposite('get_current_game',{navigate:{number:2,unit:'halfmove'}},invoke);assert.equal(path,'native-2');assert.equal(half.cursorHalfmove,2);assert.equal(half.navigation.side,'Schwarz');
+});

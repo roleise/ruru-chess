@@ -1,8 +1,9 @@
 /** One compact chat-facing catalogue, preserving access to each native tool. */
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
-import {segmentTool} from './game-segment.mjs';
+import {segmentTool,getGameSegment} from './game-segment.mjs';
 import {compositeTools,executeComposite,vocabularyScore} from './composite-tools.mjs';
+import {createSemanticSearch} from './semantic-tools.mjs';
 
 // The six previous manually approved operations and explicit annotation changes.
 export const manualTools=new Set(['create_database','sync_source','import_file','copy_games','save_game','save_kibitzer_options_as_default','set_comment','set_nags','delete_node','promote_variation','demote_variation']);
@@ -32,20 +33,58 @@ export function compactPositionResult(result,args){
  try{const p=JSON.parse(content.text);const facts=p.positionFacts??{};return text({sessionId:p.sessionId,dbId:p.dbId,databaseName:p.databaseName,gameUri:p.gameUri,fen:p.fen,turn:p.turn,ply:p.ply,currentPathKey:p.currentPathKey,mainlineLength:p.mainlineLength,gameCursorFacts:p.gameCursorFacts,positionFacts:{summaryDe:facts.summaryDe,pieceSquaresDe:facts.pieceSquaresDe,mateInOneMoves:facts.mateInOneMoves},gameInfo:p.gameInfo,lastMove:p.lastMove});}catch{return result;}
 }
 
-export function makeUnifiedCatalogue(native){
- const direct=directNames.map(name=>name==='get_game_segment'?segmentTool:native.get(name)).filter(Boolean).map(t=>({...t,description:t.name==='get_position'?'Fokussierte aktuelle Stellung, Schachstatus, Zugseite, Halbzugcursor, Vollzug, Partie und vorhandene Datenbankinformationen lesen. sessionId weglassen.':t.name==='list_sessions'?'Aktuelle Brettfenster, Spieler, Modus und jeweilige Datenbank lesen.':t.name==='list_databases'?'Katalog der verfügbaren Datenbanken und IDs lesen. Für die aktive Datenbank list_sessions verwenden.':t.name==='list_sync_sources'?'Synchronisationsquellen und Status lesen.':t.name==='get_game_segment'?'Erkläre, kommentiere oder analysiere einen Zugabschnitt der aktuell geöffneten gespeicherten Partie. Beispiel: erste zwei Züge = fromMove 1, toMove 2; Züge 33 bis 36 = fromMove 33, toMove 36. Vollzüge beide Farben. analysis=true für Stockfish-Kurzanalyse.':t.description}));
- return [...direct,...compositeTools,findTool,invokeTool,writeTool];
+// Keep the direct tool schema lean: larger catalogues activate an additional
+// client-side discovery layer in some chat clients, increasing tool-call churn.
+const visibleDescriptions={
+ get_game_segment:'Kommentiere/analysiere einen gespeicherten Zugbereich. unit=fullmove: beide Farben; unit=halfmove: Einzelzüge. Stockfish: analysis=true.',
+ get_current_game:'Aktuelle Partie, Stellung, Spieler, Ergebnis, Halb-/Vollzüge. Optional square: legale Züge; navigate: ausdrücklich gewünschter Brettsprung.',
+ get_game_by_id:'Partie nach interner ID in benannter/aktueller Datenbank öffnen und verifizieren. Spieler, Ergebnis, Länge.',
+ get_database_summary:'Datenbankname auflösen und Anzahl der Partien/Verfügbarkeit lesen.',
+ search_database_games:'Partien nach Datenbank, Spielern, Datum, Jahr, ECO oder Ergebnis suchen.',
+ find_chess_tool:'Passendes Werkzeug anhand einer deutschen/englischen Formulierung finden. Schema und Aufrufweg.',
+ call_chess_tool:'Native Lese-/Sitzungsfunktion aus find_chess_tool mit exakten Argumenten ausführen.',
+ call_chess_write:'Manuelle Freigabe: dauerhafte Speicherung, Import, Synchronisierung oder Kommentar-/Variantenänderung nur ausdrücklich.'
+};
+function compactSchema(value){
+ if(Array.isArray(value))return value.map(compactSchema);
+ if(!value||typeof value!=='object')return value;
+ return Object.fromEntries(Object.entries(value).filter(([key])=>key!=='description'&&key!=='$schema').map(([key,v])=>[key,compactSchema(v)]));
 }
-export function lookupTools(native,query){
+export function makeUnifiedCatalogue(native){
+ const direct=directNames.map(name=>name==='get_game_segment'?segmentTool:native.get(name)).filter(Boolean);
+ return [...direct,...compositeTools,findTool,invokeTool,writeTool].map(t=>({...t,description:visibleDescriptions[t.name],inputSchema:compactSchema(t.inputSchema)}));
+}
+function lexicalCandidates(native,query){
  const q=norm(query);if(!q)throw Error('Suchbegriff erforderlich.');
- const sorted=[...native.values(),...compositeTools].map(t=>{
+ return [...native.values(),...compositeTools].map(t=>{
   const lexical=vocabularyScore(t.name,query);
   const preferred=lexical>0&&compositeTools.some(c=>c.name===t.name)?4:0;
   const score=Math.max(norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0,lexical+preferred);
   return {t,score};
- }).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4);
- const found=sorted.map(({t})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool'}));
- return found.length?{tools:found}:{tools:[],availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
+ }).sort((a,b)=>b.score-a.score);
+}
+function renderCandidates(native,ranked,method){
+ const found=ranked.slice(0,4).map(({t,similarity})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool',...(similarity===undefined?{}:{semanticSimilarity:Number(similarity.toFixed(3))})}));
+ return found.length?{tools:found,matchMethod:method}:{tools:[],matchMethod:method,availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
+}
+export function lookupTools(native,query){
+ return renderCandidates(native,lexicalCandidates(native,query).filter(row=>row.score),'lexical');
+}
+export async function lookupToolsSemantic(native,query,semanticSearch){
+ const candidates=lexicalCandidates(native,query);
+ const first=candidates[0],second=candidates[1];
+ const lexical=candidates.filter(row=>row.score);
+ // Exact logical names and decisive phrase matches stay deterministic and fast.
+ if(!semanticSearch||first?.score>=80||(first?.score>=65&&first.score-(second?.score??0)>=12))return renderCandidates(native,lexical,'lexical');
+ let scores;
+ try{scores=await semanticSearch(query);}catch{return renderCandidates(native,lexical,'lexical-fallback');}
+ const ranked=candidates.map(row=>{
+  const similarity=scores.get(row.t.name);
+  return {...row,similarity,hybrid:(similarity??-1)*100+Math.min(row.score,65)*0.20};
+ }).filter(row=>row.score>0||(row.similarity??-1)>=0.42).sort((a,b)=>b.hybrid-a.hybrid);
+ const result=renderCandidates(native,ranked,'semantic-hybrid');
+ const confidence=ranked[0]?.similarity??0;const margin=(ranked[0]?.hybrid??0)-(ranked[1]?.hybrid??0);
+ return {...result,needsClarification:confidence<0.54||margin<3};
 }
 export function validateInvocation(route,params,native){
  if(!params||typeof params.name!=='string'||!params.arguments||typeof params.arguments!=='object'||Array.isArray(params.arguments))throw Error('name und arguments aus find_chess_tool übergeben.');
@@ -62,8 +101,18 @@ export async function serveUnified(childPath,childArgs){
  child.on('error',failPending);child.on('exit',()=>failPending(Error('Nativer MCP-Adapter beendet.')));child.stdin.on('error',failPending);
  const rpc=(method,params={})=>new Promise((resolve,reject)=>{const id=++sequence;const timer=setTimeout(()=>{pending.delete(id);reject(Error('MCP-Zeitlimit: '+method));},40000);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
  const notify=(method,params)=>child.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params})+'\n');let catalogue;
- async function native(){if(!catalogue){const list=await rpc('tools/list');catalogue=new Map(list.tools.map(t=>[t.name,t]));}return catalogue;}
- async function call(name,args){const map=await native();if(name==='find_chess_tool')return text(lookupTools(map,args.query??''));const compositeName=name==='call_chess_tool'&&compositeTools.some(t=>t.name===args.name)?args.name:name;const compositeArgs=compositeName===name?args:args.arguments;if(compositeTools.some(t=>t.name===compositeName)){const invoke=async(n,a)=>{const r=await rpc('tools/call',{name:n,arguments:focusedArguments(n,a,map)});const c=r?.content?.find(x=>x.type==='text');if(r?.isError||!c)throw Error(c?.text??'Native tool failed: '+n);return JSON.parse(c.text);};return text(await executeComposite(compositeName,compositeArgs,invoke));}if(name==='call_chess_tool'||name==='call_chess_write'){const invocation=validateInvocation(name,args,map);const result=await rpc('tools/call',invocation);return invocation.name==='get_position'?compactPositionResult(result,invocation.arguments):result;}if(!legacyDirectNames.includes(name)||!map.has(name))throw Error('Werkzeug über find_chess_tool suchen.');const result=await rpc('tools/call',{name,arguments:focusedArguments(name,args,map)});return name==='get_position'?compactPositionResult(result,args):result;}
+ async function native(){if(!catalogue){const list=await rpc('tools/list');catalogue=new Map(list.tools.map(t=>[t.name,t]));if(catalogue.has('get_game_segment'))catalogue.set('get_game_segment',segmentTool);}return catalogue;}
+ const semanticSearch=createSemanticSearch();
+ async function call(name,args){const map=await native();if(name==='find_chess_tool')return text(await lookupToolsSemantic(map,args.query??'',semanticSearch));
+ if(name==='get_game_segment'||name==='call_chess_tool'&&args.name==='get_game_segment'){
+  const a=name==='get_game_segment'?args:args.arguments;
+  if(!a||typeof a!=='object'||Array.isArray(a))throw Error('Zugbereich fehlt.');
+  const normalized=focusedArguments('get_game_segment',a,map);
+  const raw=await rpc('tools/call',{name:'get_position',arguments:{allMoves:true,includePgn:true,...(normalized.sessionId?{sessionId:normalized.sessionId}:{})}});
+  const item=raw?.content?.find(x=>x.type==='text');if(raw?.isError||!item)throw Error(item?.text??'Vollständige Partie nicht verfügbar.');
+  return text(await getGameSegment(JSON.parse(item.text),normalized));
+ }
+ const compositeName=name==='call_chess_tool'&&compositeTools.some(t=>t.name===args.name)?args.name:name;const compositeArgs=compositeName===name?args:args.arguments;if(compositeTools.some(t=>t.name===compositeName)){const invoke=async(n,a)=>{const r=await rpc('tools/call',{name:n,arguments:focusedArguments(n,a,map)});const c=r?.content?.find(x=>x.type==='text');if(r?.isError||!c)throw Error(c?.text??'Native tool failed: '+n);return JSON.parse(c.text);};return text(await executeComposite(compositeName,compositeArgs,invoke));}if(name==='call_chess_tool'||name==='call_chess_write'){const invocation=validateInvocation(name,args,map);const result=await rpc('tools/call',invocation);return invocation.name==='get_position'?compactPositionResult(result,invocation.arguments):result;}if(!legacyDirectNames.includes(name)||!map.has(name))throw Error('Werkzeug über find_chess_tool suchen.');const result=await rpc('tools/call',{name,arguments:focusedArguments(name,args,map)});return name==='get_position'?compactPositionResult(result,args):result;}
  const write=m=>process.stdout.write(JSON.stringify(m)+'\n');const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});let chain=Promise.resolve();
  input.on('line',line=>{chain=chain.then(async()=>{let m;try{m=JSON.parse(line);}catch{write({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}});return;}try{if(!Object.hasOwn(m,'id')){notify(m.method,m.params);return;}let result;
  if(m.method==='tools/list')result={tools:makeUnifiedCatalogue(await native())};else if(m.method==='tools/call'){try{result=await call(m.params?.name,m.params?.arguments??{});}catch(e){result=failure(e.message??e);}}else result=await rpc(m.method,m.params);write({jsonrpc:'2.0',id:m.id,result});}catch(e){if(Object.hasOwn(m,'id'))write({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:String(e.message??e)}});}}).catch(e=>console.error(e));});

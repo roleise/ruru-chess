@@ -7,3 +7,15 @@ test('Manual routes cannot be bypassed and empty comment requires explicit clear
 test('focus aliases map only for tools with sessionId schema',()=>{const n=new Map([['get_game_segment',{inputSchema:{properties:{sessionId:{type:'string'}}}}]]);assert.deepEqual(focusedArguments('get_game_segment',{sessionId:'default',fromMove:33},n),{fromMove:33});assert.deepEqual(focusedArguments('get_game_segment',{sessionId:'1'},n),{sessionId:'1'});});
 
 test('Stored game remains present with cursor zero',()=>{const p=fixture('[White "Synthetic"]\n[Black "Synthetic"]\n[Result "1/2-1/2"]\n\n1. e4 e5 2. Nf3 Nc6 1/2-1/2');p.ply=0;p.turn='w';const result=segmentFromPosition(p,{fromMove:1,toMove:2});assert.equal(result.mainlineHalfmoves,4);assert.equal(result.boardCursorHalfmove,0);assert.equal(result.boardSideToMove,'Weiß');assert.equal(result.result,'1/2-1/2');assert.match(result.summaryDe,/4 gespeicherte Halbzüge/);assert.match(result.summaryDe,/unabhängig/);});
+
+test('explicit halfmove and fullmove intervals remain distinct, including black-start FEN',()=>{
+ const p=fixture('[White "Synthetic"]\n[Black "Synthetic"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *');
+ const half=segmentFromPosition(p,{fromMove:2,toMove:3,unit:'halfmove'});assert.deepEqual(half.moves.map(x=>[x.ply,x.move,x.side]),[[2,1,'Schwarz'],[3,2,'Weiß']]);assert.equal(half.completeFullMovePairs,3);
+ const full=segmentFromPosition(p,{fromMove:2,toMove:3,unit:'fullmove'});assert.deepEqual(full.moves.map(x=>x.ply),[3,4,5,6]);assert.deepEqual(full.requestedFullMoves,[2,3]);
+ const q=fixture('[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/8/4K3 b - - 0 33"]\n[Result "*"]\n\n33... Kd7 34. Kd2 *');const a=segmentFromPosition(q,{fromMove:1,toMove:2,unit:'halfmove'});assert.equal(a.completeFullMovePairs,0);assert.equal(a.fullmoveNumbers,2);assert.deepEqual(a.moves.map(x=>x.move),[33,34]);
+});
+test('shared terminal variation never extends an authoritative native mainline',()=>{
+ const p=fixture('[Result "*"]\n\n1. e4 e5 2. Nf3 (2. Nf3 Nc6 3. Bb5) *');assert.ok(p.mainlineLength>3);p.mainlineLength=3;p.moves=p.moves.slice(0,3);
+ const result=segmentFromPosition(p,{fromMove:2,toMove:2});assert.equal(result.mainlineHalfmoves,3);assert.deepEqual(result.moves.map(x=>x.san),['Nf3']);
+ assert.throws(()=>segmentFromPosition({...p,moves:p.moves.map(x=>x.ply===2?{...x,san:'c5'}:x)},{fromMove:2,toMove:2}),/nativer Zug/);
+});

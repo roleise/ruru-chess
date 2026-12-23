@@ -5,27 +5,39 @@ import {spawn} from 'node:child_process';
 import readline from 'node:readline';
 import fs from 'node:fs';
 
-export const segmentTool={name:'get_game_segment',description:'Liest Vollzugbereich (z.B. 33.–36. = beide Seiten, acht Halbzüge), Kommentare, Start-FEN, FEN nach jedem Halbzug und exakte pathKeys. analysis=true ergänzt kurze lokale Stockfish-Bewertungen. Enthält gespeichertes Partieergebnis und aktuelle Zugseite; Brettcursor ist unabhängig von der gespeicherten Partie. Keine Brettänderung.',inputSchema:{type:'object',properties:{fromMove:{type:'integer',minimum:1},toMove:{type:'integer',minimum:1},sessionId:{type:'string',description:'Für das fokussierte Fenster weglassen; default ist ebenfalls fokussiert im Chat-Adapter.'},analysis:{type:'boolean'}},required:['fromMove','toMove'],additionalProperties:false}};
+export const segmentTool={name:'get_game_segment',description:'Liest Vollzüge (z.B. 33.–36. = beide Seiten, acht Halbzüge) oder mit unit=halfmove einzelne Halbzüge (10 = zehnter einzelner weißer oder schwarzer Zug seit Partiebeginn), Kommentare, Start-FEN, FEN nach jedem Halbzug und exakte pathKeys. analysis=true ergänzt kurze lokale Stockfish-Bewertungen. Enthält gespeichertes Partieergebnis und aktuelle Zugseite; Brettcursor ist unabhängig von der gespeicherten Partie. Keine Brettänderung.',inputSchema:{type:'object',properties:{fromMove:{type:'integer',minimum:1},toMove:{type:'integer',minimum:1},unit:{type:'string',enum:['fullmove','halfmove'],description:'Standard fullmove: Zugnummer laut PGN/FEN, beide Farben. halfmove: einzelner Zug ab Partiebeginn, 1-basiert.'},sessionId:{type:'string',description:'Für das fokussierte Fenster weglassen; default ist ebenfalls fokussiert im Chat-Adapter.'},analysis:{type:'boolean'}},required:['fromMove','toMove'],additionalProperties:false}};
 
 function normalizedSan(s){return String(s??'').replaceAll('0','O').replace(/[+#?!]+$/,'');}
 function material(fen){const weights={p:1,n:3,b:3,r:5,q:9,k:0};let score=0;for(const c of fen.split(' ')[0])if(weights[c.toLowerCase()]!==undefined)score+=(c===c.toUpperCase()?1:-1)*weights[c.toLowerCase()];return score;}
 
 export function segmentFromPosition(position,args){
- const {fromMove,toMove,sessionId,analysis}=args??{};
- if(Object.keys(args??{}).some(k=>!['fromMove','toMove','sessionId','analysis'].includes(k))||!Number.isInteger(fromMove)||!Number.isInteger(toMove)||fromMove<1||toMove<fromMove||toMove-fromMove>=8||sessionId!==undefined&&typeof sessionId!=='string'||analysis!==undefined&&typeof analysis!=='boolean')throw Error('Vollzüge fromMove/toMove als Ganzzahlen angeben; maximal acht Vollzüge pro Abfrage.');
+ const {fromMove,toMove,sessionId,analysis,unit='fullmove'}=args??{};
+ if(Object.keys(args??{}).some(k=>!['fromMove','toMove','sessionId','analysis','unit'].includes(k))||!Number.isInteger(fromMove)||!Number.isInteger(toMove)||fromMove<1||toMove<fromMove||!['fullmove','halfmove'].includes(unit)||toMove-fromMove>=(unit==='halfmove'?16:8)||sessionId!==undefined&&typeof sessionId!=='string'||analysis!==undefined&&typeof analysis!=='boolean')throw Error('fromMove/toMove als Ganzzahlen angeben; unit=fullmove (max. acht Vollzüge) oder unit=halfmove (max. 16 einzelne Halbzüge).');
  if(typeof position?.pgn!=='string'||!Array.isArray(position.moves))throw Error('Vollständige PGN und native Hauptlinienzugpfade sind erforderlich.');
  const {game,error}=parseGame(position.pgn);if(error)throw Error('PGN konnte nicht vollständig gelesen werden: '+error);
- const nodes=game.mainline(),paths=new Map(position.moves.map(m=>[m.ply,m]));
- if(nodes.length!==position.mainlineLength||paths.size!==nodes.length)throw Error('PGN und vollständige Hauptlinienzugpfade stimmen nicht überein.');
- const selected=nodes.filter(n=>n.moveNumber(game.startFullmove,game.startTurn)>=fromMove&&n.moveNumber(game.startFullmove,game.startTurn)<=toMove);
- if(!selected.length)throw Error('Der gewünschte Vollzugbereich existiert in dieser Partie nicht.');
+ const paths=new Map(position.moves.map(m=>[m.ply,m]));
+ if(!Number.isSafeInteger(position.mainlineLength)||position.mainlineLength<0||paths.size!==position.mainlineLength||position.moves.length!==position.mainlineLength)throw Error('Vollständige native Hauptlinienzugpfade fehlen.');
+ // A PGN variation may start with the same SAN as the last mainline move.
+ // The parser merges identical children, which can extend its first-child line.
+ // Follow every native move through the parsed legal tree and stop exactly at the
+ // authoritative mainline length. Never invent a pathKey or extend a variation.
+ const nodes=[];let parent=game.root;
+ for(let ply=1;ply<=position.mainlineLength;ply++){
+  const native=paths.get(ply);
+  if(!native||typeof native.pathKey!=='string')throw Error('Nativer Zugpfad fehlt bei Halbzug '+ply);
+  const candidates=parent.children.filter(n=>normalizedSan(n.san)===normalizedSan(native.san));
+  if(candidates.length!==1||candidates[0].ply!==ply)throw Error('PGN und nativer Zug stimmen bei Halbzug '+ply+' nicht überein.');
+  parent=candidates[0];nodes.push(parent);
+ }
+ const selected=nodes.filter(n=>{const number=unit==='halfmove'?n.ply:n.moveNumber(game.startFullmove,game.startTurn);return number>=fromMove&&number<=toMove;});
+ if(!selected.length)throw Error('Der angeforderte Zugbereich existiert in dieser Partie nicht.');
  const moves=selected.map(n=>{
   const native=paths.get(n.ply);if(!native||typeof native.pathKey!=='string'||normalizedSan(native.san)!==normalizedSan(n.san))throw Error('Abweichender nativer Zugpfad bei Halbzug '+n.ply+'; keine Pfade geraten.');
   const before=n.parent.fen,after=n.fen;const out={move:n.moveNumber(game.startFullmove,game.startTurn),side:n.whiteMoved(game.startTurn)?'Weiß':'Schwarz',ply:n.ply,pathKey:native.pathKey,san:native.san,sanDe:native.san.replace(/^[QRBN]|(?<==)[QRBN]/g,c=>({Q:'D',R:'T',B:'L',N:'S'})[c]),from:squareName(moveFrom(n.move)),to:squareName(moveTo(n.move)),fenAfter:after};
   if(n.comment)out.comment=n.comment;if(n.preComment)out.preComment=n.preComment;if(n.nags.length)out.nags=n.nags;if(n.evalText)out.pgnEvaluation=n.evalText;
   const delta=material(after)-material(before);if(delta)out.materialDeltaWhite=delta;return out;
  });
- const boardSideToMove=position.turn==='w'?'Weiß':position.turn==='b'?'Schwarz':null;const boardCursorHalfmove=Number.isInteger(position.ply)?position.ply:null;return {summaryDe:`Gespeicherte Partie: ${nodes.length} Halbzüge. Der angeforderte Abschnitt ${fromMove}–${toMove} enthält ${moves.length} gespeicherte Halbzüge. Ergebnis ${game.headers.Result}. Der Brettcursor ${boardCursorHalfmove??'unbekannt'} zeigt nur die aktuelle Anzeige, unabhängig von der gespeicherten Partie. Aktuelle Zugseite: ${boardSideToMove??'unbekannt'}. Die vorhandenen Züge sind zu kommentieren.`,white:game.headers.White,black:game.headers.Black,result:game.headers.Result,boardCursorHalfmove,boardSideToMove,requestedFullMoves:[fromMove,toMove],availableFullMoves:[nodes[0]?.moveNumber(game.startFullmove,game.startTurn),nodes.at(-1)?.moveNumber(game.startFullmove,game.startTurn)],mainlineHalfmoves:nodes.length,startFen:selected[0].parent.fen,moves};
+ const boardSideToMove=position.turn==='w'?'Weiß':position.turn==='b'?'Schwarz':null;const boardCursorHalfmove=Number.isInteger(position.ply)?position.ply:null;const startBlack=game.startTurn===1;const pairCount=Math.floor(Math.max(0,nodes.length-(startBlack?1:0))/2);const fullmoveNumbers=new Set(nodes.map(n=>n.moveNumber(game.startFullmove,game.startTurn))).size;return {summaryDe:`Gespeicherte Partie: ${nodes.length} Halbzüge; ${pairCount} vollständige weiße/schwarze Zugpaare. Der angeforderte ${unit==='halfmove'?'Halbzugbereich':'Vollzugbereich'} ${fromMove}–${toMove} enthält ${moves.length} gespeicherte Halbzüge. Ergebnis ${game.headers.Result}. Der Brettcursor ${boardCursorHalfmove??'unbekannt'} zeigt nur die aktuelle Anzeige, unabhängig von der gespeicherten Partie. Aktuelle Zugseite: ${boardSideToMove??'unbekannt'}. Die vorhandenen Züge sind zu kommentieren.`,white:game.headers.White,black:game.headers.Black,result:game.headers.Result,boardCursorHalfmove,boardSideToMove,requestedUnit:unit,requestedRange:[fromMove,toMove],...(unit==='fullmove'?{requestedFullMoves:[fromMove,toMove]}:{requestedHalfmoves:[fromMove,toMove]}),availableHalfmoves:nodes.length?[1,nodes.length]:[],availableFullMoves:[nodes[0]?.moveNumber(game.startFullmove,game.startTurn),nodes.at(-1)?.moveNumber(game.startFullmove,game.startTurn)],mainlineHalfmoves:nodes.length,completeFullMovePairs:pairCount,fullmoveNumbers,startFen:selected[0].parent.fen,moves};
 }
 
 function enginePath(){const candidates=['/opt/homebrew/bin/stockfish','/usr/local/bin/stockfish',...(process.env.PATH??'').split(':').filter(Boolean).map(p=>p+'/stockfish')];return candidates.find(p=>{try{fs.accessSync(p,fs.constants.X_OK);return fs.statSync(p).isFile();}catch{return false;}});}
