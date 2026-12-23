@@ -38,7 +38,12 @@ export function makeUnifiedCatalogue(native){
 }
 export function lookupTools(native,query){
  const q=norm(query);if(!q)throw Error('Suchbegriff erforderlich.');
- const sorted=[...native.values(),...compositeTools].map(t=>({t,score:Math.max(norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0,vocabularyScore(t.name,query))})).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4);
+ const sorted=[...native.values(),...compositeTools].map(t=>{
+  const lexical=vocabularyScore(t.name,query);
+  const preferred=lexical>0&&compositeTools.some(c=>c.name===t.name)?4:0;
+  const score=Math.max(norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0,lexical+preferred);
+  return {t,score};
+ }).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,4);
  const found=sorted.map(({t})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool'}));
  return found.length?{tools:found}:{tools:[],availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
 }

@@ -33,3 +33,15 @@ test('current game with a square queries legal moves without changing the board'
  const calls=[];const r=await executeComposite('get_current_game',{square:'e2'},async(n,a)=>{calls.push(n);return n==='list_databases'?dbs:n==='list_sessions'?[{id:'s',dbId:'db-1',gameUri:'db://db-1/1'}]:n==='get_position'?{mainlineLength:25,ply:0,gameInfo:{standard:{Result:'*'}},positionFacts:{status:'ongoing',inCheck:false}}:[{san:'e3'},{san:'e4'}];});
  assert.deepEqual(calls,['list_databases','list_sessions','get_position','valid_moves']);assert.equal(r.legalMoves.length,2);assert.equal(r.positionFacts.status,undefined);assert.equal(r.result,'*');
 });
+
+import {readFileSync} from 'node:fs';
+import {chessVocabulary} from '../mcp/chess-vocabulary.mjs';
+import {lookupTools} from '../mcp/unified-stdio.mjs';
+test('all 59 native and four combined tools have informal vocabulary; common requests rank correctly',()=>{
+ const contract=JSON.parse(readFileSync(new URL('../mcp/tool-input-contract.json',import.meta.url)));
+ const native=new Map(Object.entries(contract).map(([name,inputSchema])=>[name,{name,inputSchema,description:name}]));
+ assert.equal(Object.keys(contract).length,59);assert.equal(Object.keys(chessVocabulary).length,63);assert.ok(Object.keys(contract).every(n=>chessVocabulary[n].length>=5));assert.ok(Object.values(chessVocabulary).flat().length>=500);
+ const cases={'Was ist auf dem Brett?':'get_current_game','Wie viele Spiele sind eigentlich in der Megabase?':'get_database_summary','Zeige mir ein paar Spiele von Saduleto':'search_database_games','Öffne Spiel Nummer 1':'get_game_by_id','Wohin darf mein Pferd auf e2?':'get_current_game','Zeig mir den Anfang':'go_to_start','Geh einen Zug zurück':'previous_move','Blättere einen Zug weiter':'next_move','Zeig mir die Endstellung':'go_to_end','Was sagt Stockfish?':'get_analysis','Lass Stockfish rechnen':'start_kibitzer','Hör bitte auf zu rechnen':'stop_kibitzer','Wie viele Engines sind installiert?':'list_engines','Biete remis an':'offer_draw','Ich gebe auf':'resign','Schreibe bitte einen Kommentar zum Zug':'set_comment','Welche Bibliotheken gibt es hier?':'list_databases','Hole neue Spiele vom Konto':'sync_source','Was war an diesem Zug falsch?':'get_game_segment','Mach die Nebenvariante zur Hauptvariante':'promote_variation','Füge eine PGN zur Datenbank hinzu':'import_file','Ist diese FEN gültig?':'validate_fen','Mach ein Diagramm':'render_diagram_svg'};
+ for(const [phrase,expected] of Object.entries(cases))assert.equal(lookupTools(native,phrase).tools[0]?.name,expected,phrase);
+ for(const name of Object.keys(contract))assert.equal(lookupTools(native,name).tools[0]?.name,name);
+});

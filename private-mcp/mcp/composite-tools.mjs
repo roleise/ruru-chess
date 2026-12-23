@@ -1,4 +1,5 @@
 /** Small, task-oriented tools shared by both managed chess gateways. */
+import {chessVocabulary as vocabulary} from './chess-vocabulary.mjs';
 const schema = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const database = { type: 'string', description: 'Name der Datenbank oder ID. Beispiel: Megabase 2027, My Games, MySpiele.' };
 const sessionId = { type: 'string', description: 'Optional; ohne Angabe das aktuelle Brettfenster.' };
@@ -117,33 +118,22 @@ export async function executeComposite(name, args, invoke) {
 }
 
 /** Curated German/English paraphrases for the native and composite catalogue. */
-const vocabulary = {
-  get_current_game: ['welche partie ist offen','was ist auf dem brett','wer spielt','wer ist dran','who is playing','current game','aktuelle partie','halbzüge ergebnis'],
-  get_game_by_id: ['partie nummer','spiel nummer','interne id','partie id','partie laden','spiel öffnen','game by id','game number','get game id'],
-  get_database_summary: ['wie viele partien','anzahl spiele','datenbankgröße','datenbank information','database count','database info'],
-  search_database_games: ['partien finden','spiele suchen','spiele von','partien gegen','find games','search database','partien im jahr'],
-  list_databases: ['welche datenbanken','datenbankliste','bibliotheken','databases'],
-  switch_database: ['datenbank wechseln','datenbank auswählen','select database'],
-  get_game_segment: ['züge kommentieren','züge erklären','zugabschnitt analysieren','warum dieser zug','comment moves','analyse moves'],
-  get_position: ['stellung','schachstatus','wer am zug','brettstellung','position'],
-  valid_moves: ['wohin darf','was darf ziehen','legale züge','mögliche züge','legal moves'],
-  make_move: ['ziehe','spiele zug','figur ziehen','make move'],
-  go_to_move: ['springe zu zug','gehe zu zug','halbzug wechseln','jump to move'],
-  previous_move: ['zurück','einen zug zurück','previous move'], next_move: ['weiter','nächster zug','next move'],
-  go_to_start: ['partieanfang','anfang','start der partie'], go_to_end: ['partieende','letzter zug','ende der partie'],
-  list_engines: ['welche engines','schachprogramme','rechenprogramme','engine katalog'],
-  get_analysis: ['enginebewertung','gewinnwahrscheinlichkeit','bewertung der stellung','wdl'],
-  start_kibitzer: ['analyse starten','engine einschalten','rechne die stellung'], stop_kibitzer: ['analyse stoppen','engine ausschalten'],
-  list_opening_books: ['eröffnungsbücher','bücher','opening books'], list_sync_sources: ['synchronisationsquellen','online konten','import quellen'],
-  sync_source: ['synchronisieren','online partien aktualisieren','sync games'], render_diagram_svg: ['brett zeichnen','schachbild','diagramm','bild der stellung'],
-  save_game: ['partie speichern','spiel sichern'], set_comment: ['kommentar eintragen','anmerkung hinzufügen'],
-  search_players: ['spieler suchen','spieler finden'], search_tournaments: ['turniere suchen','turnier finden'],
-  import_file: ['pgn importieren','datei einlesen'], copy_games: ['partien kopieren','spiele übertragen'],
-};
+const fillerWords = new Set(['der','die','das','den','dem','des','ein','eine','einen','einem','einer','von','auf','in','im','zu','zum','zur','und','mir','mich','mein','meine','meinen','bitte','mal','doch','jetzt','gerade','eigentlich','auch','the','a','an','to','for','of','my','me','please']);
+function meaningfulWords(value) {
+  return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/ß/g,'ss').split(/[^a-z0-9]+/).filter(word=>word && !fillerWords.has(word));
+}
+function wordMatches(a,b) { return a===b || (Math.min(a.length,b.length)>=4 && (a.startsWith(b)||b.startsWith(a))); }
 export function vocabularyScore(name, query) {
   const q = normalize(query); if (!q) return 0;
+  const words = meaningfulWords(query);
   return Math.max(0, ...(vocabulary[name] ?? []).map(term => {
     const t = normalize(term);
-    return q === t ? 80 : t.length >= 7 && q.includes(t) ? 65 : q.length >= 5 && t.includes(q) ? 25 : 0;
+    if (q===t) return 80;
+    if (t.length>=7 && q.includes(t)) return 65;
+    if (q.length>=5 && t.includes(q)) return 25;
+    const terms=meaningfulWords(term);
+    if (terms.length<2) return 0;
+    const matched=terms.filter(t=>words.some(w=>wordMatches(t,w))).length;
+    return matched>=2 && matched/terms.length>=0.8 ? 35+Math.min(15, matched*3) : 0;
   }));
 }
