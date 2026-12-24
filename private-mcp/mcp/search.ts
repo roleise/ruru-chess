@@ -59,7 +59,15 @@ export function searchGames(db:GameDatabase,args:SearchArgs){
  // Read fixed-size pages in a worker. Do not retain every row object for large databases.
  const matchedIds:number[]=[];const sortKeys=new Map<number,number[]>();let chunk:number[]=[];
  const collect=()=>{for(const r of db.rows(chunk)){if(!matches(r))continue;matchedIds.push(r.id);if(sort.length)sortKeys.set(r.id,sort.map(x=>x.field==='date'?r.date:x.field==='white_elo'?r.welo:r.plies));}chunk=[];};
- for(const row of db.db.prepare('SELECT id FROM games WHERE (flags & 256)=0 ORDER BY id').iterate() as Iterable<{id:number}>){chunk.push(row.id);if(chunk.length===500)collect();}if(chunk.length)collect();
+ // Use the existing player indexes to narrow the scan. The full predicate
+ // remains authoritative for color, opponent, other filters and ordering.
+ const playerIds='SELECT id FROM players WHERE name = ? COLLATE BINARY';
+ const playerFilter=player ? (args.color==='white' ? 'white IN ('+playerIds+')'
+  : args.color==='black' ? 'black IN ('+playerIds+')'
+  : '(white IN ('+playerIds+') OR black IN ('+playerIds+'))') : '';
+ const bindings=player ? (args.color==='white'||args.color==='black' ? [player] : [player,player]) : [];
+ const sql='SELECT id FROM games WHERE (flags & 256)=0'+(playerFilter?' AND '+playerFilter:'')+' ORDER BY id';
+ for(const row of db.db.prepare(sql).iterate(...bindings) as Iterable<{id:number}>){chunk.push(row.id);if(chunk.length===500)collect();}if(chunk.length)collect();
  if(sort.length)matchedIds.sort((a,b)=>{for(let i=0;i<sort.length;i++){const x=sortKeys.get(a)![i],y=sortKeys.get(b)![i];if(x===y)continue;if(sort[i].field!=='move_count'&&(!x||!y))return x? -1:1;return (sort[i].direction==='asc'?1:-1)*(x-y);}return a-b;});
  const metadata:Record<string,unknown>={};
  let exportable=Object.entries(args).every(([k,v])=>v===undefined||['sessionId','player','color','opponent','event','site','dateFrom','dateTo','minElo','maxElo','playerMinElo','playerMaxElo','opponentMinElo','opponentMaxElo','result','eco','sort','sortDirection','fen','moves','limit'].includes(k));

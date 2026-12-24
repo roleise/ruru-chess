@@ -1,4 +1,5 @@
 /** Small, task-oriented tools shared by both managed chess gateways. */
+import {searchTable} from './chess-answers.mjs';
 import {chessVocabulary as vocabulary} from './chess-vocabulary.mjs';
 import {segmentFromPosition} from './game-segment.mjs';
 const schema = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -130,9 +131,9 @@ export async function executeComposite(name, args, invoke) {
   for (const field of ['player','opponent']) {
     if (!criteria[field]) continue;
     const matches = await invoke('search_players', {sessionId:s.id,prefix:criteria[field],limit:10});
-    const names = (matches.rows ?? []).map(row => typeof row === 'string' ? row : row.name).filter(Boolean);
-    const exact = names.find(n => normalize(n) === normalize(criteria[field]));
-    if (exact) criteria[field] = exact;
+    const names = [...new Set((matches.rows ?? []).map(row => typeof row === 'string' ? row : row.name).filter(Boolean))];
+    const exact = names.filter(n => normalize(n) === normalize(criteria[field]));
+    if (exact.length === 1) criteria[field] = exact[0];
     else if (names.length === 1) criteria[field] = names[0];
     else if (names.length > 1) return {database:db.title, databaseId:db.id, ambiguousPlayer:criteria[field], ambiguousField:field, candidates:names, needsClarification:true, summaryDe:`Mehrere Treffer für ${field==='player'?'Spieler':'Gegner'}: ${criteria[field]}. Bitte den gemeinten Namen auswählen.`};
     else return {database:db.title,databaseId:db.id,total:0,rows:[],unresolvedPlayer:criteria[field],unresolvedField:field,summaryDe:`Kein passender ${field==='player'?'Spieler':'Gegner'} gefunden: ${criteria[field]}.`};
@@ -140,12 +141,11 @@ export async function executeComposite(name, args, invoke) {
   const result = await invoke('search_games', { ...criteria, limit, sessionId:s.id });
   // Native compact arrays are efficient for general clients, but named rows prevent
   // the model from shifting columns or interpreting ratings as halfmove counts.
-  const rows = (result.rows ?? []).map(row => {
+  const rows = (result.rows ?? []).slice(0, limit).map(row => {
     const game = Array.isArray(row) && Array.isArray(result.columns) ? Object.fromEntries(result.columns.map((key,i)=>[key,row[i]])) : row;
     return { uri:game.uri,white:game.white,black:game.black,result:game.result,resultDe:resultLabel(game.result),date:game.date,event:game.event,site:game.site,eco:game.eco,halfmoves:game.plies,whiteElo:game.whiteElo,blackElo:game.blackElo };
   });
-  const cell=value=>String(value??'–').replaceAll('\\','\\\\').replaceAll('|','\\|').replace(/[\r\n]+/g,' ');
-  const table=['| Weiß | Schwarz | Datum | Ergebnis | ECO | Halbzüge |','|---|---|---|---|---|---:|',...rows.map(row=>'| '+[row.white,row.black,row.date,row.resultDe,row.eco,row.halfmoves].map(cell).join(' | ')+' |')].join('\n');
+  const table = searchTable(rows);
   return { database:db.title, databaseId:db.id, total:result.total ?? rows.length, rows, tableDe:table, ...(result.hint ? {hint:result.hint} : {}) };
 }
 

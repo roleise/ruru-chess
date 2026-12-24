@@ -1,4 +1,5 @@
 /** Read a bounded mainline segment without moving the visible board. */
+import {moveTable} from './chess-answers.mjs';
 import {parseGame} from '../src/core/pgn.ts';
 import {Position,moveFrom,moveTo,squareName} from '../src/core/chess.ts';
 import {spawn} from 'node:child_process';
@@ -68,5 +69,6 @@ export async function getGameSegment(position,args){
   if(scores){const a=scores[i].scoreWhite,b=scores[i+1].scoreWhite;fact+=` Kurze Weißbewertung ${num(a)} → ${num(b)}${a?.type==='cp'&&b?.type==='cp'?' Bauerneinheiten':''}.`;if(a?.type==='cp'&&b?.type==='cp'){const delta=(b.value-a.value)*(m.side==='Weiß'?1:-1);fact+=Math.abs(delta)<35?' Geringe Änderung; kein klarer Fehler aus dieser Kurzsuche ableitbar.':delta<0?' Bewertung verschlechtert sich für die ziehende Seite.':' Bewertung verbessert sich für die ziehende Seite.';}const best=scores[i].bestSan;if(best&&normalizedSan(best)!==normalizedSan(m.san))fact+=` Kurze Engine-Alternative: ${best.replace(/^[QRBN]|(?<==)[QRBN]/g,c=>({Q:'D',R:'T',B:'L',N:'S'})[c])}.`;}
   m.commentDe=`${m.move}${m.side==='Weiß'?'.':'...'} ${m.sanDe}: ${fact}`;
  }
+ segment.tableDe=moveTable(segment);
  return segment;
 }
