@@ -6,7 +6,9 @@ import re
 import sys
 
 MODEL = 'mlx-community--Qwen3.5-4B-OptiQ-4bit'
-BASE = Path.home() / 'schach-workflow'
+BASE = Path(__file__).resolve().parent / 'tools' / 'schach-workflow'
+if not BASE.is_dir():
+    BASE = Path.home() / 'schach-workflow'
 SPEC = importlib.util.spec_from_file_location('schach_workflow', BASE / 'schach_workflow.py')
 workflow = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(workflow)
@@ -74,7 +76,7 @@ def translate(text, direction):
         raise ValueError('Bitte höchstens 4.200 Zeichen je Auftrag senden.')
     # Diese Ergänzung lebt nur im kurzlebigen Übersetzungsprozess.
     workflow.translation_blocks = protected_blocks
-    glossary = workflow.GLOSSARY.read_text(encoding='utf-8')
+    glossary = (BASE / 'schach-glossar.md').read_text(encoding='utf-8')
     parts = []
     for chunk in workflow.chunks(text, limit=900):
         metrics = {}

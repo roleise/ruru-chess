@@ -2,13 +2,17 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { fromBoard, fromRuruDatabase, readPgn, readIntent } from './schach.mjs';
 import { analyze } from './analyse.mjs';
 import { scoreText, german } from './stockfish.mjs';
 import { digest, targets } from './freigabe.mjs';
 import { createDialogue } from './werkzeuge.mjs';
 
-const folder = process.env.SCHACH_DRAFTS || fileURLToPath(new URL('./Entwuerfe/', import.meta.url));
+const resources = fileURLToPath(new URL('.', import.meta.url));
+export const folder = process.env.SCHACH_DRAFTS || (existsSync(join(resources, 'tools')) ?
+  join(homedir(), 'Documents/Schachassistent/Entwuerfe') : join(resources, 'Entwuerfe')) + '/';
 function title(game) {
   return [game.headers.White, game.headers.Black].join(' – ') + ' · ' + game.headers.Date;
 }

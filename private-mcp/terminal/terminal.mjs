@@ -1,12 +1,10 @@
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { connect } from './schach.mjs';
 import { readFile } from 'node:fs/promises';
-import { createSession, makeDraft } from './dialog.mjs';
+import { createSession, makeDraft, folder } from './dialog.mjs';
 
 const print = text => console.log(text);
-const folder = fileURLToPath(new URL('./Entwuerfe/', import.meta.url));
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const lines = input[Symbol.asyncIterator]();

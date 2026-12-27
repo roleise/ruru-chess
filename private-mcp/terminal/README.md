@@ -12,16 +12,20 @@ Liegt neben der App der Ordner `Schach-Terminal/Entwuerfe`, nutzen beide Oberfl�
 
 ## Terminal
 
+Bei der Installation unter `/Applications/Schach/Schachassistent.app` ist der Starter unter `Contents/Resources/Schach.command` enthalten. Der Link `/opt/homebrew/bin/schachassistent` ermöglicht den Start aus beliebigen Arbeitsverzeichnissen. `schachassistent RuruChess` und `schachassistent ChessRoller` öffnen die jeweiligen Dialoge. Die installierte App und der Terminal-Starter nutzen den gemeinsamen Entwurfsordner `~/Documents/Schachassistent/Entwuerfe`.
+
+Mit `schachassistent --pruefen` lassen sich nach der Anmeldung der lokale Prüfdienst, die Antwort des 4B-Modells, die beiden MCP-Kataloge, die semantische Suche, Stockfish am geöffneten Brett, die manuellen Freigaben und beide Übersetzungsrichtungen prüfen. Der Test zeigt die Startzeit des Macs an, lehnt die Testfreigaben ab und gibt bei Fehlern einen von null verschiedenen Rückgabewert zurück.
+
 Auf dem Mac im Terminal `./Schach.command` starten oder die Datei im Finder öffnen. Alle Module liegen im selben Ordner. Der Starter verwendet das mit RuruChess gelieferte Node.js. Es sind keine zusätzlichen npm-Pakete nötig.
 
 ## Voraussetzungen
 
 - Ruru Chess unter `/Applications/Schach/Ruru Chess.app` mit dem gemeinsamen MCP-Adapter.
-- Für ChessRoller das native MCP und den Adapter unter `~/Library/Application Support/oMLX/ChessRoller-MCP/managed-stdio.mjs`.
+- Für ChessRoller das native MCP. Der Adapter, der Suchindex und die Übersetzungshilfen liegen in der App unter `Contents/Resources/tools`. Der Bauvorgang übernimmt die lokalen Werkzeuge aus den vorhandenen Benutzerordnern.
 - Stockfish unter `/opt/homebrew/bin/stockfish`.
 - Der lokale Prüfdienst unter `http://127.0.0.1:29175/v1` mit oMLX und `mlx-community--Qwen3.5-4B-OptiQ-4bit`.
-- Für die semantische Suche der lokale Index `~/Library/Application Support/oMLX/ToolIndex/chess-tool-index.json` und das Embedding-Modell Qwen3-Embedding-0.6B-8bit in oMLX.
-- Für Übersetzungen Homebrew-Python unter `/opt/homebrew/bin/python3` sowie die vorhandene Routine `~/schach-workflow/schach_workflow.py` und das Glossar `~/schach-workflow/schach-glossar.md`.
+- Für die semantische Suche das Embedding-Modell Qwen3-Embedding-0.6B-8bit in oMLX.
+- Für Übersetzungen Homebrew-Python unter `/opt/homebrew/bin/python3`.
 
 Im jeweiligen Schachprogramm den MCP-Server starten und ein Brettfenster öffnen. Beide Programme lassen sich getrennt mit `./Schach.command RuruChess` und `./Schach.command ChessRoller` starten.
 

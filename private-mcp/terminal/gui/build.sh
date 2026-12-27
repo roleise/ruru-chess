@@ -11,7 +11,15 @@ swiftc -parse-as-library -O -target "$(uname -m)-apple-macos14.0" \
   -module-cache-path "$cache" \
   "$here/Session.swift" "$here/Schachassistent.swift" "$here/Vorschau.swift" \
   -o "$output/Contents/MacOS/Schachassistent"
-cp "$root"/*.mjs "$root/uebersetzung.py" "$output/Contents/Resources/"
+resources="$output/Contents/Resources"
+cp "$root"/*.mjs "$root/uebersetzung.py" "$root/Schach.command" "$resources/"
+chmod +x "$resources/Schach.command"
+tools="$resources/tools"
+mkdir -p "$tools/ChessRoller-MCP" "$tools/ToolIndex" "$tools/schach-workflow"
+sourceTools="$HOME/Library/Application Support/oMLX"
+cp "$sourceTools/ChessRoller-MCP/"{managed-stdio,descriptions,normalize-arguments}.mjs "$tools/ChessRoller-MCP/"
+cp "$sourceTools/ToolIndex/chess-tool-index.json" "$tools/ToolIndex/"
+cp "$HOME/schach-workflow/"{schach_workflow.py,schach-glossar.md} "$tools/schach-workflow/"
 cp "$here/bridge.mjs" "$output/Contents/Resources/gui/"
 cat > "$output/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

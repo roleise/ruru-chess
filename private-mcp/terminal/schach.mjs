@@ -1,14 +1,16 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 
 const app = '/Applications/Schach/Ruru Chess.app/Contents/Resources/app/private-mcp';
+const bundledTools = fileURLToPath(new URL('./tools/', import.meta.url));
+const toolRoot = existsSync(bundledTools) ? bundledTools : join(homedir(), 'Library/Application Support/oMLX');
 const adapters = {
   RuruChess: join(app, 'mcp/managed-stdio.mjs'),
-  ChessRoller: join(homedir(), 'Library/Application Support/oMLX/ChessRoller-MCP/managed-stdio.mjs')
+  ChessRoller: join(toolRoot, 'ChessRoller-MCP/managed-stdio.mjs')
 };
 const load = name => import(pathToFileURL(join(app, name)).href);
 export const chess = await load('src/core/chess.ts');
@@ -53,7 +55,7 @@ export async function connect(program) {
   if (!Object.hasOwn(adapters, program)) throw Error('Bitte RuruChess oder ChessRoller wählen.');
   const child = spawn(process.execPath, [adapters[program], '--unified'], {
     env: { HOME: homedir(), PATH: '/opt/homebrew/bin:/usr/bin:/bin', LANG: 'de_DE.UTF-8',
-      RURU_CHESS_EMBEDDING_INDEX: join(homedir(), 'Library/Application Support/oMLX/ToolIndex/chess-tool-index.json') },
+      RURU_CHESS_EMBEDDING_INDEX: join(toolRoot, 'ToolIndex/chess-tool-index.json') },
     stdio: ['pipe', 'pipe', 'inherit']
   });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
