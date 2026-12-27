@@ -77,7 +77,7 @@ export async function evaluate(game, progress) {
     const scores = [];
     for (let i = 0; i < nodes.length; i++) {
       scores.push(await position(i, 400));
-      if ((i + 1) % 10 === 0 || i === nodes.length - 1) progress('Stockfish', i + 1, nodes.length);
+      progress('Stockfish', i + 1, nodes.length);
     }
     const critical = new Set([nodes.length - 1]);
     for (let i = 1; i < scores.length; i++) {
@@ -87,7 +87,11 @@ export async function evaluate(game, progress) {
         critical.add(i);
       }
     }
-    for (const i of critical) scores[i] = await position(i, 1500);
+    let checked = 0;
+    for (const i of critical) {
+      scores[i] = await position(i, 1500);
+      progress('Vertiefung', ++checked, critical.size);
+    }
     return { scores, engineName, rechecked: critical.size };
   } finally {
     if (!engine.stdin.destroyed) engine.stdin.end('quit\n');

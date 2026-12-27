@@ -12,11 +12,13 @@ export const digest = text => createHash('sha256').update(text).digest('hex');
 export const targets = (program, dbs) => dbs.filter(db =>
   db.available && !db.readOnly && (program === 'RuruChess' ? db.canSaveCopy === true : db.role === 'default'));
 
-async function askApproval({ confirm, print }, details) {
+async function askApproval({ confirm, print, separatePrompt }, details) {
   const required = 'Freigabe ' + randomBytes(4).toString('hex');
-  print(details);
-  print('Zum Ausführen exakt „' + required + '“ eingeben. Jede andere Antwort bricht ab.');
-  if (await confirm() === required) return true;
+  if (!separatePrompt) {
+    print(details);
+    print('Zum Ausführen exakt „' + required + '“ eingeben. Jede andere Antwort bricht ab.');
+  }
+  if (await confirm(details, required) === required) return true;
   print('Abgebrochen. Keine Änderung ausgeführt.');
   return false;
 }
@@ -73,7 +75,7 @@ export async function authorizeAction(client, tool, args, dialog, execute) {
   return execute();
 }
 
-export async function publish({ client, program, draft, destination, confirm, print }, importCopy) {
+export async function publish({ client, program, draft, destination, confirm, print, separatePrompt }, importCopy) {
   if (!draft || draft.program !== program) throw Error('Bitte zuerst die passende Vorschau öffnen.');
   const available = targets(program, await client.databases());
   const matches = available.filter(item => item.title === destination);
@@ -86,7 +88,7 @@ export async function publish({ client, program, draft, destination, confirm, pr
   if (digest(file) !== draft.hash) throw Error('Die Vorschau wurde geändert. Bitte neu öffnen.');
   const details = ['Import einer neuen Partie in ' + program + ' / ' + db.title + ' (' + db.id + ')',
     draft.title + ' · ' + draft.count + ' Halbzüge · ' + draft.path, 'SHA-256 ' + draft.hash].join('\n');
-  if (!await askApproval({ confirm, print }, details)) return false;
+  if (!await askApproval({ confirm, print, separatePrompt }, details)) return false;
   const current = targets(program, await client.databases()).find(d => d.id === db.id && d.title === db.title);
   const board = selectSession(await client.sessions());
   if (!current || board.id !== session.id || board.busy || board.gameUri !== session.gameUri)

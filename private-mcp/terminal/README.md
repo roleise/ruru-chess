@@ -1,5 +1,17 @@
 # Schach-Terminal für RuruChess und ChessRoller
 
+## Grafische Oberfläche auf macOS
+
+Die native App „Schachassistent“ verwendet dieselben Dialog-, Analyse- und Freigabefunktionen wie das Terminal. Zum Bauen mit den macOS Command Line Tools ab macOS 14 im Ordner des Assistenten `bash gui/build.sh` ausführen. Die App entsteht neben dem Ordner. Der Starter verwendet das vorhandene Node.js aus RuruChess und die lokalen Schachserver.
+
+Oben das Programm wählen. Die Vorschau lädt automatisch den jüngsten Entwurf des gewählten Programms. Der Dialog links beantwortet Anfragen zur aktuell geöffneten Partie. Die Vorschau rechts zeigt die ausgewählte Kopie. „Partie analysieren“ erstellt einen neuen Entwurf. Die Anzeige oben zeigt die Stockfish-Berechnung, die Vertiefung und die Kommentierung. Über „Varianten“ lassen sich Züge mit Nebenlinien filtern. Eine Nebenlinie anklicken und mit „Weiter“ beziehungsweise „Zurück“ auf dem Brett verfolgen.
+
+„Werkzeuge“ bietet die 63 Funktionen, ein Namensfilter und die Eingabeschemas. „Einsetzen“ übernimmt den Namen in das Eingabefeld. Für komplexe Aufrufe die Argumente als JSON ergänzen. Geschützte Aktionen öffnen ein separates Fenster mit den konkreten Daten und einem neuen Freigabecode. Die Schaltfläche „Freigeben“ wird erst nach Eingabe des vollständigen Codes aktiv.
+
+Liegt neben der App der Ordner `Schach-Terminal/Entwuerfe`, nutzen beide Oberflächen dieselben Entwürfe. Sonst legt die App neue Entwürfe unter `~/Documents/Schachassistent/Entwuerfe` ab. Beim Wechsel wird der bisherige Adapter beendet und der neue gestartet. Der Dialogverlauf bleibt während der Sitzung im Arbeitsspeicher.
+
+## Terminal
+
 Auf dem Mac im Terminal `./Schach.command` starten oder die Datei im Finder öffnen. Alle Module liegen im selben Ordner. Der Starter verwendet das mit RuruChess gelieferte Node.js. Es sind keine zusätzlichen npm-Pakete nötig.
 
 ## Voraussetzungen
