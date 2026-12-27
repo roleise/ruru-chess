@@ -3,10 +3,11 @@ import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { connect, fromBoard, fromRuruDatabase, readPgn } from './schach.mjs';
+import { connect, fromBoard, fromRuruDatabase, readPgn, readIntent } from './schach.mjs';
 import { analyze } from './analyse.mjs';
 import { scoreText, german } from './stockfish.mjs';
-import { digest, publish, targets } from './freigabe.mjs';
+import { digest, targets } from './freigabe.mjs';
+import { createDialogue } from './werkzeuge.mjs';
 
 const print = text => console.log(text);
 const folder = fileURLToPath(new URL('./Entwuerfe/', import.meta.url));
@@ -104,6 +105,8 @@ async function main() {
     print('Vorschau geöffnet: ' + draft.title + ' · ' + draft.count + ' Halbzüge');
   }
   const client = await connect(program);
+  const dialog = { print, interactive, ask, confirm: () => ask('Freigabe › ') };
+  const handle = createDialogue(client, dialog);
   try {
     print(program + ' · „Analysiere die aktuelle Partie mit Stockfish“ · „Hilfe“ · „Ende“');
     while (true) {
@@ -117,24 +120,31 @@ async function main() {
           print('ChessRoller: Öffne Partie 123 aus Datenbankname und analysiere sie.');
           print('Letzte Vorschau · Zeig mir die Züge 26 bis 29 · Zeig mir Halbzug 52 · Vorschau · Ziele');
           print('Speichere die Kopie in ' + (program === 'RuruChess' ? 'Annotated Games' : 'MySpiele') + ' · Ende');
+          print('Werkzeuge · Werkzeugsuche … · Schema NAME · Werkzeug NAME {"feld":"wert"}');
+          print('Zeige Halbzüge 5 bis 7 · Wer hat die weißen Steine vor sich? · Nächste Seite');
+          print('Übersetze ins Deutsche: White wins the exchange. · Übersetze ins Englische: …');
         } else if (/^(ziele|zieldatenbanken|wo kann ich speichern\??)$/i.test(command)) {
           print('Ziele: ' + targets(program, await client.databases()).map(db => db.title).join(', '));
         } else if (/^(?:öffne (?:die )?)?letzte vorschau$/i.test(command)) {
           draft = await latestDraft(program);
           print('Vorschau geöffnet: ' + draft.title + ' · ' + draft.count + ' Halbzüge · ' + draft.path);
-        } else if (/^(vorschau|zeig|zeige|lies|was steht|wie lautet)/i.test(command)) {
+        } else if (/^vorschau$/i.test(command) || (draft && /^(?:zeig|zeige|lies|was steht|wie lautet).*\b(?:halbzug|vollzug|zug|halbzüge|vollzüge|züge)\s+\d+/i.test(command) && !/stockfish|bewert|analys/i.test(command))) {
           if (!draft) throw Error('Bitte zuerst eine Partie analysieren.');
           preview(draft, command);
-        } else if (/\b(analysier\w*|kommentier\w*|annotier\w*|untersuch\w*|prüf\w*)\b/i.test(command)) {
+        } else if (/\b(analysier\w*|kommentier\w*|annotier\w*|untersuch\w*|prüf\w*)\b/i.test(command) &&
+          /\b(partie|spiel|hauptlinie|jeden halbzug)\b/i.test(command) && !readIntent(command) &&
+          !/^(?:übersetze|übersetzung|en-de|de-en|werkzeug|werkzeugsuche|schema|hilfe)\b/i.test(command)) {
           if (/\b(nicht|kein(?:e|en)?|ohne stockfish)\b/i.test(command.replace(/(?:nicht|ohne)\s+(?:in der datenbank\s+)?speichern/gi, '')))
             throw Error('Bitte den Analyseauftrag eindeutig formulieren.');
           draft = await runAnalysis(program, client, command);
         } else {
           const save = command.match(/^(?:bitte\s+)?(?:speichere|importiere|übernimm)\s+(?:bitte\s+)?(?:die\s+)?(?:kommentierte\s+)?kopie\s+in\s+(.+?)\.?$/i);
-          if (!save) throw Error('Bitte „Hilfe“ eingeben.');
+          if (!save) {
+            await handle(command);
+            continue;
+          }
           if (!interactive) throw Error('Datenbankfreigaben sind nur im interaktiven Terminal möglich.');
-          const stored = await publish({ client, program, draft, destination: save[1],
-            confirm: () => ask('Freigabe › '), print });
+          const stored = await client.publishCopy({ ...dialog, draft, destination: save[1] });
           if (stored) draft = undefined;
         }
       } catch (error) {

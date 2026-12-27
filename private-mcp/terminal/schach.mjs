@@ -15,12 +15,45 @@ export const chess = await load('src/core/chess.ts');
 export const pgn = await load('src/core/pgn.ts');
 const { segmentFromPosition } = await load('mcp/game-segment.mjs');
 const { resolveDatabase } = await load('mcp/composite-tools.mjs');
+const { chessVocabulary } = await load('mcp/chess-vocabulary.mjs');
+const { manualTools } = await load('mcp/unified-stdio.mjs');
+export const toolNames = Object.keys(chessVocabulary).sort();
+export const requiresWrite = name => manualTools.has(name);
+const boardChanges = new Set(['make_move', 'play_moves', 'set_fen', 'new_game', 'setup_game',
+  'start_game', 'stop_game', 'resign', 'offer_draw', 'accept_draw', 'update_player']);
+export const needsApproval = name => requiresWrite(name) || boardChanges.has(name);
+export const { readIntent, finalAnswer } = await load('mcp/chess-answers.mjs');
+
+export async function validateArguments(tool, args) {
+  const schema = tool.inputSchema;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Ein JSON-Objekt mit Argumenten wird benötigt.');
+  const extra = Object.keys(args).filter(key => !Object.hasOwn(schema.properties ?? {}, key));
+  if (extra.length) throw Error('Unbekannte Felder: ' + extra.join(', '));
+  const missing = (schema.required ?? []).filter(key => !Object.hasOwn(args, key));
+  if (missing.length) throw Error('Fehlende Angaben: ' + missing.join(', '));
+  if (tool.invokeVia === tool.name) {
+    // Die vier kombinierten Werkzeuge haben eigene, vom jeweiligen Adapter geprüfte Schemas.
+    for (const [key, value] of Object.entries(args)) {
+      const field = schema.properties[key];
+      const type = field.type;
+      if ((type === 'integer' ? !Number.isSafeInteger(value) : typeof value !== type) ||
+          (field.enum && !field.enum.includes(value)) || value < field.minimum || value > field.maximum)
+        throw Error('Ungültiger Wert für ' + key);
+    }
+    return;
+  }
+  const { compatibleToolInput } = await load('mcp/tool-input.ts');
+  const check = compatibleToolInput(tool.name, { safeParse: data => ({ success: true, data }) });
+  const result = check['~standard'].validate(args).value;
+  if (!result.ok) throw Error(result.message);
+}
 
 // Eine Verbindung pro Dialog. Der Prozess bekommt nur die für den Adapter benötigte Umgebung.
 export async function connect(program) {
   if (!Object.hasOwn(adapters, program)) throw Error('Bitte RuruChess oder ChessRoller wählen.');
   const child = spawn(process.execPath, [adapters[program], '--unified'], {
-    env: { HOME: homedir(), PATH: '/opt/homebrew/bin:/usr/bin:/bin', LANG: 'de_DE.UTF-8' },
+    env: { HOME: homedir(), PATH: '/opt/homebrew/bin:/usr/bin:/bin', LANG: 'de_DE.UTF-8',
+      RURU_CHESS_EMBEDDING_INDEX: join(homedir(), 'Library/Application Support/oMLX/ToolIndex/chess-tool-index.json') },
     stdio: ['pipe', 'pipe', 'inherit']
   });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -66,7 +99,9 @@ export async function connect(program) {
     const result = await rpc('tools/call', { name, arguments: args });
     const text = result?.content?.find(item => item.type === 'text')?.text;
     if (!text) throw Error('Leere MCP-Antwort.');
-    const value = JSON.parse(text);
+    let value;
+    try { value = JSON.parse(text); }
+    catch { throw Error(text.slice(0, 1000)); }
     if (result.isError || value?.error) throw Error(value?.error || 'Schachserver meldet einen Fehler.');
     return value;
   }
@@ -77,16 +112,54 @@ export async function connect(program) {
     const { tools } = await rpc('tools/list');
     if (!tools.some(t => t.name === 'call_chess_write')) throw Error('Freigabeweg fehlt.');
     const read = (name, args = {}) => call('call_chess_tool', { name, arguments: args });
-    return {
-      close,
+    const find = query => call('find_chess_tool', { query });
+    // Routing ausschließlich anhand der vom Adapter bestätigten, exakten Kennung.
+    async function resolveTool(name) {
+      if (!toolNames.includes(name)) throw Error('Unbekanntes Werkzeug: ' + name);
+      const answer = await find(name);
+      const tool = answer.tools?.[0];
+      if (tool?.name !== name || answer.needsClarification || !tool.inputSchema)
+        throw Error('Werkzeug nicht eindeutig verfügbar: ' + name);
+      const direct = tools.some(t => t.name === name);
+      const route = manualTools.has(name) ? 'call_chess_write' : direct ? name : 'call_chess_tool';
+      if (tool.invokeVia !== route) throw Error('Abweichender Aufrufweg: ' + name);
+      return tool;
+    }
+    async function dispatch(tool, args, allowClear = false) {
+      if (manualTools.has(tool.name))
+        return call('call_chess_write', { name: tool.name, arguments: args, ...(allowClear ? { allowClear: true } : {}) });
+      return tool.invokeVia === tool.name ? call(tool.name, args) : read(tool.name, args);
+    }
+    const client = {
+      program,
+      close, find, resolveTool, invoke,
       databases: () => read('list_databases'),
       sessions: () => read('list_sessions'),
       position: sessionId => read('get_position', { sessionId, allMoves: true, includePgn: true }),
       open: (database, gameId, sessionId) => call('get_game_by_id', { database, gameId, sessionId }),
-      importCopy: (uri, dbId, sessionId) => call('call_chess_write', {
-        name: 'import_file', arguments: { uri, dbId, sessionId }
-      })
+      async protectedAction(name, args, dialog) {
+        const tool = await resolveTool(name);
+        if (!needsApproval(name)) throw Error('Kein freigabepflichtiges Werkzeug.');
+        await validateArguments(tool, args);
+        const { authorizeAction } = await import('./freigabe.mjs');
+        return authorizeAction(client, tool, args, dialog, () => dispatch(tool, args, name === 'set_comment' && args.comment === ''));
+      },
+      async publishCopy(options) {
+        const { publish } = await import('./freigabe.mjs');
+        const tool = await resolveTool('import_file');
+        return publish({ ...options, client, program }, async args => {
+          await validateArguments(tool, args);
+          return dispatch(tool, args);
+        });
+      }
     };
+    async function invoke(name, args = {}) {
+      if (needsApproval(name)) throw Error('Manuelle Freigabe erforderlich.');
+      const tool = await resolveTool(name);
+      await validateArguments(tool, args);
+      return dispatch(tool, args);
+    }
+    return client;
   } catch (error) {
     close();
     throw error;
