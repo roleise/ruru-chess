@@ -11,8 +11,7 @@ export function scoreText(score) {
   return (score.value > 0 ? '+' : '') + (score.value / 100).toFixed(2).replace('.', ',');
 }
 
-export async function evaluate(game, progress) {
-  const nodes = [game.root, ...game.mainline()];
+async function withStockfish(run) {
   const engine = spawn('/opt/homebrew/bin/stockfish', [], { stdio: ['pipe', 'pipe', 'inherit'] });
   const reader = createInterface({ input: engine.stdout });
   const lines = reader[Symbol.asyncIterator]();
@@ -31,16 +30,24 @@ export async function evaluate(game, progress) {
       }
     } finally { clearTimeout(timer); }
   }
-  async function position(index, ms) {
-    const pos = nodes[index].position();
+  async function position(game, node, ms, candidate) {
+    const pos = node.position();
     if (!pos.legalMoves().length) {
       const mate = pos.status() === 'checkmate';
       return { type: mate ? 'mate' : 'cp', value: 0, terminal: mate ? 'Matt' : 'Patt', pv: [] };
     }
     // Der Zugverlauf ist für Wiederholung und Remisregeln relevant.
-    const history = nodes.slice(1, index + 1).map(node => node.parent.position().moveToUci(node.move));
+    const history = [];
+    for (let cursor = node; cursor.parent; cursor = cursor.parent)
+      history.unshift(cursor.parent.position().moveToUci(cursor.move));
+    if (candidate !== undefined) {
+      if (!pos.legalMoves().includes(candidate)) throw Error('Der Kandidat ist in dieser Stellung nicht legal.');
+      send('ucinewgame');
+      send('isready');
+      await until('readyok');
+    }
     send('position fen ' + game.startFen + (history.length ? ' moves ' + history.join(' ') : ''));
-    send('go movetime ' + ms);
+    send('go movetime ' + ms + (candidate === undefined ? '' : ' searchmoves ' + pos.moveToUci(candidate)));
     let info;
     const byMove = new Map();
     const best = (await until('bestmove ', line => {
@@ -51,7 +58,8 @@ export async function evaluate(game, progress) {
       }
     })).split(' ')[1];
     info = byMove.get(best) ?? info;
-    if (!info) throw Error('Keine eindeutige Stockfish-Bewertung für Stellung ' + index);
+    if (!info || (candidate !== undefined && best !== pos.moveToUci(candidate)))
+      throw Error('Keine eindeutige Stockfish-Bewertung für Stellung ' + node.ply);
     const [, type, number] = info.match(/\bscore (cp|mate) (-?\d+)/);
     const value = Number(number) * (pos.turn === chess.WHITE ? 1 : -1);
     const depth = Number(info.match(/^info depth (\d+)/)[1]);
@@ -74,9 +82,20 @@ export async function evaluate(game, progress) {
     send('setoption name MultiPV value 1');
     send('isready');
     await until('readyok');
+    return await run(position, engineName);
+  } finally {
+    if (!engine.stdin.destroyed) engine.stdin.end('quit\n');
+    reader.close();
+    engine.kill();
+  }
+}
+
+export async function evaluate(game, progress) {
+  const nodes = [game.root, ...game.mainline()];
+  return withStockfish(async (position, engineName) => {
     const scores = [];
     for (let i = 0; i < nodes.length; i++) {
-      scores.push(await position(i, 400));
+      scores.push(await position(game, nodes[i], 400));
       progress('Stockfish', i + 1, nodes.length);
     }
     const critical = new Set([nodes.length - 1]);
@@ -89,14 +108,30 @@ export async function evaluate(game, progress) {
     }
     let checked = 0;
     for (const i of critical) {
-      scores[i] = await position(i, 1500);
+      scores[i] = await position(game, nodes[i], 1500);
       progress('Vertiefung', ++checked, critical.size);
     }
     return { scores, engineName, rechecked: critical.size };
-  } finally {
-    if (!engine.stdin.destroyed) engine.stdin.end('quit\n');
-    reader.close();
-    engine.kill();
-  }
+  });
+}
+
+export async function compareMoves(game, start, candidates, progress) {
+  const ms = 1500;
+  return withStockfish(async position => {
+    const moves = [...candidates];
+    if (moves.length === 1) {
+      const best = await position(game, start, ms);
+      const suggested = start.position().parseSan(best.pv[0]);
+      if (suggested && suggested !== moves[0]) moves.push(suggested);
+    }
+    const scores = [];
+    for (const move of moves) {
+      const score = await position(game, start, ms, move);
+      if (score.pv[0] !== start.position().san(move)) throw Error('Stockfish-Variante beginnt mit einem anderen Zug.');
+      scores.push(score);
+      progress('Zugvergleich', scores.length, moves.length);
+    }
+    return scores;
+  });
 }
 

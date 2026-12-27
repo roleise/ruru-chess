@@ -9,6 +9,7 @@ import { analyze } from './analyse.mjs';
 import { scoreText, german } from './stockfish.mjs';
 import { digest, targets } from './freigabe.mjs';
 import { createDialogue } from './werkzeuge.mjs';
+import { createFollowups, isFollowup } from './rueckfragen.mjs';
 
 const resources = fileURLToPath(new URL('.', import.meta.url));
 export const folder = process.env.SCHACH_DRAFTS || (existsSync(join(resources, 'tools')) ?
@@ -21,6 +22,7 @@ function preview(draft, command, print) {
   const first = Number(match?.[2] ?? 1);
   const last = Number(match?.[3] ?? match?.[2] ?? Infinity);
   let shown = 0;
+  let selected;
   for (const node of draft.game.mainline()) {
     const number = node.moveNumber(draft.game.startFullmove, draft.game.startTurn);
     const index = /^halb/i.test(match?.[1] ?? '') ? node.ply : number;
@@ -39,8 +41,10 @@ function preview(draft, command, print) {
       print('  Variante: ' + line.join(' '));
     }
     shown++;
+    selected = node;
   }
   if (!shown) print('Dieser Zugbereich ist in der Partie nicht enthalten.');
+  return shown === 1 ? selected : undefined;
 }
 export function makeDraft(program, path, text) {
   const game = readPgn(text);
@@ -103,8 +107,16 @@ async function runAnalysis(program, client, instruction, dialog) {
 export function createSession(program, client, dialog, draft) {
   const { print } = dialog;
   const handle = createDialogue(client, dialog);
-  return async command => {
-    if (/^(hilfe|\?)$/i.test(command)) {
+  const followup = createFollowups(dialog);
+  let selected;
+  return async (command, nodeId) => {
+    if (isFollowup(command)) {
+      const current = nodeId === undefined ? selected : draft?.game.allNodes().find(n => n.id === nodeId);
+      if (nodeId !== undefined && !current?.parent) throw Error('Die Vorschau hat sich geändert. Bitte den Zug erneut auswählen.');
+      await followup(draft, current, command);
+    } else if (/^(hilfe|\?)$/i.test(command)) {
+      print('Letzte Vorschau · Zeig mir Halbzug 52 · Warum ist dieser Zug schlechter?');
+      print('Vergleiche 26…Txb3 mit 26…Lf8 · Was passiert, wenn Weiß Dc1 spielt?');
       print('Analysiere die aktuelle Partie mit Stockfish. Erkläre Taktik, Spielaufbau und Varianten.');
       print('RuruChess: Analysiere Partie 123 aus Datenbankname.');
       print('ChessRoller: Öffne Partie 123 aus Datenbankname und analysiere sie.');
@@ -119,17 +131,19 @@ export function createSession(program, client, dialog, draft) {
       print('Ziele: ' + available.join(', '));
     } else if (/^(?:öffne (?:die )?)?letzte vorschau$/i.test(command)) {
       draft = await latestDraft(program);
+      selected = undefined;
       dialog.preview?.(draft);
       print('Vorschau geöffnet: ' + draft.title + ' · ' + draft.count + ' Halbzüge · ' + draft.path);
     } else if (/^vorschau$/i.test(command) || (draft && /^(?:zeig|zeige|lies|was steht|wie lautet).*\b(?:halbzug|vollzug|zug|halbzüge|vollzüge|züge)\s+\d+/i.test(command) && !/stockfish|bewert|analys/i.test(command))) {
       if (!draft) throw Error('Bitte zuerst eine Partie analysieren.');
-      preview(draft, command, print);
+      selected = preview(draft, command, print);
     } else if (/\b(analysier\w*|kommentier\w*|annotier\w*|untersuch\w*|prüf\w*)\b/i.test(command) &&
       /\b(partie|spiel|hauptlinie|jeden halbzug)\b/i.test(command) && !readIntent(command) &&
       !/^(?:übersetze|übersetzung|en-de|de-en|werkzeug|werkzeugsuche|schema|hilfe)\b/i.test(command)) {
       if (/\b(nicht|kein(?:e|en)?|ohne stockfish)\b/i.test(command.replace(/(?:nicht|ohne)\s+(?:in der datenbank\s+)?speichern/gi, '')))
         throw Error('Bitte den Analyseauftrag eindeutig formulieren.');
       draft = await runAnalysis(program, client, command, dialog);
+      selected = undefined;
       dialog.preview?.(draft);
     } else {
       const save = command.match(/^(?:bitte\s+)?(?:speichere|importiere|übernimm)\s+(?:bitte\s+)?(?:die\s+)?(?:kommentierte\s+)?kopie\s+in\s+(.+?)\.?$/i);
@@ -141,6 +155,7 @@ export function createSession(program, client, dialog, draft) {
       const stored = await client.publishCopy({ ...dialog, draft, destination: save[1] });
       if (stored) {
         draft = undefined;
+        selected = undefined;
         dialog.preview?.(null);
       }
     }

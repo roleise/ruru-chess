@@ -59,7 +59,7 @@ struct GamePreview: View {
                     }.frame(width: 188)
                     Divider()
                     if let move = session.moves.first(where: { $0.id == session.selection }) {
-                        MoveDetail(move: move).id(session.previewID.uuidString + "-" + String(move.id))
+                        MoveDetail(move: move, session: session).id(session.previewID.uuidString + "-" + String(move.id))
                     } else {
                         Text("Wähle einen Zug aus.").frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -76,6 +76,7 @@ struct GamePreview: View {
 
 struct MoveDetail: View {
     let move: Move
+    @ObservedObject var session: Session
     @ViewState private var line: Int?
     @ViewState private var ply = 0
     var body: some View {
@@ -95,6 +96,13 @@ struct MoveDetail: View {
                         Button("Hauptlinie") { line = nil; ply = 0 }
                     }
                 }
+                HStack {
+                    Button("Warum dieser Zug?") { session.send("Warum dieser Zug?") }
+                    Button("Züge vergleichen") {
+                        let alternatives = line == nil ? variants.compactMap { $0.first?.label } : [move.label]
+                        session.entry = "Vergleiche " + current.label + " mit " + (alternatives.first ?? "")
+                    }
+                }.disabled(session.busy || !session.connected)
                 HStack(alignment: .top, spacing: 18) {
                     Board(fen: current.fen).frame(width: 216, height: 216)
                     VStack(alignment: .leading, spacing: 8) {
@@ -130,6 +138,8 @@ struct MoveDetail: View {
                     }
                 }
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }.onChange(of: current.nodeId) { _, id in
+            session.variantNode = line == nil ? nil : id
         }
     }
 }

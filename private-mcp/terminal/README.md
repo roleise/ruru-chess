@@ -10,6 +10,12 @@ Oben das Programm wählen. Die Vorschau lädt automatisch den jüngsten Entwurf 
 
 Liegt neben der App der Ordner `Schach-Terminal/Entwuerfe`, nutzen beide Oberflächen dieselben Entwürfe. Sonst legt die App neue Entwürfe unter `~/Documents/Schachassistent/Entwuerfe` ab. Beim Wechsel wird der bisherige Adapter beendet und der neue gestartet. Der Dialogverlauf bleibt während der Sitzung im Arbeitsspeicher.
 
+## Rückfragen und Zugvergleich
+
+Wähle einen Halbzug oder spiele eine Nebenvariante bis zur gewünschten Stellung. „Warum dieser Zug?“ erklärt den gewählten Zug. „Züge vergleichen“ übernimmt zwei Kandidaten in das Dialogfeld, wenn eine Alternative vorliegt. Ergänze bei Bedarf den zweiten Zug und sende die Anfrage. Beide Züge werden in der Stellung unmittelbar vor dem gewählten Zug geprüft. Eine Frage wie „Was passiert, wenn Weiß Dc1 spielt?“ bezieht sich bei passender Zugseite auf die Stellung danach.
+
+Im Terminal zuerst „Letzte Vorschau“ öffnen. „Zeig mir Halbzug 52“ wählt einen einzelnen Halbzug für die nächste Frage. „Vergleiche 26…Txb3 mit 26…Lf8“ verwendet die angegebene Zugnummer. Stockfish prüft jeden Kandidaten einzeln mit 1,5 Sekunden Rechenzeit und spielt die Variante auf dem Brett nach. Die Bewertungen gelten aus weißer Sicht. Qwen3.5 4B wählt passende Erklärungen aus den geprüften Befunden. Die App hält bis zu 16 Vergleiche je Sitzung im Speicher. Rückfragen verändern weder die Partie noch die PGN.
+
 ## Terminal
 
 Bei der Installation unter `/Applications/Schach/Schachassistent.app` ist der Starter unter `Contents/Resources/Schach.command` enthalten. Der Link `/opt/homebrew/bin/schachassistent` ermöglicht den Start aus beliebigen Arbeitsverzeichnissen. `schachassistent RuruChess` und `schachassistent ChessRoller` öffnen die jeweiligen Dialoge. Die installierte App und der Terminal-Starter nutzen den gemeinsamen Entwurfsordner `~/Documents/Schachassistent/Entwuerfe`.

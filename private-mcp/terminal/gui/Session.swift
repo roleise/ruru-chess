@@ -3,6 +3,7 @@ import SwiftUI
 
 struct Move: Decodable, Identifiable {
     let id: Int
+    let nodeId: Int
     let label, evaluation, comment, fen: String
     let variants: [[Move]]?
 }
@@ -49,7 +50,10 @@ final class Session: ObservableObject {
     @Published private(set) var progress: Double?
     @Published var question: Question?
     @Published var entry = ""
-    @Published var selection: Int?
+    @Published var selection: Int? {
+        didSet { variantNode = nil }
+    }
+    @Published var variantNode: Int?
     private var worker: Process?
     private var input: FileHandle?
     private var generation = UUID()
@@ -194,7 +198,11 @@ final class Session: ObservableObject {
         if !silent { append(value, user: true) }
         busy = true
         status = "Anfrage läuft"
-        write(["type": "command", "text": value])
+        var request: [String: Any] = ["type": "command", "text": value]
+        if let node = variantNode ?? moves.first(where: { $0.id == selection })?.nodeId {
+            request["nodeId"] = node
+        }
+        write(request)
     }
 
     func submit() {

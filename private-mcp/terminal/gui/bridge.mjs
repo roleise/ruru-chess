@@ -12,7 +12,7 @@ function preview(draft) {
   if (!draft) return emit('preview', { moves: [] });
   const { game } = draft;
   const item = node => ({
-    id: node.ply, label: node.moveNumber(game.startFullmove, game.startTurn) +
+    id: node.ply, nodeId: node.id, label: node.moveNumber(game.startFullmove, game.startTurn) +
       (node.whiteMoved(game.startTurn) ? '.' : '…') + german(node.san),
     evaluation: node.evalText, comment: [node.preComment, node.comment].filter(Boolean).join('\n'),
     fen: node.fen
@@ -67,7 +67,7 @@ try {
       if (message.type !== 'command' || typeof message.text !== 'string' || !message.text.trim()) continue;
       if (message.text.length > 64000 || /[\r\n]/.test(message.text)) throw Error('Bitte eine einzelne Anfrage eingeben.');
       if (message.text === 'Ende') break;
-      await handle(message.text.trim());
+      await handle(message.text.trim(), message.nodeId);
     } catch (error) {
       emit('error', { text: error.message });
     }
