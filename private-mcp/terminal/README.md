@@ -42,9 +42,11 @@ Die Werkzeugsuche verwendet die gemeinsame Wortliste und bei Bedarf den lokalen 
 
 ## Analyse und Freigabe
 
-Stockfish rechnet mit einem Thread und 32 MiB Hash. Der erste Durchgang verwendet 400 ms pro Stellung. Größere Bewertungsänderungen und die Endstellung werden mit 1,5 s nachgeprüft. Alle Bewertungen beziehen sich auf Weiß. Sie sind Schätzungen und können sich bei Wiederholung ändern.
+Stockfish rechnet mit einem Thread und 32 MiB Hash. Der erste Durchgang verwendet 400 ms pro Stellung. Bewertungsänderungen ab 0,55 Bauerneinheiten, Wechsel zur Mattbewertung und die Endstellung werden mit 1,5 s nachgeprüft. Alle Bewertungen beziehen sich auf Weiß. Sie sind Schätzungen und können sich bei Wiederholung ändern.
 
-Qwen wählt in Gruppen von fünf Halbzügen die jeweils passende Erklärung aus geprüften Brettfakten. Bei einer ungültigen Auswahl wird einmal nachgefragt. Danach gilt die erste geprüfte Erklärung. Die Ausgabe nennt die Zahl der gültigen Modellentscheidungen. Die Kommentare verwenden feste Formulierungen, die Stockfish-Varianten werden auf dem Brett nachgespielt. Das Modell hat keinen Zugriff auf Schreibwerkzeuge.
+Die Analyse vergleicht den Partiezug mit der Stockfish-Empfehlung und der stärksten gefundenen Antwort. Die Varianten werden auf dem Brett nachgespielt und auf Materialveränderungen, Matt, Umwandlungen und Freibauern geprüft. Die Kommentare erklären unter anderem Fesselungen, Doppelangriffe, Bauernhebel, Vorposten und Opposition. Bei einem Bewertungsverlust ab 0,65 Bauerneinheiten oder einer Änderung zur Mattbewertung wird der Vergleich besonders hervorgehoben. Die PGN enthält an diesen Stellen spielbare Stockfish-Nebenvarianten mit bis zu zehn Halbzügen, soweit sie von der vorhandenen Zugfolge abweichen. „Zeig mir die Züge 26 bis 29“ zeigt in einer geöffneten Vorschau auch die Nebenvarianten.
+
+Wo mehrere geprüfte Erklärungen zur Auswahl stehen, wählt Qwen in Blöcken von höchstens fünf Halbzügen den passenden Schwerpunkt. Eine ungültige Auswahl wird einmal wiederholt. Danach gilt der erste geprüfte Vorschlag. Bei eindeutigem Befund erstellt das Programm den Kommentar direkt. Die Ausgabe nennt die Zahl der gültigen Modellentscheidungen. Das Modell hat keinen Zugriff auf Schreibwerkzeuge.
 
 Das Programm prüft die PGN nach dem Export und legt sie im Unterordner `Entwuerfe` ab. Vorhandene Kommentare werden ergänzt, frühere Bewertungen als Text erhalten. Varianten werden mitgeführt. Die Analyse ist für Standardschach ausgelegt.
 

@@ -32,6 +32,17 @@ function preview(draft, command) {
     if (index < first || index > last) continue;
     const label = number + (node.whiteMoved(draft.game.startTurn) ? '.' : '…') + german(node.san);
     print(label + '  [' + node.evalText + ']  ' + node.comment);
+    for (const alternative of node.parent.children.slice(1)) {
+      const line = [];
+      let move = alternative;
+      while (move && line.length < 10) {
+        const n = move.moveNumber(draft.game.startFullmove, draft.game.startTurn);
+        const prefix = move.whiteMoved(draft.game.startTurn) ? n + '.' : line.length ? '' : n + '…';
+        line.push(prefix + german(move.san));
+        move = move.children[0];
+      }
+      print('  Variante: ' + line.join(' '));
+    }
     shown++;
   }
   if (!shown) print('Dieser Zugbereich ist in der Partie nicht enthalten.');
@@ -78,9 +89,10 @@ async function runAnalysis(program, client, instruction) {
   await writeFile(draft.path, result.text, { flag: 'wx', mode: 0o600 });
   if (digest(await readFile(draft.path, 'utf8')) !== draft.hash) throw Error('Vorschau konnte nicht verifiziert werden.');
   print(result.engineName + ' · ' + (count + 1) + ' Stellungen · ' + result.rechecked + ' vertieft');
-  print('Qwen3.5 4B · ' + result.calls + ' Anfragen · ' + result.selected + '/' + count +
+  if (result.calls) print('Qwen3.5 4B · ' + result.calls + ' Anfragen · ' + result.selected + '/' + result.options +
     ' gültige Auswahlen · max. ' + result.maxTokens + ' Eingabetokens');
-  print('Geprüft: ' + count + ' Kommentare und Bewertungen · ' + ((Date.now() - started) / 1000).toFixed(1) + ' s');
+  print('Geprüft: ' + count + ' Kommentare und Bewertungen · ' + result.variations +
+    ' neue Nebenvarianten · ' + ((Date.now() - started) / 1000).toFixed(1) + ' s');
   print('Vorschau: ' + draft.path);
   const changes = result.rows.filter(row => row.critical).sort((a, b) => (b.loss ?? 0) - (a.loss ?? 0));
   for (const row of changes.slice(0, 3)) {
@@ -115,7 +127,7 @@ async function main() {
       if (!command) continue;
       try {
         if (/^(hilfe|\?)$/i.test(command)) {
-          print('Analysiere die aktuelle Partie mit Stockfish und kommentiere jeden Halbzug.');
+          print('Analysiere die aktuelle Partie mit Stockfish. Erkläre Taktik, Spielaufbau und Varianten.');
           print('RuruChess: Analysiere Partie 123 aus Datenbankname.');
           print('ChessRoller: Öffne Partie 123 aus Datenbankname und analysiere sie.');
           print('Letzte Vorschau · Zeig mir die Züge 26 bis 29 · Zeig mir Halbzug 52 · Vorschau · Ziele');

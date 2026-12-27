@@ -42,15 +42,20 @@ export async function evaluate(game, progress) {
     send('position fen ' + game.startFen + (history.length ? ' moves ' + history.join(' ') : ''));
     send('go movetime ' + ms);
     let info;
+    const byMove = new Map();
     const best = (await until('bestmove ', line => {
       if (/^info depth .* score (cp|mate) -?\d+ .*pv /.test(line) &&
-          !/\b(upperbound|lowerbound)\b/.test(line)) info = line;
+          !/\b(upperbound|lowerbound)\b/.test(line)) {
+        info = line;
+        byMove.set(line.split(' pv ')[1].split(' ')[0], line);
+      }
     })).split(' ')[1];
+    info = byMove.get(best) ?? info;
     if (!info) throw Error('Keine eindeutige Stockfish-Bewertung für Stellung ' + index);
     const [, type, number] = info.match(/\bscore (cp|mate) (-?\d+)/);
     const value = Number(number) * (pos.turn === chess.WHITE ? 1 : -1);
     const depth = Number(info.match(/^info depth (\d+)/)[1]);
-    const line = info.split(' pv ')[1].trim().split(' ').slice(0, 5);
+    const line = info.split(' pv ')[1].trim().split(' ').slice(0, 10);
     const pv = [];
     for (const uci of line[0] === best ? line : [best]) {
       const move = pos.parseUci(uci);
@@ -77,7 +82,7 @@ export async function evaluate(game, progress) {
     const critical = new Set([nodes.length - 1]);
     for (let i = 1; i < scores.length; i++) {
       const a = scores[i - 1], b = scores[i];
-      if (a.type !== b.type || (a.type === 'cp' && Math.abs(a.value - b.value) >= 70)) {
+      if (a.type !== b.type || (a.type === 'cp' && Math.abs(a.value - b.value) >= 55)) {
         critical.add(i - 1);
         critical.add(i);
       }
