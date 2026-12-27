@@ -11,9 +11,11 @@ const emit = (type, fields = {}) => process.stdout.write(JSON.stringify({ type, 
 function preview(draft) {
   if (!draft) return emit('preview', { moves: [] });
   const { game } = draft;
+  const label = node => node.moveNumber(game.startFullmove, game.startTurn) +
+    (node.whiteMoved(game.startTurn) ? '.' : '…') + german(node.san);
   const item = node => ({
-    id: node.ply, nodeId: node.id, label: node.moveNumber(game.startFullmove, game.startTurn) +
-      (node.whiteMoved(game.startTurn) ? '.' : '…') + german(node.san),
+    id: node.ply, nodeId: node.id, label: label(node),
+    alternative: node.parent.children.filter(other => other !== node).map(label)[0],
     evaluation: node.evalText, comment: [node.preComment, node.comment].filter(Boolean).join('\n'),
     fen: node.fen
   });

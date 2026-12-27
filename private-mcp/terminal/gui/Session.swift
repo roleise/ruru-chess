@@ -5,6 +5,7 @@ struct Move: Decodable, Identifiable {
     let id: Int
     let nodeId: Int
     let label, evaluation, comment, fen: String
+    let alternative: String?
     let variants: [[Move]]?
 }
 
@@ -103,10 +104,12 @@ final class Session: ObservableObject {
         let reader = stdout.fileHandleForReading
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 16384)
             while true {
-                let next = reader.availableData
-                if next.isEmpty { break }
-                data.append(next)
+                let count = Darwin.read(reader.fileDescriptor, &buffer, buffer.count)
+                if count < 0 && errno == EINTR { continue }
+                if count <= 0 { break }
+                data.append(contentsOf: buffer.prefix(count))
                 while let newline = data.firstIndex(of: 10) {
                     let line = Data(data[..<newline])
                     data.removeSubrange(...newline)

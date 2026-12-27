@@ -143,10 +143,11 @@ export function createFollowups(dialog) {
     if (!draft) throw Error('Bitte zuerst „Letzte Vorschau“ öffnen oder die Partie analysieren.');
     const { game } = draft;
     const { start, moves } = resolveCandidates(game, selected, text);
-    const key = [draft.hash, start.id, ...moves].join('/');
+    const requireAlternative = moves.length === 1 && /vergleich/i.test(text);
+    const key = [draft.hash, start.id, requireAlternative, ...moves].join('/');
     let scores = cache.get(key);
     if (!scores) {
-      scores = await compareMoves(game, start, moves, dialog.progress ?? (() => {}));
+      scores = await compareMoves(game, start, moves, dialog.progress ?? (() => {}), requireAlternative);
       if (cache.size >= 16) cache.delete(cache.keys().next().value);
       cache.set(key, scores);
     }

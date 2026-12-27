@@ -99,8 +99,8 @@ struct MoveDetail: View {
                 HStack {
                     Button("Warum dieser Zug?") { session.send("Warum dieser Zug?") }
                     Button("Züge vergleichen") {
-                        let alternatives = line == nil ? variants.compactMap { $0.first?.label } : [move.label]
-                        session.entry = "Vergleiche " + current.label + " mit " + (alternatives.first ?? "")
+                        session.entry = "Vergleiche " + current.label + " mit " +
+                            (current.alternative ?? "der besten Alternative")
                     }
                 }.disabled(session.busy || !session.connected)
                 HStack(alignment: .top, spacing: 18) {
