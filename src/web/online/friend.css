@@ -1,7 +1,7 @@
 /*
- * «Παίξε με φίλο» (FriendWindow.tsx) στο νέο σχέδιο (προδιαγραφή: mockups/friend.html).
- * Η νέα πρόσκληση είναι εκτός .tx· η παρτίδα μένει στη διάταξη του play.css (.tx.bots), με τη δεξιά στήλη σε κάρτα.
- * Τα tokens και οι κοινές κλάσεις .kb-* είναι στο styles.css.
+ * "Play with a Friend" (FriendWindow.tsx) in the new layout (spec: mockups/friend.html).
+ * New invite creation sits outside .tx; the active game keeps the play.css (.tx.bots) layout with the right column in a card.
+ * Tokens and shared .kb-* classes live in styles.css.
  */
 .friend-grid {
   display: grid;
@@ -10,7 +10,7 @@
   align-items: start;
 }
 
-/* προεπισκόπηση: σκακιέρα με τους δύο παίκτες και το ρολόι */
+/* preview: board with both players and the clock */
 .friend-prev {
   padding: var(--sp-4) var(--sp-5);
 }
@@ -77,7 +77,7 @@
   color: var(--muted);
 }
 
-/* ρυθμίσεις */
+/* settings */
 .friend-side {
   display: grid;
   gap: var(--sp-4);
@@ -105,7 +105,7 @@
   }
 }
 
-/* ---- η παρτίδα: η δεξιά στήλη σε κάρτα (όπως στο mockup) ---- */
+/* ---- active game: right column in a card (matching the mockup) ---- */
 .tx.friend .bots-side {
   gap: 14px;
   margin: 0;
@@ -186,6 +186,33 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* waiting for a guest with a link: QR code and the code to type in */
+.tx.friend .friend-qr {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.tx.friend .friend-qr img {
+  flex: none;
+  border-radius: 6px;
+}
+.tx.friend .friend-qr-txt {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.tx.friend .friend-qr-host {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.tx.friend .friend-code {
+  margin-top: var(--sp-1);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
 .tx.friend .bots-side .play-status {
   padding: 0;
   background: none;
@@ -203,7 +230,7 @@
   border-color: var(--border);
   background: var(--panel-2);
 }
-/* οι παίκτες: όνομα πάνω, χρώμα κάτω· το ρολόι σε κουτί, τονισμένο όταν μετρά */
+/* players: name on top, color below; clock in a box, highlighted while ticking */
 .tx.friend .play-bar {
   height: 52px;
 }
@@ -227,7 +254,7 @@
 }
 .tx.friend .play-clock.on {
   border-color: var(--accent);
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
 }
 .tx.friend .play-clock.on.low {
@@ -235,7 +262,7 @@
   background: var(--danger);
   color: #fff;
 }
-/* η στήλη δεξιά όσο ψηλή η σκακιέρα· οι κινήσεις γεμίζουν τον χώρο και κυλούν */
+/* right column matches board height; move list fills the remaining space and scrolls */
 @media (min-width: 1101px) {
   .tx.friend .bots-side {
     contain: size;

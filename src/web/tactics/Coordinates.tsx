@@ -8,9 +8,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { parseSquare } from '../../core/chess.ts';
-import { intlLocale } from '../../core/lang.ts';
 import { choicesFor, FILES, pickSquare, RANKS, recordAnswer, squarePool, strength, type CoordStats } from '../../core/coords.ts';
+import { intlLocale } from '../../core/lang.ts';
 import { Board } from '../components/Board.tsx';
+import { NumberInput } from '../components/ui.tsx';
 import { L, language } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { useBoardSettings } from './common.tsx';
@@ -385,17 +386,13 @@ export function Coordinates({ active }: { active: boolean }) {
                             {L('Χωρίς', 'Untimed')}
                           </button>
                         </div>
-                        <input
+                        <NumberInput
                           className="input coords-secs"
-                          type="number"
                           min={5}
                           max={3600}
                           value={cfg.duration}
                           aria-label={L('Δικός σου χρόνος σε δευτερόλεπτα', 'Custom time in seconds')}
-                          onChange={(e) => {
-                            const n = Math.round(Number(e.target.value));
-                            if (n >= 5 && n <= 3600) set({ timed: true, duration: n });
-                          }}
+                          onChange={(n) => set({ timed: true, duration: n })}
                         />
                       </div>
                     </div>

@@ -950,8 +950,8 @@ export class Position {
     let end = s.length;
     while (end > 0) {
       const c = s.charCodeAt(end - 1);
-      // + # ! ?
-      if (c === 43 || c === 35 || c === 33 || c === 63) end--;
+      // + # ! ? † ‡
+      if (c === 43 || c === 35 || c === 33 || c === 63 || c === 0x2020 || c === 0x2021) end--;
       else break;
     }
     if (end !== s.length) s = s.slice(0, end);
@@ -973,6 +973,12 @@ export class Position {
       if (idx < 0) return 0;
       type = idx + 1;
       i = 1;
+    } else if (c0 >= 0x2654 && c0 <= 0x265f) {
+      // figurines, white and black: king, queen, rook, bishop, knight, pawn
+      type = KING - ((c0 - 0x2654) % 6);
+      i = 1;
+    } else if (c0 > 104) {
+      return 0; // starts with a letter that is no file and no piece: not a pawn move
     }
     let promo = 0;
     if (type === PAWN) {
@@ -1006,7 +1012,9 @@ export class Position {
       if (to >> 4 !== lastRank) promo = 0;
       let from = -1;
       if (fromFile >= 0 && fromFile !== (to & 7)) {
-        from = to - dir + (fromFile - (to & 7));
+        const side = fromFile - (to & 7);
+        if (side !== 1 && side !== -1) return 0; // ("be4": no pawn goes there from the b-file)
+        from = to - dir + side;
         if (from & 0x88 || b[from] !== (PAWN | (us << 3))) return 0;
         const capture = b[to] !== 0 ? b[to] >> 3 === (us ^ 1) : to === this.ep;
         if (!capture) return 0;

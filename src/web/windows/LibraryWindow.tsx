@@ -1,19 +1,20 @@
 /**
- * Παράθυρο βάσεων: οι βάσεις του χρήστη (αναζήτηση, φίλτρα, ταξινόμηση, αγαπημένες, ετικέτες είδους), άνοιγμα
- * αρχείων, μικρή σκακιέρα που ανοίγει σκακιέρα, προεπισκόπηση βάσης με «Συνέχεια μελέτης», εισαγωγές σε εξέλιξη και
- * στη δεξιά στήλη οι Φίλοι (ή, με ένα κουμπί, τα αρχεία του υπολογιστή).
+ * Databases window: user databases (search, filters, sorting, favorites, type tags), opening
+ * files, mini board that opens a board tab, database preview with "Resume study", active imports, and
+ * Friends in the right column (or, via a toggle button, local computer files).
  */
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, Plus, FilePlus2, Database, Star, Clipboard, FileText, Archive, MoreVertical, X, Folder, ChevronRight, HardDrive, Download, Search, PanelRightClose, PanelRightOpen, BookOpen, Users, Send, GraduationCap, RefreshCw } from 'lucide-react';
+import { FolderOpen, Plus, FilePlus2, Database, Star, Clipboard, FileText, Archive, MoreVertical, X, Folder, ChevronRight, HardDrive, Download, Search, PanelRightClose, PanelRightOpen, BookOpen, Users, Send, RefreshCw, GraduationCap, FolderKanban } from 'lucide-react';
 import { START_FEN } from '../../core/chess.ts';
 import { api, pickFiles, type DbInfo, type JobInfo } from '../api.ts';
-import { L, LT, fmtBytes, fmtNum } from '../i18n.ts';
+import { L, Lv, fmtBytes, fmtNum } from '../i18n.ts';
 import { newTabId, reportError, useApp } from '../store.ts';
 import { ContextMenu, Dialog, Field, Progress, type MenuItem } from '../components/ui.tsx';
 import { BookDialog, ImproveDialog, ReferenceDownload, ReindexDialog, UnannotateDialog } from '../components/DbTools.tsx';
+import { NameEditorDialog } from '../components/NameEditorDialog.tsx';
 import { SupportButton, UpdateBanner } from '../components/About.tsx';
 import { BOARD_THEMES, DEFAULT_BOARD_THEME, pieceUrl } from '../components/Board.tsx';
-import { BIG_DB, LIB_FILTERS, LIB_SORTS, RECENT_DAYS, dbBadges, inFilter, visibleDbs, type BadgeKind, type LibFilter, type LibSort } from '../libraryView.ts';
+import { BIG_DB, BUILTIN_GROUPS, LIB_FILTERS, LIB_SORTS, RECENT_DAYS, dbBadges, folderLabel, groupDisplayLabel, inFilter, visibleDbs, type BadgeKind, type LibFilter, type LibSort } from '../libraryView.ts';
 import { useLastStudy } from '../study.ts';
 import { LibraryPreview } from './LibraryPreview.tsx';
 import { QuickSearch } from '../components/QuickSearch.tsx';
@@ -22,9 +23,9 @@ import { FriendsPanel } from '../social/FriendsPanel.tsx';
 import { openSend } from '../social/social.ts';
 import { SOCIAL } from '../../core/features.ts';
 import { MyGamesSyncButton } from '../components/MyGamesSyncButton.tsx';
-import { MyGamesAccountsDialog } from '../components/MyGamesAccountsDialog.tsx';
+import { MyGamesDialog } from '../components/MyGamesSetting.tsx';
 import { LichessStudyDialog } from '../components/LichessStudyDialog.tsx';
-import { NameEditorDialog } from '../components/NameEditorDialog.tsx';
+import { useMyGamesSync } from '../mygamesSync.ts';
 
 interface FsEntry {
   name: string;
@@ -53,8 +54,8 @@ const FILTER_TIP: Record<LibFilter, () => string> = {
   all: () => L('Όλες οι βάσεις', 'All databases'),
   fav: () => L('Όσες σημείωσες με το αστέρι', 'Those you marked with the star'),
   books: () => L('Βάσεις από το «Βιβλίο σε βάση»', 'Databases made with “Book to database”'),
-  big: () => LT('Με {count} παρτίδες και πάνω', 'With {count} games or more', { count: fmtNum(BIG_DB) }),
-  recent: () => LT('Όσες άνοιξες τις τελευταίες {days} μέρες', 'Those you opened in the last {days} days', { days: RECENT_DAYS }),
+  big: () => L(`Με ${fmtNum(BIG_DB)} παρτίδες και πάνω`, `With ${fmtNum(BIG_DB)} games or more`),
+  recent: () => L(`Όσες άνοιξες τις τελευταίες ${RECENT_DAYS} μέρες`, `Those you opened in the last ${RECENT_DAYS} days`),
 };
 const SORT_LABEL: Record<LibSort, () => string> = {
   recent: () => L('Πρόσφατο άνοιγμα', 'Recently opened'),
@@ -68,21 +69,23 @@ const BADGE: Record<BadgeKind, () => string> = {
   clipboard: () => L('Πρόχειρο', 'Clipboard'),
 };
 
-/** Οι επιλογές της σελίδας που μένουν (ui.library): φίλτρο, ταξινόμηση, δεξιά στήλη, προεπισκόπηση. */
+/** Persisted page options (ui.library): filter, sort, right column, preview. */
 interface LibraryPrefs {
   filter?: LibFilter;
   sort?: LibSort;
-  /** η δεξιά στήλη φαίνεται */
+  /** whether the right column is visible */
   files?: boolean;
-  /** τι δείχνει: Φίλοι (προεπιλογή) ή αρχεία του υπολογιστή */
+  /** what it shows: Friends (default) or local computer files */
   side?: 'friends' | 'files';
-  /** η προεπισκόπηση βάσης κάτω από τις κάρτες */
+  /** database preview below the cards */
   preview?: 'open' | 'collapsed' | 'closed';
-  /** το «Καλώς ήρθες» (πρόταση για βάση αναφοράς) κλείστηκε */
+  /** active database group filter */
+  group?: string | null;
+  /** "Welcome" banner (reference database suggestion) was dismissed */
   welcomeOff?: boolean;
 }
 
-/** Μικρή σκακιέρα με την αρχική θέση, στα χρώματα και τα κομμάτια των ρυθμίσεων (το κουμπί «Σκακιέρα»). */
+/** Mini board showing the starting position using the configured colors and pieces (the "Board" button). */
 function BoardThumb() {
   const settings = useApp((st) => st.settings);
   const theme = BOARD_THEMES[settings?.boardTheme ?? DEFAULT_BOARD_THEME] ?? BOARD_THEMES[DEFAULT_BOARD_THEME];
@@ -119,7 +122,7 @@ function JobLine({ job }: { job: JobInfo }) {
     p.phase === 'indexing'
       ? p.message ?? L('Ευρετήριο…', 'Indexing…')
       : p.existing
-      ? LT('Οι παρτίδες της βάσης στο ευρετήριο: {done} / {total}', 'Database games into the index: {done} / {total}', { done: fmtNum(p.existing.done), total: fmtNum(p.existing.total) })
+      ? L(`Οι παρτίδες της βάσης στο ευρετήριο: ${fmtNum(p.existing.done)} / ${fmtNum(p.existing.total)}`, `Database games into the index: ${fmtNum(p.existing.done)} / ${fmtNum(p.existing.total)}`)
       : `${fmtNum(p.games)} ${p.games === 1 ? L('παρτίδα', 'game') : L('παρτίδες', 'games')}${p.totalBytes > 1000 ? ` · ${Math.round(frac * 100)}%` : ''}`;
   return (
     <div className="job-line">
@@ -135,17 +138,23 @@ export function LibraryWindow() {
   const library = useApp((s) => s.library);
   const jobs = useApp((s) => s.jobs);
   const openTab = useApp((s) => s.openTab);
+  const myGames = useApp((s) => s.settings?.myGames);
+  const [mgDialog, setMgDialog] = useState(false);
+  const hasMyGames = library.some((d) => d.kind === 'mygames');
+  const mg = useMyGamesSync(hasMyGames || mgDialog);
+  const accounts = [myGames?.lichess && `Lichess: ${myGames.lichess}`, myGames?.chesscom && `Chess.com: ${myGames.chesscom}`].filter(Boolean).join(' · ');
   const refresh = useApp((s) => s.refreshLibrary);
   const toast = useApp((s) => s.toast);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [quick, setQuick] = useState<Array<{ name: string; path: string }>>([]);
   const [folder, setFolder] = useState<{ dir: string; parent: string | null; entries: FsEntry[] } | null>(null);
   const [rename, setRename] = useState<DbInfo | null>(null);
+  const [groupDialogDb, setGroupDialogDb] = useState<DbInfo | null>(null);
+  const [newGroupDialog, setNewGroupDialog] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
   const [tool, setTool] = useState<{ kind: 'book' | 'unannotate' | 'improve' | 'reindex' | 'names'; db: DbInfo } | null>(null);
   const [refDialog, setRefDialog] = useState(false);
   const [studyDialog, setStudyDialog] = useState(false);
-  const [myGamesDialog, setMyGamesDialog] = useState(false);
-  const [libraryReady, setLibraryReady] = useState(false);
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const settings = useApp((s) => s.settings);
@@ -158,18 +167,45 @@ export function LibraryWindow() {
   const setPrefs = (p: LibraryPrefs) => setUiLater({ library: { ...prefs, ...p } });
   const favorites = Array.isArray(ui.libraryFavorites) ? (ui.libraryFavorites as string[]) : [];
   const toggleFavorite = (db: DbInfo) => setUiLater({ libraryFavorites: favorites.includes(db.id) ? favorites.filter((x) => x !== db.id) : [...favorites, db.id] });
+  const customGroups = Array.isArray(ui.libraryGroups) ? (ui.libraryGroups as string[]).filter((g) => typeof g === 'string' && g.trim().length > 0) : [];
+  const dbGroups: Record<string, string> = ui.libraryDbGroups && typeof ui.libraryDbGroups === 'object' ? (ui.libraryDbGroups as Record<string, string>) : {};
+  const allGroups: string[] = [...BUILTIN_GROUPS, ...customGroups];
+  const activeGroup = prefs.group && allGroups.includes(prefs.group) ? prefs.group : null;
+  const assignGroup = (dbId: string, groupId: string | null) => {
+    const next = { ...dbGroups };
+    if (!groupId) delete next[dbId];
+    else next[dbId] = groupId;
+    setUiLater({ libraryDbGroups: next });
+  };
+  const createGroup = (rawName: string, assignToDb?: string): string | null => {
+    const clean = rawName.trim();
+    if (!clean) return null;
+    const nextGroups = customGroups.includes(clean) ? customGroups : [...customGroups, clean];
+    const patch: Record<string, unknown> = { libraryGroups: nextGroups };
+    if (assignToDb) patch.libraryDbGroups = { ...dbGroups, [assignToDb]: clean };
+    setUiLater(patch);
+    return clean;
+  };
+  const removeCustomGroup = (name: string) => {
+    const nextGroups = customGroups.filter((g) => g !== name);
+    const nextDbGroups: Record<string, string> = {};
+    for (const [id, g] of Object.entries(dbGroups)) if (g !== name) nextDbGroups[id] = g;
+    setUiLater({
+      libraryGroups: nextGroups,
+      libraryDbGroups: nextDbGroups,
+      ...(activeGroup === name ? { library: { ...prefs, group: null } } : {}),
+    });
+  };
   const referenceDb = (ui.referenceDb as string | undefined) || null;
   const [q, setQ] = useState('');
   const study = useLastStudy();
-  // η βάση της προεπισκόπησης: αυτή που πάτησες, αλλιώς αυτή που μελετούσες
+  // database for preview: the clicked one, otherwise the last studied one
   const [previewId, setPreviewId] = useState<string | null>(null);
   const previewMode = prefs.preview ?? 'open';
-  // κάθε φορά που φαίνεται η σελίδα: νέα λίστα (π.χ. η βάση που μόλις άνοιξε μετρά στις «Πρόσφατες»)
+  // whenever the page becomes visible: refresh list (e.g. a newly opened database counts under "Recent")
   const shownNow = useApp((s) => s.active === 'library');
   useEffect(() => {
-    let active = true;
-    if (shownNow) void refresh().then(() => { if (active) setLibraryReady(true); }).catch(() => {});
-    return () => { active = false; };
+    if (shownNow) void refresh().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownNow]);
 
@@ -191,26 +227,27 @@ export function LibraryWindow() {
 
   const openDb = (db: DbInfo) => openTab({ id: `db-${db.id}`, kind: 'db', dbId: db.id, title: db.name });
 
+  const showOpened = (o: { entry: DbInfo; job: JobInfo | null }) => {
+    if (o.job) {
+      sessionStorage.setItem(`open-${o.job.id}`, '1');
+      toast(L(`Εισαγωγή «${o.entry.name}»… θα ανοίξει όταν τελειώσει.`, `Importing “${o.entry.name}”… it will open when done.`));
+    } else openTab({ id: `db-${o.entry.id}`, kind: 'db', dbId: o.entry.id, title: o.entry.name });
+  };
+
   const openPaths = async (paths: string[]) => {
     if (!paths.length) return;
     try {
       const r = await api.post<{ opened: Array<{ entry: DbInfo; job: JobInfo | null }> }>('/api/library/open', { paths });
       await refresh();
-      for (const o of r.opened) {
-        if (o.job) {
-          sessionStorage.setItem(`open-${o.job.id}`, '1');
-          toast(LT('Εισαγωγή «{name}»… θα ανοίξει όταν τελειώσει.', 'Importing “{name}”… it will open when done.', { name: o.entry.name }));
-        }
-        else openTab({ id: `db-${o.entry.id}`, kind: 'db', dbId: o.entry.id, title: o.entry.name });
-      }
+      r.opened.forEach(showOpened);
     } catch (e) {
       reportError(e);
     }
   };
 
-  // Όταν τελειώσει μια εισαγωγή: η βάση ανοίγει μόνο αν την ξεκίνησε αυτό το παράθυρο· για όσες
-  // είδε να τρέχουν (π.χ. λήψη βάσης αναφοράς) μόνο μήνυμα. Εργασίες που είχαν ήδη τελειώσει όταν
-  // άνοιξε το παράθυρο αγνοούνται (αλλιώς κάθε νέο παράθυρο ξανάνοιγε τη βάση).
+  // When an import finishes: open the database only if this window started it; for imports
+  // observed in progress (e.g. reference database download), only show a notice. Tasks already finished when
+  // the window opened are ignored (otherwise every new window would reopen the database).
   const watching = useRef(new Set<string>());
   useEffect(() => {
     for (const j of jobs) {
@@ -222,16 +259,20 @@ export function LibraryWindow() {
       if (!mine && !watching.current.has(j.id)) continue;
       if (j.kind === 'import' && j.status === 'done') {
         const db = library.find((d) => d.id === j.dbId);
-        if (!db) continue; // ξανά όταν ανανεωθεί η λίστα
+        if (!db) continue; // retry when the list refreshes
+        const { games, skipped } = j.progress;
         toast(
-          j.progress.games === 1
-            ? LT('Έτοιμο: {name} ({count} παρτίδα)', 'Done: {name} ({count} game)', { name: db.name, count: fmtNum(j.progress.games) })
-            : LT('Έτοιμο: {name} ({count} παρτίδες)', 'Done: {name} ({count} games)', { name: db.name, count: fmtNum(j.progress.games) }),
-          'ok',
+          (!games
+            ? Lv('Δεν βρέθηκαν παρτίδες: {name}.', 'No games found: {name}.', { name: db.name })
+            : games === 1
+              ? L(`Έτοιμο: ${db.name} (${fmtNum(games)} παρτίδα)`, `Done: ${db.name} (${fmtNum(games)} game)`)
+              : L(`Έτοιμο: ${db.name} (${fmtNum(games)} παρτίδες)`, `Done: ${db.name} (${fmtNum(games)} games)`)) +
+            (skipped ? ` ${Lv('Έμειναν έξω: {n} (Chess960 ή άλλη παραλλαγή, ή χαλασμένη θέση).', 'Left out: {n} (Chess960 or another variant, or a broken position).', { n: fmtNum(skipped) })}` : ''),
+          games ? 'ok' : 'error',
         );
-        if (mine) openDb(db);
+        if (mine && games) openDb(db);
       } else if (j.kind === 'convert' && j.status === 'done') {
-        toast(LT('Η βάση μετατράπηκε στη νέα μορφή: {message}', 'Database converted to the new format: {message}', { message: j.progress.message ?? '' }), 'ok');
+        toast(L(`Η βάση μετατράπηκε στη νέα μορφή: ${j.progress.message ?? ''}`, `Database converted to the new format: ${j.progress.message ?? ''}`), 'ok');
       } else if (j.status === 'error') toast(j.error ?? L('Σφάλμα εισαγωγής', 'Import error'), 'error');
       watching.current.delete(j.id);
       sessionStorage.removeItem(`open-${j.id}`);
@@ -246,15 +287,21 @@ export function LibraryWindow() {
       items: [
         { label: L('Άνοιγμα', 'Open'), onClick: () => openDb(db) },
         { label: favorites.includes(db.id) ? L('Αφαίρεση από τις αγαπημένες', 'Remove from favourites') : L('Στις αγαπημένες ★', 'Add to favourites ★'), onClick: () => toggleFavorite(db) },
+        {
+          label: dbGroups[db.id]
+            ? `${L('Ομάδα', 'Group')}: ${groupDisplayLabel(dbGroups[db.id])}…`
+            : L('Ομάδα / Κατηγορία…', 'Group / Category…'),
+          onClick: () => setGroupDialogDb(db),
+        },
         { label: L('Μετονομασία…', 'Rename…'), onClick: () => setRename(db) },
-        // οποιαδήποτε βάση (π.χ. GreekBase) για την καρτέλα «Αναφορά» (δέντρο και παρτίδες της θέσης)
+        // any database (e.g. a large local database) for the "Reference" tab (position tree and games)
         referenceDb === db.id
           ? { label: L('✓ Βάση αναφοράς', '✓ Reference database'), onClick: () => {}, disabled: true }
           : {
               label: L('Ορισμός ως βάση αναφοράς', 'Set as reference database'),
               onClick: () => {
                 setUiLater({ referenceDb: db.id });
-                toast(LT('Η «{name}» είναι τώρα η βάση αναφοράς (καρτέλα «Αναφορά»).', '“{name}” is now the reference database (“Reference” tab).', { name: db.name }), 'ok');
+                toast(L(`Η «${db.name}» είναι τώρα η βάση αναφοράς (καρτέλα «Αναφορά»).`, `“${db.name}” is now the reference database (“Reference” tab).`), 'ok');
               },
               disabled: !db.games || db.busy?.kind === 'import',
             },
@@ -267,7 +314,7 @@ export function LibraryWindow() {
           },
         },
         { label: L('Ανακατασκευή ευρετηρίου θέσεων…', 'Rebuild position index…'), onClick: () => setTool({ kind: 'reindex', db }), disabled: !db.games || Boolean(db.busy) },
-        // βάσεις ως την 2.2.0: μικρότερο αρχείο με λεξικό ετικετών, μόνο όταν το ζητήσει ο χρήστης
+        // databases up to 2.2.0: smaller file with tag dictionary, only when requested by the user
         ...(db.format === 1
           ? [
               {
@@ -275,7 +322,10 @@ export function LibraryWindow() {
                 disabled: Boolean(db.busy),
                 onClick: async () => {
                   const ok = window.confirm(
-                    LT("Μετατροπή της «{name}» στη νέα μορφή; Οι ετικέτες γράφονται με λεξικό και το αρχείο μικραίνει. Το παλιό αρχείο μένει δίπλα ως αντίγραφο ασφαλείας (.bak)· σβήσ' το όταν δεις ότι όλα είναι εντάξει. Μετά τη μετατροπή η βάση δεν ανοίγει σωστά σε παλαιότερες εκδόσεις (έως 2.2.0).", "Convert “{name}” to the new format? Tags are stored in a dictionary and the file gets smaller. The old file stays next to it as a backup (.bak); delete it once everything looks fine. After the conversion the database does not open correctly in older versions (up to 2.2.0).", { name: db.name }),
+                    L(
+                      `Μετατροπή της «${db.name}» στη νέα μορφή; Οι ετικέτες γράφονται με λεξικό και το αρχείο μικραίνει. Το παλιό αρχείο μένει δίπλα ως αντίγραφο ασφαλείας (.bak)· σβήσ' το όταν δεις ότι όλα είναι εντάξει. Μετά τη μετατροπή η βάση δεν ανοίγει σωστά σε παλαιότερες εκδόσεις (έως 2.2.0).`,
+                      `Convert “${db.name}” to the new format? Tags are stored in a dictionary and the file gets smaller. The old file stays next to it as a backup (.bak); delete it once everything looks fine. After the conversion the database does not open correctly in older versions (up to 2.2.0).`,
+                    ),
                   );
                   if (!ok) return;
                   await api.post(`/api/library/${db.id}/convert`).catch(reportError);
@@ -284,11 +334,11 @@ export function LibraryWindow() {
               },
             ]
           : []),
-        // όσο εισάγεται η βάση έχει ήδη παρτίδες, αλλά αυτά θέλουν ολόκληρη τη βάση και το ευρετήριό της
+        // while importing, the database already has games, but these require the full database and its index
         { label: L('Εκπαίδευση ανοιγμάτων…', 'Opening training…'), onClick: () => openTab({ id: newTabId('train'), kind: 'trainer', title: L('Εκπαίδευση', 'Training'), dbId: db.id }), disabled: !db.games || Boolean(db.busy) },
         { label: L('Δημιουργία βιβλίου Polyglot…', 'Create Polyglot book…'), onClick: () => setTool({ kind: 'book', db }), disabled: !db.games || Boolean(db.busy) },
-        { label: L('Επεξεργασία ονομάτων (μετονομασία / συγχώνευση)…', 'Name editor (rename / merge)…'), onClick: () => setTool({ kind: 'names', db }), disabled: !db.games || Boolean(db.busy) },
         { label: L('Βελτίωση βάσης (ονόματα, Elo, FIDE ID)…', 'Improve database (names, Elo, FIDE IDs)…'), onClick: () => setTool({ kind: 'improve', db }), disabled: !db.games || Boolean(db.busy) },
+        { label: L('Επεξεργασία ονομάτων (μετονομασία / συγχώνευση)…', 'Name editor (rename / merge)…'), onClick: () => setTool({ kind: 'names', db }), disabled: !db.games || Boolean(db.busy) },
         { label: L('Αφαίρεση σχολιασμού…', 'Remove annotations…'), onClick: () => setTool({ kind: 'unannotate', db }), disabled: !db.games || Boolean(db.busy), danger: true },
         { label: L('Εμφάνιση στον φάκελο', 'Show in folder'), onClick: () => void api.post('/api/open-folder', { path: db.file }) },
         ...(SOCIAL ? [{ label: L('Αποστολή σε φίλο ή ομάδα…', 'Send to a friend or team…'), onClick: () => openSend({ dbId: db.id }), disabled: !db.games || db.busy?.kind === 'import' }] : []),
@@ -296,41 +346,68 @@ export function LibraryWindow() {
         {
           label: L('Αφαίρεση από τη λίστα', 'Remove from list'),
           onClick: async () => {
-            if (db.kind === 'mygames' && !window.confirm(L('Η αφαίρεση σταματά τον συγχρονισμό. Το αρχείο και οι παρτίδες μένουν στον δίσκο.', 'Removing this stops synchronization. The file and games remain on disk.'))) return;
-            await api.post(`/api/library/${db.id}/remove`, { deleteFiles: false }).catch(reportError);
-            void refresh();
+            try {
+              await api.post(`/api/library/${db.id}/remove`, { deleteFiles: false });
+              useApp.getState().closeTab(`db-${db.id}`);
+              void refresh();
+            } catch (e) {
+              reportError(e);
+            }
           },
         },
         {
           label: L('Διαγραφή βάσης (και αρχείων)', 'Delete database (and files)'),
           danger: true,
           onClick: async () => {
-            const message = db.kind === 'mygames'
-              ? LT('Οριστική διαγραφή της βάσης «{name}» και των αρχείων της; Ο συγχρονισμός θα σταματήσει.', 'Delete the database “{name}” and its files permanently? Synchronization will stop.', { name: db.name })
-              : LT('Οριστική διαγραφή της βάσης «{name}»; (Το αρχικό αρχείο PGN/ChessBase δεν πειράζεται.)', 'Delete database “{name}” permanently? (The original PGN/ChessBase file is not touched.)', { name: db.name });
-            if (!window.confirm(message)) return;
-            await api.post(`/api/library/${db.id}/remove`, { deleteFiles: true }).catch(reportError);
-            void refresh();
+            const msg =
+              db.kind === 'mygames'
+                ? L(
+                    `Οριστική διαγραφή της βάσης «${db.name}»; Θα απενεργοποιηθεί ο αυτόματος συγχρονισμός Lichess / Chess.com (μπορείς να τον ξαναενεργοποιήσεις οποτεδήποτε από τις Ρυθμίσεις).`,
+                    `Delete database "${db.name}" permanently? Automatic Lichess / Chess.com sync will be disabled (you can re-enable it anytime from Settings).`,
+                  )
+                : L(`Οριστική διαγραφή της βάσης «${db.name}»; (Το αρχικό αρχείο PGN/ChessBase δεν πειράζεται.)`, `Delete database “${db.name}” permanently? (The original PGN/ChessBase file is not touched.)`);
+            if (!window.confirm(msg)) return;
+            try {
+              await api.post(`/api/library/${db.id}/remove`, { deleteFiles: true });
+              useApp.getState().closeTab(`db-${db.id}`);
+              void refresh();
+            } catch (e) {
+              reportError(e);
+            }
           },
         },
       ],
     });
 
   const now = Date.now();
-  const ctx = { favorites, now };
+  const ctx = { favorites, now, group: activeGroup, dbGroups };
   const shown = visibleDbs(library, q, filter, sort, ctx);
   const countOf = (f: LibFilter) => library.filter((d) => inFilter(d, f, ctx)).length;
+  const groupCountOf = (g: string) => library.filter((d) => dbGroups[d.id] === g).length;
   const runningJobs = jobs.filter((j) => j.status === 'running');
-  // «Συνέχεια μελέτης»: μόνο αν η βάση της παρτίδας υπάρχει ακόμη
+  // "Resume study": only if the game's database still exists
   const studyDb = study ? library.find((d) => d.id === study.dbId) : undefined;
   const previewDb = library.find((d) => d.id === (previewId ?? studyDb?.id)) ?? null;
+  // when the preview is not there yet it opens a moment after the click: at once, it came under the mouse
+  // and took the second press of a double click, so the databases of the lower rows did not open
+  const previewTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(previewTimer.current), []);
+  const previewCard = (id: string) => {
+    clearTimeout(previewTimer.current);
+    const show = () => {
+      setPreviewId(id);
+      if (previewMode !== 'open') setPrefs({ preview: 'open' });
+    };
+    if (previewMode === 'open' && previewDb) show();
+    else previewTimer.current = setTimeout(show, 350);
+  };
 
   return (
     <div className="library-window">
       <div className="toolbar big">
         <button
           className="primary"
-          title={L('PGN, ChessBase (.cbh, .cbv), Scid (.si4/.si5), HIARCS (.hce), .7z/.zip με PGN ή Scid, βάσεις Ruru (.kbdb)', 'PGN, ChessBase (.cbh, .cbv), Scid (.si4/.si5), HIARCS (.hce), .7z/.zip with PGN or Scid, Ruru databases (.kbdb)')}
+          title={L('PGN, ChessBase (.cbh, .cbv), Scid (.si4, .si5), HIARCS (.hce), .7z/.zip με PGN ή Scid, βάσεις Ruru (.kbdb)', 'PGN, ChessBase (.cbh, .cbv), Scid (.si4, .si5), HIARCS (.hce), .7z/.zip with PGN or Scid, Ruru databases (.kbdb)')}
           onClick={async () => {
             try {
               await openPaths(await pickFiles('open', { initialDir: folder?.dir }));
@@ -362,8 +439,11 @@ export function LibraryWindow() {
         <button onClick={() => setStudyDialog(true)} title={L('Εισαγωγή μελέτης Lichess σε νέα βάση', 'Import a Lichess study into a new database')}>
           <GraduationCap size={18} /> {L('Μελέτη Lichess', 'Lichess study')}
         </button>
-        {libraryReady && settings && !library.some((db) => db.kind === 'mygames') && (
-          <button onClick={() => setMyGamesDialog(true)} title={L('Σύνδεσε τον λογαριασμό σου στο Lichess ή Chess.com για να ξαναφτιάξεις τη βάση «Οι παρτίδες μου»', 'Connect your Lichess or Chess.com account to recreate the "My Games" database')}>
+        {!hasMyGames && (
+          <button
+            onClick={() => setMgDialog(true)}
+            title={L('Σύνδεσε τον λογαριασμό σου στο Lichess ή Chess.com για να ξαναφτιάξεις τη βάση «Οι παρτίδες μου»', 'Connect your Lichess or Chess.com account to recreate the "My Games" database')}
+          >
             <RefreshCw size={18} /> Lichess / Chess.com
           </button>
         )}
@@ -374,7 +454,7 @@ export function LibraryWindow() {
       <UpdateBanner />
 
 
-      {/* νέα εγκατάσταση (χωρίς μεγάλη βάση): πρόταση για βάση αναφοράς */}
+      {/* fresh install (no large database): suggest downloading a reference database */}
       {!prefs.welcomeOff && !library.some((d) => d.games >= 100_000 || d.busy?.kind === 'import') && (
         <section className="welcome-card">
           <button className="icon-btn welcome-x" onClick={() => setPrefs({ welcomeOff: true })} title={L('Κλείσιμο (η βάση αναφοράς κατεβαίνει και αργότερα από το «Βάση αναφοράς»)', 'Close (you can download a reference database later from “Reference database”)')} aria-label={L('Κλείσιμο', 'Close')}>
@@ -410,6 +490,59 @@ export function LibraryWindow() {
                 </button>
               ))}
             </div>
+            <div className="lib-group-bar" role="group" aria-label={L('Ομάδες βάσεων', 'Database groups')}>
+              <span className="lib-group-lbl">
+                <FolderKanban size={13} aria-hidden />
+                {L('Ομάδες', 'Groups')}:
+              </span>
+              <button
+                type="button"
+                className={`lib-chip lib-group-chip${activeGroup === null ? ' on' : ''}`}
+                aria-pressed={activeGroup === null}
+                onClick={() => setPrefs({ group: null })}
+              >
+                {L('Όλες', 'All')}
+              </button>
+              {allGroups.map((g) => {
+                const isCustom = !BUILTIN_GROUPS.includes(g as (typeof BUILTIN_GROUPS)[number]);
+                const n = groupCountOf(g);
+                return (
+                  <span key={g} className="lib-group-wrap">
+                    <button
+                      type="button"
+                      className={`lib-chip lib-group-chip${activeGroup === g ? ' on' : ''}`}
+                      aria-pressed={activeGroup === g}
+                      onClick={() => setPrefs({ group: activeGroup === g ? null : g })}
+                    >
+                      {groupDisplayLabel(g)}
+                      {n > 0 && <span className="n">{fmtNum(n)}</span>}
+                    </button>
+                    {isCustom && (
+                      <button
+                        type="button"
+                        className="lib-group-del"
+                        title={L('Διαγραφή ομάδας', 'Delete group')}
+                        aria-label={L('Διαγραφή ομάδας', 'Delete group')}
+                        onClick={() => removeCustomGroup(g)}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
+              <button
+                type="button"
+                className="lib-chip lib-group-add"
+                onClick={() => {
+                  setNewGroupName('');
+                  setNewGroupDialog(true);
+                }}
+                title={L('Νέα κατηγορία βάσεων', 'New database category')}
+              >
+                <Plus size={12} aria-hidden /> {L('Νέα ομάδα', 'New group')}
+              </button>
+            </div>
             <span className="spacer" />
             <label className="lib-sort">
               {L('Ταξινόμηση', 'Sort')}
@@ -430,18 +563,16 @@ export function LibraryWindow() {
           {!shown.length && (
             <div className="lib-empty muted">
               {q
-                ? (filter !== 'all'
-                  ? LT('Καμία βάση με «{query}» στις «{filter}».', 'No database matching “{query}” in “{filter}”.', { query: q, filter: FILTER_LABEL[filter]() })
-                  : LT('Καμία βάση με «{query}».', 'No database matching “{query}”.', { query: q }))
+                ? L(`Καμία βάση με «${q}»${filter !== 'all' ? ` στις «${FILTER_LABEL[filter]()}»` : ''}.`, `No database matching “${q}”${filter !== 'all' ? ` in “${FILTER_LABEL[filter]()}”` : ''}.`)
                 : filter === 'fav'
                   ? L('Καμία αγαπημένη ακόμη: πάτα το ☆ σε μια κάρτα.', 'No favourites yet: click the ☆ on a card.')
                   : L('Καμία βάση εδώ.', 'No databases here.')}{' '}
-              {(q || filter !== 'all') && (
+              {(q || filter !== 'all' || activeGroup) && (
                 <button
                   className="link-btn"
                   onClick={() => {
                     setQ('');
-                    setPrefs({ filter: 'all' });
+                    setPrefs({ filter: 'all', group: null });
                   }}
                 >
                   {L('Όλες οι βάσεις', 'All databases')}
@@ -449,25 +580,23 @@ export function LibraryWindow() {
               )}
             </div>
           )}
-          {settings?.myGamesDismissed && !library.some((db) => db.kind === 'mygames') && filter === 'all' && (
-            <button type="button" className="db-card mygames mg-restore" onClick={() => setMyGamesDialog(true)}>
-              <Star size={24} aria-hidden /> <span>{L('Σύνδεση λογαριασμών για επαναφορά της βάσης «Οι παρτίδες μου»', 'Connect accounts to restore the My Games database')}</span>
-            </button>
-          )}
           {shown.map((db) => {
             const job = runningJobs.find((j) => j.dbId === db.id) ?? db.busy;
             const fav = favorites.includes(db.id);
-            const badges = dbBadges(db, referenceDb);
+            // a label that only repeats the name (“My games”) says nothing
+            const badges = dbBadges(db, referenceDb).filter((b) => BADGE[b]() !== db.name);
             return (
               <div
                 key={db.id}
                 className={`db-card ${db.kind}${job ? ' busy' : ''}${previewDb?.id === db.id && previewMode !== 'closed' ? ' selected' : ''}`}
-                onClick={() => {
+                onClick={() => previewCard(db.id)}
+                // and while importing: the list shows games already imported
+                onDoubleClick={() => {
+                  if (job?.kind === 'convert') return;
+                  clearTimeout(previewTimer.current);
                   setPreviewId(db.id);
-                  if (previewMode !== 'open') setPrefs({ preview: 'open' });
+                  openDb(db);
                 }}
-                // και όσο εισάγεται: η λίστα δείχνει τις παρτίδες που έχουν ήδη μπει
-                onDoubleClick={() => job?.kind !== 'convert' && openDb(db)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   dbMenu(db, e.clientX, e.clientY);
@@ -477,54 +606,68 @@ export function LibraryWindow() {
                   <DbIcon db={db} />
                 </div>
                 <div className="db-info">
-                  <div className="db-name" title={db.file}>
-                    {db.name}
-                  </div>
-                  {badges.length > 0 && (
-                    <div className="db-badges">
-                      {badges.map((b) => (
-                        <span key={b} className={`db-badge ${b}`}>
-                          {b === 'book' && <BookOpen size={11} aria-hidden />}
-                          {b === 'reference' && <Database size={11} aria-hidden />}
-                          {BADGE[b]()}
-                        </span>
-                      ))}
+                  <div className="db-row">
+                    <div className="db-name" title={db.file}>
+                      {db.name}
                     </div>
-                  )}
+                    <div className="db-actions" onDoubleClick={(e) => e.stopPropagation()}>
+                      {db.kind === 'mygames' && <MyGamesSyncButton icon onConfigure={() => setMgDialog(true)} />}
+                      <button className={`icon-btn db-fav${fav ? ' on' : ''}`} aria-pressed={fav} onClick={() => toggleFavorite(db)} title={fav ? L('Αγαπημένη: πάτα για αφαίρεση', 'Favourite: click to remove') : L('Στις αγαπημένες', 'Add to favourites')}>
+                        <Star size={15} fill={fav ? 'currentColor' : 'none'} />
+                      </button>
+                      {SOCIAL && <button className="icon-btn db-send" disabled={!db.games || db.busy?.kind === 'import'} onClick={() => openSend({ dbId: db.id })} title={L('Αποστολή σε φίλο ή ομάδα…', 'Send to a friend or team…')} aria-label={L('Αποστολή σε φίλο ή ομάδα', 'Send to a friend or team')}>
+                        <Send size={15} />
+                      </button>}
+                      <button className="icon-btn" onClick={(e) => dbMenu(db, e.clientX, e.clientY)} title={L('Περισσότερα', 'More')}>
+                        <MoreVertical size={16} />
+                      </button>
+                    </div>
+                  </div>
                   <div className="db-meta">
-                    {job && job.kind === 'import' ? L('εισαγωγή…', 'importing…') : job && job.kind === 'convert' ? L('μετατροπή…', 'converting…') : `${fmtNum(db.games)} ${db.games === 1 ? L('παρτίδα', 'game') : L('παρτίδες', 'games')}`} · {fmtBytes(db.size)}
-                    {db.indexStale && !job ? ` · ${L('ευρετήριο σε αναμονή', 'index pending')}` : ''}
+                    <span className="db-count">
+                      {job && job.kind === 'import' ? L('εισαγωγή…', 'importing…') : job && job.kind === 'convert' ? L('μετατροπή…', 'converting…') : `${fmtNum(db.games)} ${db.games === 1 ? L('παρτίδα', 'game') : L('παρτίδες', 'games')}`}
+                      {/* (an empty database is 104 KB already: the size of a small one says nothing) */}
+                      {db.size >= 1024 * 1024 ? ` · ${fmtBytes(db.size)}` : ''}
+                      {db.indexStale && !job ? ` · ${L('ευρετήριο σε αναμονή', 'index pending')}` : ''}
+                    </span>
+                    {badges.map((b) => (
+                      <span key={b} className={`db-badge ${b}`}>
+                        {b === 'book' && <BookOpen size={11} aria-hidden />}
+                        {b === 'reference' && <Database size={11} aria-hidden />}
+                        <span>{BADGE[b]()}</span>
+                      </span>
+                    ))}
+                    {dbGroups[db.id] && (
+                      <span className="db-badge group">
+                        <FolderKanban size={11} aria-hidden />
+                        <span>{groupDisplayLabel(dbGroups[db.id])}</span>
+                      </span>
+                    )}
                   </div>
-                  {db.source && (
-                    <div className="db-source" title={db.source.path}>
-                      {L('από', 'from')} {db.source.path.split(/[\\/]/).slice(-2).join('\\')}
-                    </div>
-                  )}
-                  {job && <JobLine job={job as JobInfo} />}
-                  {db.kind === 'mygames' && <div className="mg-card-bar" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-                    <button type="button" className="mg-accounts" onClick={() => setMyGamesDialog(true)} title={L('Ρύθμιση λογαριασμών Lichess / Chess.com', 'Configure Lichess / Chess.com accounts')}>
-                      {settings?.myGames?.lichess && <span>Lichess: {settings.myGames.lichess}</span>}
-                      {settings?.myGames?.chesscom && <span>Chess.com: {settings.myGames.chesscom}</span>}
-                      {!settings?.myGames?.lichess && !settings?.myGames?.chesscom && L('Ρύθμιση λογαριασμών', 'Configure accounts')}
-                    </button>
-                    <MyGamesSyncButton short onConfigure={() => setMyGamesDialog(true)} />
-                  </div>}
-                </div>
-                <div className="db-actions">
-                  <div className="db-actions-top">
-                    <button className={`icon-btn db-fav${fav ? ' on' : ''}`} aria-pressed={fav} onClick={() => toggleFavorite(db)} title={fav ? L('Αγαπημένη: πάτα για αφαίρεση', 'Favourite: click to remove') : L('Στις αγαπημένες', 'Add to favourites')}>
-                      <Star size={15} fill={fav ? 'currentColor' : 'none'} />
-                    </button>
-                    {SOCIAL && <button className="icon-btn db-send" disabled={!db.games || db.busy?.kind === 'import'} onClick={() => openSend({ dbId: db.id })} title={L('Αποστολή σε φίλο ή ομάδα…', 'Send to a friend or team…')} aria-label={L('Αποστολή σε φίλο ή ομάδα', 'Send to a friend or team')}>
-                      <Send size={15} />
-                    </button>}
-                    <button className="icon-btn" onClick={(e) => dbMenu(db, e.clientX, e.clientY)} title={L('Περισσότερα', 'More')}>
-                      <MoreVertical size={16} />
+                  <div className="db-row">
+                    {job ? (
+                      <JobLine job={job as JobInfo} />
+                    ) : db.kind === 'mygames' ? (
+                      <button
+                        type="button"
+                        className="db-source db-accounts"
+                        title={`${accounts ? `${accounts}\n` : ''}${L('Ρύθμιση λογαριασμών Lichess / Chess.com', 'Configure Lichess / Chess.com accounts')}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMgDialog(true);
+                        }}
+                      >
+                        {accounts || L('Σύνδεση Lichess / Chess.com', 'Connect Lichess / Chess.com')}
+                      </button>
+                    ) : (
+                      <div className="db-source" title={db.source?.path}>
+                        {db.source && `${L('από', 'from')} ${db.source.path.split(/[\\/]/).slice(-2).join('\\')}`}
+                      </div>
+                    )}
+                    <button className="small-btn" disabled={job?.kind === 'convert'} onClick={() => openDb(db)}>
+                      {L('Άνοιγμα', 'Open')}
                     </button>
                   </div>
-                  <button disabled={job?.kind === 'convert'} onClick={() => openDb(db)}>
-                    {L('Άνοιγμα', 'Open')}
-                  </button>
                 </div>
               </div>
             );
@@ -589,7 +732,7 @@ export function LibraryWindow() {
               {folder.entries.map((e) => (
                 <div key={e.path} className={`file-row${e.dir ? ' dir' : ''}`} onClick={() => (e.dir ? void browse(e.path) : void openPaths([e.path]))} title={e.dir ? '' : L('Κλικ για άνοιγμα', 'Click to open')}>
                   {e.dir ? <Folder size={14} /> : /\.(7z|zip)$/i.test(e.name) ? <Archive size={14} /> : /\.(cbh|si4|si5|hce)$/i.test(e.name) ? <Database size={14} /> : <FileText size={14} />}
-                  <span className="fname">{e.name}</span>
+                  <span className="fname">{e.dir ? folderLabel(e.name, folder.dir, settings?.databasesDir) : e.name}</span>
                   {!e.dir && <span className="fsize">{fmtBytes(e.size)}</span>}
                   {e.dir && <ChevronRight size={14} />}
                 </div>
@@ -631,24 +774,126 @@ export function LibraryWindow() {
           </Field>
         </Dialog>
       )}
-      {tool?.kind === 'names' && <NameEditorDialog db={tool.db} onClose={() => setTool(null)} />}
       {tool?.kind === 'book' && <BookDialog db={tool.db} onClose={() => setTool(null)} />}
       {tool?.kind === 'unannotate' && <UnannotateDialog db={tool.db} onClose={() => setTool(null)} />}
       {tool?.kind === 'improve' && <ImproveDialog db={tool.db} onClose={() => setTool(null)} />}
+      {tool?.kind === 'names' && <NameEditorDialog db={tool.db} onClose={() => setTool(null)} />}
       {tool?.kind === 'reindex' && <ReindexDialog db={tool.db} onClose={() => setTool(null)} />}
-      {myGamesDialog && <MyGamesAccountsDialog onClose={() => setMyGamesDialog(false)} />}
       {studyDialog && (
-        <LichessStudyDialog onClose={() => setStudyDialog(false)} onImported={async (o) => {
-          await refresh();
-          if (o.job) {
-            sessionStorage.setItem(`open-${o.job.id}`, '1');
-            toast(LT('Εισαγωγή «{name}»… θα ανοίξει όταν τελειώσει.', 'Importing “{name}”… it will open when done.', { name: o.entry.name }));
-          } else openDb(o.entry);
-        }} />
+        <LichessStudyDialog
+          onClose={() => setStudyDialog(false)}
+          onImported={async (r) => {
+            await refresh();
+            showOpened(r);
+          }}
+        />
       )}
+      {mgDialog && <MyGamesDialog status={mg.status} onClose={() => setMgDialog(false)} onSyncNow={mg.syncNow} onHistory={mg.history} onStopHistory={mg.stopHistory} />}
       {refDialog && (
         <Dialog title={L('Βάση αναφοράς', 'Reference database')} onClose={() => setRefDialog(false)} width={680}>
           <ReferenceDownload />
+        </Dialog>
+      )}
+      {groupDialogDb && (
+        <Dialog
+          title={`${L('Ομάδα βάσης', 'Database group')}: ${groupDialogDb.name}`}
+          onClose={() => setGroupDialogDb(null)}
+          footer={
+            <button onClick={() => setGroupDialogDb(null)}>{L('Κλείσιμο', 'Close')}</button>
+          }
+        >
+          <div className="lib-group-picker">
+            <button
+              type="button"
+              className={`lib-chip${!dbGroups[groupDialogDb.id] ? ' on' : ''}`}
+              onClick={() => {
+                assignGroup(groupDialogDb.id, null);
+                setGroupDialogDb(null);
+              }}
+            >
+              {L('Χωρίς ομάδα', 'No group')}
+            </button>
+            {allGroups.map((g) => (
+              <button
+                key={g}
+                type="button"
+                className={`lib-chip${dbGroups[groupDialogDb.id] === g ? ' on' : ''}`}
+                onClick={() => {
+                  assignGroup(groupDialogDb.id, g);
+                  setGroupDialogDb(null);
+                }}
+              >
+                {groupDisplayLabel(g)}
+              </button>
+            ))}
+          </div>
+          <div className="row gap" style={{ marginTop: 12 }}>
+            <input
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newGroupName.trim()) {
+                  createGroup(newGroupName, groupDialogDb.id);
+                  setNewGroupName('');
+                  setGroupDialogDb(null);
+                }
+              }}
+              placeholder={L('Νέα κατηγορία (π.χ. Φινάλε, Σχολή)…', 'New category (e.g. Endgames, Club)…')}
+              style={{ flex: 1 }}
+            />
+            <button
+              type="button"
+              className="primary"
+              disabled={!newGroupName.trim()}
+              onClick={() => {
+                createGroup(newGroupName, groupDialogDb.id);
+                setNewGroupName('');
+                setGroupDialogDb(null);
+              }}
+            >
+              {L('Προσθήκη', 'Add')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {newGroupDialog && (
+        <Dialog
+          title={L('Νέα ομάδα βάσεων', 'New database group')}
+          onClose={() => setNewGroupDialog(false)}
+          footer={
+            <>
+              <button onClick={() => setNewGroupDialog(false)}>{L('Άκυρο', 'Cancel')}</button>
+              <button
+                className="primary"
+                disabled={!newGroupName.trim()}
+                onClick={() => {
+                  const created = createGroup(newGroupName);
+                  if (created) setPrefs({ group: created });
+                  setNewGroupName('');
+                  setNewGroupDialog(false);
+                }}
+              >
+                {L('Δημιουργία', 'Create')}
+              </button>
+            </>
+          }
+        >
+          <Field label={L('Όνομα κατηγορίας', 'Category name')} wide>
+            <input
+              autoFocus
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newGroupName.trim()) {
+                  const created = createGroup(newGroupName);
+                  if (created) setPrefs({ group: created });
+                  setNewGroupName('');
+                  setNewGroupDialog(false);
+                }
+              }}
+              placeholder={L('π.χ. Με Λευκά, Τουρνουά, Μελέτη…', 'e.g. Openings, Tournaments, Study…')}
+            />
+          </Field>
         </Dialog>
       )}
       {rename && (

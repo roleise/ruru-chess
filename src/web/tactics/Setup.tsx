@@ -1,9 +1,8 @@
-/** «Θέματα και δυσκολία»: αναδυόμενο πάνελ με δυσκολία, χρώμα, πηγή (Lichess ή συλλογή), θέματα (στα ελληνικά, ανά κατηγορία) και άνοιγμα. */
+/** "Themes and difficulty": popover panel with difficulty, color, source (Lichess or collection), themes (in Greek, by category), and opening. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { LT, L, fmtNum, language } from '../i18n.ts';
+import { L, Lo, fmtNum } from '../i18n.ts';
 import { reportError } from '../store.ts';
-import { themeLabel } from './common.tsx';
 import { normalize } from '../search.ts';
 import { Segmented } from '../components/ui/Segmented.tsx';
 import { useDialogStack, trapTab } from '../components/ui/Dialog.tsx';
@@ -12,7 +11,7 @@ import { NO_FILTERS, tacticsApi, type OpeningFamily, type PickFilters, type Them
 import { useTactics } from './store.ts';
 
 let themesCache: Promise<ThemesInfo> | null = null;
-/** Τα θέματα με τα πλήθη τους (μία φορά ανά παράθυρο· μετά από εισαγωγή ξαναδιαβάζονται). */
+/** Themes with their counts (fetched once per window; re-read after import). */
 export function loadThemes(fresh = false): Promise<ThemesInfo> {
   if (!themesCache || fresh) themesCache = tacticsApi.themes().catch((e) => {
     themesCache = null;
@@ -25,7 +24,7 @@ const CATEGORY_ORDER = ['motifs', 'advanced', 'mates', 'mateThemes', 'phases', '
 
 export function SetupPopover({ filters, onChange, onApply, onClose, onCollections, section = 'tactics', fallback = '' }: { filters: PickFilters; onChange: (f: PickFilters) => void; onApply: () => void; onClose: () => void; onCollections?: () => void; section?: Section; fallback?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  // οι πηγές αυτής της σελίδας με θέσεις στη βάση
+  // sources on this page that have positions in the database
   const allSources = useTactics((s) => s.sources);
   const sources = allSources.filter((s) => s.section === section);
   const lichessCount = useTactics((s) => s.puzzles);
@@ -48,35 +47,38 @@ export function SetupPopover({ filters, onChange, onApply, onClose, onCollection
       window.removeEventListener('mousedown', fn);
     };
   }, [onClose]);
-  // ανοίγματα: αναζήτηση στον server (οι οικογένειες με τα περισσότερα puzzles πρώτα)
+  // openings: server search (families with the most puzzles first)
   useEffect(() => {
     if (!oq.trim()) {
       setOpenings([]);
       return;
     }
+    let live = true;
     const t = setTimeout(() => {
       tacticsApi
         .openings(oq.trim())
-        .then((r) => setOpenings(r.families.slice(0, 8)))
-        .catch(() => setOpenings([]));
+        .then((r) => live && setOpenings(r.families.slice(0, 8)))
+        .catch(() => live && setOpenings([]));
     }, 180);
-    return () => clearTimeout(t);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [oq]);
 
-  const lang = language();
   const set = (patch: Partial<PickFilters>) => onChange({ ...filters, ...patch });
   const toggle = (key: string) => set({ themes: filters.themes.includes(key) ? filters.themes.filter((k) => k !== key) : [...filters.themes, key] });
 
   const groups = useMemo(() => {
     if (!info) return [];
     const nq = normalize(q.trim());
-    // στα Φινάλε μόνο τα είδη φινάλε
-    const themes = info.themes.filter((t) => t.bit !== null && (section !== 'endgame' || t.group === 'endgame') && (!nq || normalize(themeLabel(t)).includes(nq) || normalize(t.el).includes(nq) || normalize(t.en).includes(nq)));
+    // in Endgames, only endgame types
+    const themes = info.themes.filter((t) => t.bit !== null && (section !== 'endgame' || t.group === 'endgame') && (!nq || normalize(t.el).includes(nq) || normalize(t.en).includes(nq) || normalize(L(t.el, t.en)).includes(nq)));
     return CATEGORY_ORDER.map((cat) => ({ cat, name: info.categories[cat], themes: themes.filter((t) => t.cat === cat) })).filter((g) => g.themes.length);
-  }, [info, q, section, lang]);
+  }, [info, q, section]);
 
   const diffs = info ? Object.entries(info.difficulties) : [];
-  // «Βαθύς υπολογισμός»: πολύ μακριά τακτικά πάνω από τον βαθμό σου (μέτρημα σε βάθος, όπως στο Woodpecker)
+  // "Deep calculation": very long tactics above your rating (deep calculation, like in Woodpecker)
   const deep = filters.themes.length === 1 && filters.themes[0] === 'veryLong' && filters.difficulty === 'harder' && !filters.source;
 
   return (
@@ -111,7 +113,7 @@ export function SetupPopover({ filters, onChange, onApply, onClose, onCollection
             options={(diffs.length ? diffs : [['normal', { delta: 0, el: 'Κανονικό', en: 'Normal' }]] as Array<[string, { delta: number; el: string; en: string }]>).map(([k, d]) => ({
               value: k,
               label: L(d.el, d.en),
-              title: d.delta ? LT("{sign}{delta} από τον βαθμό σου", "{sign}{delta} from your rating", { sign: d.delta > 0 ? '+' : '−', delta: Math.abs(d.delta) }) : L('Γύρω από τον βαθμό σου', 'Around your rating'),
+              title: d.delta ? L(`${d.delta > 0 ? '+' : '−'}${Math.abs(d.delta)} από τον βαθμό σου`, `${d.delta > 0 ? '+' : '−'}${Math.abs(d.delta)} from your rating`) : L('Γύρω από τον βαθμό σου', 'Around your rating'),
             }))}
           />
         </div>
@@ -172,7 +174,7 @@ export function SetupPopover({ filters, onChange, onApply, onClose, onCollection
             <span className="label">{L('Άνοιγμα', 'Opening')}</span>
             {filters.opening ? (
               <span className="chip">
-                {filters.opening}
+                {Lo(filters.opening.replace(/_/g, ' '))}
                 <button type="button" className="chip-x" aria-label={L('Αφαίρεση ανοίγματος', 'Remove opening')} onClick={() => set({ opening: '' })}>
                   <X className="ic ic-sm" aria-hidden />
                 </button>
@@ -197,7 +199,7 @@ export function SetupPopover({ filters, onChange, onApply, onClose, onCollection
                           setOq('');
                         }}
                       >
-                        <span className="ellipsis">{o.family.replace(/_/g, ' ')}</span>
+                        <span className="ellipsis">{Lo(o.family.replace(/_/g, ' '))}</span>
                         <span className="faint tnum">{fmtNum(o.count)}</span>
                       </button>
                     ))}
@@ -244,7 +246,7 @@ export function SetupPopover({ filters, onChange, onApply, onClose, onCollection
                         title={`${L(t.descEl, t.descEn)}${t.verdict === 'weak' ? L(' · αδύναμο θέμα σου', ' · one of your weak themes') : t.verdict === 'strong' ? L(' · δυνατό θέμα σου', ' · one of your strong themes') : ''}`}
                         onClick={() => toggle(t.key)}
                       >
-                        {themeLabel(t)}
+                        {L(t.el, t.en)}
                         {t.verdict === 'weak' && <span className="tx-weak-mark">{L('αδύναμο', 'weak')}</span>}
                         {t.count !== null && <span className="faint tnum">{fmtNum(t.count)}</span>}
                       </button>

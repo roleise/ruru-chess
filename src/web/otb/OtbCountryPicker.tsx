@@ -1,10 +1,10 @@
 /**
- * Κουμπί «Χώρες / Περιοχές» με popover: αναζήτηση χώρας (Ελληνικά, Αγγλικά, ISO, χωρίς τόνους), μαζική
- * επιλογή ανά ήπειρο και πολλαπλή επιλογή χωρών με το πλήθος τουρνουά δίπλα. Κενή επιλογή = όλος ο κόσμος.
+ * "Countries / Regions" button with popover: country search (Greek, English, ISO, accent-insensitive),
+ * bulk selection by continent, and multi-select countries with tournament counts. Empty selection = worldwide.
  */
-import { intlLocale, type AppLang } from '../../core/lang.ts';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, Globe, Search, X } from 'lucide-react';
+import { intlLocale, type AppLang } from '../../core/lang.ts';
 import {
   OTB_CONTINENTS,
   countryContinent,
@@ -13,7 +13,7 @@ import {
   summarizeCountrySelection,
   type OtbContinent,
 } from '../../core/otb.ts';
-import { L, LT } from '../i18n.ts';
+import { L } from '../i18n.ts';
 
 export function continentLabel(c: OtbContinent | null): string {
   switch (c) {
@@ -34,13 +34,13 @@ export function continentLabel(c: OtbContinent | null): string {
   }
 }
 
-/** «Όλος ο κόσμος», «Ευρώπη», «Ευρώπη + Ασία», «Ελλάδα» ή «4 χώρες». */
+/** "Worldwide", "Europe", "Europe + Asia", "Greece", or "4 countries". */
 export function countrySelectionLabel(selected: string[], available: string[], lang: AppLang): string {
   if (!selected.length) return L('Όλος ο κόσμος', 'Whole world');
   const { continents, countries } = summarizeCountrySelection(selected, available);
   if (continents.length && !countries.length) return continents.map(continentLabel).join(' + ');
   if (!continents.length && countries.length === 1) return countryDisplayName(countries[0], lang);
-  return LT('{count} χώρες', '{count} countries', { count: selected.length });
+  return L(`${selected.length} χώρες`, `${selected.length} countries`);
 }
 
 interface Props {
@@ -48,7 +48,7 @@ interface Props {
   selected: string[];
   lang: AppLang;
   onChange: (next: string[]) => void;
-  /** εφαρμόζει την επιλογή (και τα υπόλοιπα φίλτρα) και κλείνει */
+  /** applies the selection (along with other filters) and closes */
   onApply: (next: string[]) => void;
 }
 
@@ -106,7 +106,7 @@ export function OtbCountryPicker({ items, selected, lang, onChange, onApply }: P
 
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
-    e.preventDefault(); // όχι υποβολή της φόρμας αναζήτησης
+    e.preventDefault(); // prevent submitting the search form
     const first = groups[0]?.rows[0];
     if (query.trim() && first) toggleCodes([first.code]);
   };
@@ -210,9 +210,10 @@ export function OtbCountryPicker({ items, selected, lang, onChange, onApply }: P
             </button>
             {selected.length > 0 && (
               <span className="otb-region-sum">
-                {selected.length === 1
-                  ? LT('{count} χώρα · {events} τουρνουά', '{count} country · {events} events', { count: selected.length, events: selectedTournaments })
-                  : LT('{count} χώρες · {events} τουρνουά', '{count} countries · {events} events', { count: selected.length, events: selectedTournaments })}
+                {L(
+                  `${selected.length} ${selected.length === 1 ? 'χώρα' : 'χώρες'} · ${selectedTournaments} τουρνουά`,
+                  `${selected.length} ${selected.length === 1 ? 'country' : 'countries'} · ${selectedTournaments} events`,
+                )}
               </span>
             )}
             <button

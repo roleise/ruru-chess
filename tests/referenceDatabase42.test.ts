@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { START_FEN } from '../src/core/chess.ts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DbInfo, JobInfo } from '../src/web/api.ts';
@@ -35,7 +36,7 @@ describe('4.2 reference database selection', () => {
     try {
       state.library = [database('IndexTest', 10, 'index'), database('Available', 100)];
       await loadLanguage('de');
-      const html = renderToStaticMarkup(createElement(TreePanel, { fen: 'startpos', style: 'letters', dbId: 'IndexTest', onDbChange: () => {}, onPlay: () => {} }));
+      const html = renderToStaticMarkup(createElement(TreePanel, { fen: START_FEN, style: 'letters', dbId: 'IndexTest', onDbChange: () => {}, onPlay: () => {} }));
       expect(html).toContain('value="IndexTest" selected');
       expect(html).toContain('Indizierung…');
       expect(html).toContain('Available');

@@ -1,4 +1,4 @@
-// Τύποι του scripts/mac-release-lib.mjs για τα tests (tests/macRelease.test.ts).
+// Type definitions for scripts/mac-release-lib.mjs used by tests (tests/macRelease.test.ts).
 export const APP_NAME: string;
 export const BUNDLE_ID: string;
 export const MIN_MACOS: string;
@@ -11,8 +11,8 @@ export function icoPngFrames(buf: Buffer): Array<{ width: number; height: number
 export const ICONSET: Array<{ name: string; px: number }>;
 export function planIconset(sources: Array<{ width: number; file: string }>): Array<{ name: string; px: number; from: string; resize: boolean }>;
 export function patchInfoPlist(xml: string, values: Record<string, string>): string;
-export function mainPlistValues(version: string): Record<string, string>;
-export function helperPlistValues(helperDir: string): Record<string, string>;
+export function mainPlistValues(version: string, displayName?: string): Record<string, string>;
+export function helperPlistValues(helperDir: string, displayName?: string): Record<string, string>;
 export const BANNED: RegExp[];
 export function findBanned(files: string[]): string[];
 export function walkFiles(dir: string): string[];

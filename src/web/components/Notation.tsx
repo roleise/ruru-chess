@@ -1,15 +1,14 @@
-/** Σημειογραφία παρτίδας: κύρια γραμμή, βαριάντες σε εσοχές, σχόλια, σύμβολα. */
+/** Game notation: main line, indented variations, comments, NAG symbols. */
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { L } from '../i18n.ts';
 import type { GameNode } from '../../core/game.ts';
 import { NAG_QUALITY, isMoveNag, isPrefixNag, nagSymbol, qualityNag } from '../../core/nag.ts';
 import { type GameController, useController } from '../gameModel.ts';
-import { commentMoveLinks } from './commentMoves.ts';
 
 export type NotationStyle = 'figurine' | 'letters' | 'greek';
 
-/** Χρωματιστό φόντο πάνω στην κίνηση: !! ! □ ?! ? ?? και (μόνο με ανάλυση) η χαμένη νίκη. */
+/** Colored highlight on moves: !! ! □ ?! ? ?? and (with analysis only) missed win. */
 export type MoveMark = 'brilliant' | 'good' | 'only' | 'dubious' | 'mistake' | 'blunder' | 'missed';
 const NAG_MARK: Partial<Record<string, MoveMark>> = { brilliant: 'brilliant', good: 'good', dubious: 'dubious', mistake: 'mistake', blunder: 'blunder' };
 
@@ -27,28 +26,30 @@ interface Props {
   style: NotationStyle;
   onMoveContext?: (node: GameNode, x: number, y: number) => void;
   onEditComment?: (node: GameNode, before: boolean) => void;
-  /** εκπαίδευση: μόνο οι κινήσεις ως την τρέχουσα, χωρίς βαριάντες */
+  /** training mode: only moves up to the current one, without variations */
   hideFuture?: boolean;
-  /** μάθημα: η κύρια γραμμή ως αυτή την ημικίνηση (με τα σχόλια και τις βαριάντες της), η συνέχεια κρυφή */
+  /** lesson mode: main line up to this ply (with its comments and variations), continuation hidden */
   revealPly?: number;
-  /** χρόνοι ([%clk]) και αξιολογήσεις ([%eval]) μέσα στο κείμενο (κρυμμένοι μένουν στο tooltip της κίνησης) */
+  /** clock times ([%clk]) and evaluations ([%eval]) inline in text (when hidden, they stay in the move tooltip) */
   showClocks?: boolean;
   showEvals?: boolean;
-  /** η κατηγορία κάθε κίνησης από την πλήρη ανάλυση (id κόμβου → χρώμα)· χωρίς αυτή, το χρώμα έρχεται από το σύμβολο (NAG) */
+  /** classification of each move from full analysis (node id → color); otherwise, color comes from the NAG symbol */
   marks?: ReadonlyMap<number, MoveMark> | null;
+  /** the page around the moves scrolls too (as on a phone): a new move scrolls only their box, so that the board stays in sight */
+  onlyBox?: boolean;
 }
 
-export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture, revealPly, showClocks = true, showEvals = true, marks }: Props) {
+export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture, revealPly, showClocks = true, showEvals = true, marks, onlyBox = false }: Props) {
   useController(ctrl);
   const game = ctrl.game;
   const current = ctrl.node;
   const ref = useRef<HTMLDivElement>(null);
-  // κλειστές βαριάντες (▸): φαίνεται μόνο η πρώτη κίνηση· ανοίγει μόνη της όταν η τρέχουσα κίνηση είναι πιο μέσα
+  // collapsed variations (▸): only the first move is shown; auto-expands when the current move is deeper inside
   const [closed, setClosed] = useState<ReadonlySet<number>>(new Set());
   const onPath = new Set<number>();
   for (let n: GameNode | null = current; n; n = n.parent) onPath.add(n.id);
   const inside = (alt: GameNode) => onPath.has(alt.id) && current !== alt;
-  // κλείσιμο με την τρέχουσα κίνηση μέσα: πάει στην πρώτη κίνηση της βαριάντας, που μένει ορατή
+  // collapsing while the current move is inside: jumps to the first move of the variation, which stays visible
   const toggle = (alt: GameNode, shut: boolean) => {
     if (!shut && inside(alt)) ctrl.goTo(alt);
     setClosed((s) => {
@@ -58,28 +59,24 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
       return next;
     });
   };
-  const size = (n: GameNode): number => n.children.reduce((s, c) => s + size(c), 1);
-
-  const commentText=(text:string,anchor:GameNode):ReactNode=>{
-    // Training views must not expose future moves through commentary links.
-    if(hideFuture||revealPly!==undefined)return text;
-    const links=commentMoveLinks(text,anchor,current);if(!links.length)return text;
-    const parts:ReactNode[]=[];let offset=0;
-    for(const link of links){
-      parts.push(text.slice(offset,link.start));
-      parts.push(<button type="button" className="comment-move-ref" key={link.start}
-        title={L('Παίξε αυτή την κίνηση στη σκακιέρα', 'Play this move on the board')}
-        onClick={(event)=>{event.stopPropagation();ctrl.goTo(link.base);ctrl.play(link.move);}}
-        onDoubleClick={event=>event.stopPropagation()}>{text.slice(link.start,link.end)}</button>);
-      offset=link.end;
+  const size = (from: GameNode): number => {
+    let k = 0;
+    const stack = [from];
+    while (stack.length) {
+      k++;
+      stack.push(...stack.pop()!.children);
     }
-    parts.push(text.slice(offset));return parts;
+    return k;
   };
 
   useEffect(() => {
     const el = ref.current?.querySelector('.move.current');
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [current]);
+    const box = ref.current?.parentElement;
+    if (el && box && onlyBox) {
+      const [m, b] = [el.getBoundingClientRect(), box.getBoundingClientRect()];
+      box.scrollTop += Math.min(0, m.top - b.top) + Math.max(0, m.bottom - b.bottom);
+    } else el?.scrollIntoView({ block: 'nearest' });
+  }, [current, onlyBox]);
 
   const moveSpan = (n: GameNode, force: boolean): ReactNode => {
     const white = n.whiteMoved(game.startTurn);
@@ -94,7 +91,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
       <Fragment key={n.id}>
         {n.preComment && (
           <span className="comment pre" onDoubleClick={() => onEditComment?.(n, true)}>
-            {commentText(n.preComment,n.parent ?? game.root)}{' '}
+            {n.preComment}{' '}
           </span>
         )}
         {preNags.map((g) => (
@@ -132,7 +129,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
           <span className="comment" onDoubleClick={() => onEditComment?.(n, false)}>
             {showEvals && n.evalText && <span className="eval-tag">{formatEvalTag(n.evalText)}</span>}
             {showClocks && n.clock && <span className="clock-tag">⏱ {n.clock}</span>}
-            {commentText(n.comment,n)}
+            {n.comment}
           </span>
         )}{' '}
       </Fragment>
@@ -207,7 +204,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
     <div className="notation" ref={ref}>
       {game.root.comment && (
         <div className="comment game-comment" onDoubleClick={() => onEditComment?.(game.root, false)}>
-          {commentText(game.root.comment,game.root)}
+          {game.root.comment}
         </div>
       )}
       <div className="mainline">
@@ -218,7 +215,7 @@ export function Notation({ ctrl, style, onMoveContext, onEditComment, hideFuture
   );
 }
 
-/** Υπάρχει κίνηση της κύριας γραμμής μετά από αυτή την ημικίνηση; */
+/** Is there a main-line move after this ply? */
 function hasMainAfter(root: GameNode, ply: number): boolean {
   let n = root;
   while (n.children.length) n = n.children[0];
@@ -243,15 +240,15 @@ export interface MoveBox {
 
 export interface VerticalStepResult {
   node: GameNode;
-  /** Διατηρείται σε συνεχόμενα ↑ / ↓ ώστε να μένουμε στην ίδια οριζόντια στήλη ακόμη κι όταν περνάμε από πιο κοντή σειρά. */
+  /** Preserved across consecutive ↑ / ↓ presses so navigation stays in the same horizontal column even when passing through a shorter line. */
   goalX: number;
 }
 
 /**
- * Οπτική πλοήγηση σειρά-σειρά στη σημειογραφία (↓ / ↑):
- * Μετακινείται στην ακριβώς από κάτω ή από πάνω οπτική σειρά, στην κίνηση που βρίσκεται πιο κοντά στην ίδια
- * οριζόντια θέση (X), κρατώντας σταθερή στήλη (goalX) σε συνεχόμενα πατήματα. Στην πρώτη / τελευταία σειρά
- * επιστρέφει null (αρχή και τέλος μένουν στα Home / End).
+ * Visual line-by-line navigation in the notation (↓ / ↑):
+ * Moves to the visual line directly below or above, picking the move closest to the same
+ * horizontal position (X) and keeping a stable column (goalX) across consecutive presses. On the
+ * first / last line it returns null (start and end stay bound to Home / End).
  */
 export function pickNotationRowTarget(
   boxes: readonly MoveBox[],
@@ -303,7 +300,7 @@ export function pickNotationRowTarget(
   return { node: best.node, goalX: refX };
 }
 
-/** Μετρά τις ορατές κινήσεις μέσα στο container της σημειογραφίας και επιστρέφει την από πάνω/κάτω κίνηση. */
+/** Measures visible moves inside the notation container and returns the move above/below. */
 export function stepNotationRow(
   container: HTMLElement | null,
   root: GameNode,

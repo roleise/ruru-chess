@@ -9,11 +9,13 @@
    "level": 2,
    "title": {
     "el": "Θέση Lucena: χτίσε τη γέφυρα",
-    "en": "The Lucena position: build the bridge"
+    "en": "The Lucena position: build the bridge",
+    "pt": "A posição de Lucena: construa a ponte"
    },
    "idea": {
     "el": "Βγάλε τον βασιλιά από τη γωνία, φέρε τον πύργο στην τέταρτη γραμμή και κάλυψε μ’ αυτόν τα σαχ.",
-    "en": "Get your king out of the corner, bring the rook to the fourth rank and use it to block the checks."
+    "en": "Get your king out of the corner, bring the rook to the fourth rank and use it to block the checks.",
+    "pt": "Tire seu rei do canto, leve a torre à quarta fileira e use-a para bloquear os xeques."
    },
    "source": {
     "kind": "theory"
@@ -46,11 +48,13 @@
    "level": 2,
    "title": {
     "el": "Πύργος και πιόνι εναντίον πύργου: σαχ από πίσω",
-    "en": "Rook and pawn versus rook: checks from behind"
+    "en": "Rook and pawn versus rook: checks from behind",
+    "pt": "Torre e peão contra torre: xeques por trás"
    },
    "idea": {
     "el": "Ο βασιλιάς σου μένει μπροστά στο πιόνι και ο πύργος σου μακριά από τον αντίπαλο βασιλιά, για να δίνει σαχ από πίσω ή από το πλάι.",
-    "en": "Keep your king in front of the pawn and your rook far from the enemy king, giving checks from behind or from the side."
+    "en": "Keep your king in front of the pawn and your rook far from the enemy king, giving checks from behind or from the side.",
+    "pt": "Mantenha seu rei na frente do peão e sua torre longe do rei inimigo, dando xeques por trás ou pelo lado."
    },
    "source": {
     "kind": "theory"
@@ -83,11 +87,13 @@
    "level": 2,
    "title": {
     "el": "Σαχ από κάτω",
-    "en": "Checks from below"
+    "en": "Checks from below",
+    "pt": "Xeques por baixo"
    },
    "idea": {
     "el": "Ο πύργος σου κατεβαίνει στη στήλη b και δίνει σαχ από μακριά· μη μείνεις παθητικός στην τελευταία γραμμή.",
-    "en": "Your rook goes down the b-file and checks from a distance; do not stay passive on the back rank."
+    "en": "Your rook goes down the b-file and checks from a distance; do not stay passive on the back rank.",
+    "pt": "Sua torre desce pela coluna b e dá xeques à distância; não fique passivo na primeira fileira."
    },
    "source": {
     "kind": "theory"
@@ -120,11 +126,13 @@
    "level": 3,
    "title": {
     "el": "Βασίλισσα εναντίον πύργου",
-    "en": "Queen versus rook"
+    "en": "Queen versus rook",
+    "pt": "Dama contra torre"
    },
    "idea": {
     "el": "Σπρώξε τον βασιλιά στην άκρη και χώρισε τον πύργο από τον βασιλιά του με διπλές επιθέσεις.",
-    "en": "Drive the king to the edge and separate the rook from its king with forks."
+    "en": "Drive the king to the edge and separate the rook from its king with forks.",
+    "pt": "Leve o rei para a borda e separe a torre do próprio rei com garfos."
    },
    "source": {
     "kind": "theory"
@@ -157,11 +165,13 @@
    "level": 3,
    "title": {
     "el": "Ματ με αξιωματικό και ίππο",
-    "en": "Mate with bishop and knight"
+    "en": "Mate with bishop and knight",
+    "pt": "Mate com bispo e cavalo"
    },
    "idea": {
     "el": "Ματ γίνεται μόνο στη γωνία με το χρώμα του αξιωματικού σου. Σπρώξε πρώτα τον βασιλιά στην άκρη και μετά οδήγησέ τον εκεί, με τον βασιλιά και τον ίππο να κλείνουν τα τετράγωνα.",
-    "en": "Mate is only possible in a corner of your bishop’s colour. Drive the king to the edge first, then herd it there, with king and knight covering the squares."
+    "en": "Mate is only possible in a corner of your bishop’s colour. Drive the king to the edge first, then herd it there, with king and knight covering the squares.",
+    "pt": "O mate só é possível num canto da cor do seu bispo. Primeiro leve o rei para a borda, depois conduza-o até lá, com o rei e o cavalo cobrindo as casas."
    },
    "source": {
     "kind": "theory"
@@ -194,11 +204,13 @@
    "level": 3,
    "title": {
     "el": "Πύργος και αξιωματικός εναντίον πύργου",
-    "en": "Rook and bishop versus rook"
+    "en": "Rook and bishop versus rook",
+    "pt": "Torre e bispo contra torre"
    },
    "idea": {
     "el": "Κράτα τον βασιλιά σου μακριά από την άκρη και τον πύργο σου ενεργό. Η μηχανή θα προσπαθήσει για 50 κινήσεις· κάθε κίνηση μετρά.",
-    "en": "Keep your king away from the edge and your rook active. The engine will try for 50 moves; every move counts."
+    "en": "Keep your king away from the edge and your rook active. The engine will try for 50 moves; every move counts.",
+    "pt": "Mantenha seu rei longe da borda e sua torre ativa. O motor vai tentar por 50 lances; cada lance conta."
    },
    "source": {
     "kind": "theory"
@@ -231,11 +243,13 @@
    "level": 1,
    "title": {
     "el": "Ίππος εναντίον πύργου",
-    "en": "Knight versus rook"
+    "en": "Knight versus rook",
+    "pt": "Cavalo contra torre"
    },
    "idea": {
     "el": "Κράτα τον ίππο κοντά στον βασιλιά και μακριά από τις γωνίες, για να μην τον παγιδέψει ο πύργος.",
-    "en": "Keep the knight close to your king and away from the corners, so the rook cannot trap it."
+    "en": "Keep the knight close to your king and away from the corners, so the rook cannot trap it.",
+    "pt": "Mantenha o cavalo perto do seu rei e longe dos cantos, para que a torre não consiga prendê-lo."
    },
    "source": {
     "kind": "theory"
@@ -268,11 +282,13 @@
    "level": 1,
    "title": {
     "el": "Αξιωματικός εναντίον πύργου",
-    "en": "Bishop versus rook"
+    "en": "Bishop versus rook",
+    "pt": "Bispo contra torre"
    },
    "idea": {
     "el": "Αν ο βασιλιάς σου σπρωχτεί στην άκρη, πήγαινέ τον στη γωνία με χρώμα αντίθετο από τον αξιωματικό σου: εκεί η άμυνα κρατά.",
-    "en": "If your king is pushed to the edge, head for the corner of the opposite colour to your bishop: the defence holds there."
+    "en": "If your king is pushed to the edge, head for the corner of the opposite colour to your bishop: the defence holds there.",
+    "pt": "Se o seu rei for empurrado para a borda, vá para o canto de cor oposta à do seu bispo: ali a defesa se sustenta."
    },
    "source": {
     "kind": "theory"
@@ -305,11 +321,13 @@
    "level": 3,
    "title": {
     "el": "Βασίλισσα εναντίον πιονιού στη δεύτερη γραμμή",
-    "en": "Queen versus a pawn on the second rank"
+    "en": "Queen versus a pawn on the second rank",
+    "pt": "Dama contra um peão na segunda fileira"
    },
    "idea": {
     "el": "Με σαχ και επιθέσεις στο τετράγωνο προαγωγής ανάγκασε τον βασιλιά να μπει μπροστά στο πιόνι· κάθε φορά ο βασιλιάς σου κερδίζει ένα βήμα.",
-    "en": "With checks and attacks on the queening square force the king in front of the pawn; each time, your king gains a step."
+    "en": "With checks and attacks on the queening square force the king in front of the pawn; each time, your king gains a step.",
+    "pt": "Com xeques e ataques à casa de promoção, force o rei a se colocar na frente do peão; a cada vez, seu rei avança uma casa."
    },
    "source": {
     "kind": "theory"
@@ -342,11 +360,13 @@
    "level": 1,
    "title": {
     "el": "Πιόνι του πύργου με «λάθος» αξιωματικό",
-    "en": "Rook’s pawn with the wrong bishop"
+    "en": "Rook’s pawn with the wrong bishop",
+    "pt": "Peão de torre com o bispo errado"
    },
    "idea": {
     "el": "Μείνε στη γωνία: ο αξιωματικός δεν ελέγχει το τετράγωνο προαγωγής, άρα δεν μπορούν να σε διώξουν από εκεί.",
-    "en": "Stay in the corner: the bishop does not control the queening square, so you cannot be driven out."
+    "en": "Stay in the corner: the bishop does not control the queening square, so you cannot be driven out.",
+    "pt": "Fique no canto: o bispo não controla a casa de promoção, então você não pode ser expulso de lá."
    },
    "source": {
     "kind": "theory"
@@ -379,11 +399,13 @@
    "level": 2,
    "title": {
     "el": "Ανόμοιοι αξιωματικοί, δύο πιόνια λιγότερα",
-    "en": "Opposite-coloured bishops, two pawns down"
+    "en": "Opposite-coloured bishops, two pawns down",
+    "pt": "Bispos de cores opostas, dois peões a menos"
    },
    "idea": {
     "el": "Στήσε φρούριο: ο βασιλιάς μπλοκάρει μπροστά στα πιόνια και ο αξιωματικός ελέγχει τα τετράγωνα του χρώματός του που χρειάζονται για να προχωρήσουν.",
-    "en": "Build a fortress: the king blockades in front of the pawns and the bishop controls the squares of its colour that they need to advance."
+    "en": "Build a fortress: the king blockades in front of the pawns and the bishop controls the squares of its colour that they need to advance.",
+    "pt": "Construa uma fortaleza: o rei bloqueia na frente dos peões e o bispo controla as casas da sua cor de que eles precisam para avançar."
    },
    "source": {
     "kind": "theory"
@@ -416,11 +438,13 @@
    "level": 2,
    "title": {
     "el": "Θέση Vancura",
-    "en": "The Vancura position"
+    "en": "The Vancura position",
+    "pt": "A posição de Vancura"
    },
    "idea": {
     "el": "Ο πύργος σου χτυπά το πιόνι από το πλάι και ο βασιλιάς σου μένει κοντά στο g7/h7· ο αντίπαλος βασιλιάς δεν μπορεί να βοηθήσει το πιόνι χωρίς να δεχτεί σαχ.",
-    "en": "Your rook attacks the pawn from the side and your king stays near g7/h7; the enemy king cannot support the pawn without being checked."
+    "en": "Your rook attacks the pawn from the side and your king stays near g7/h7; the enemy king cannot support the pawn without being checked.",
+    "pt": "Sua torre ataca o peão pelo lado e seu rei fica perto de g7/h7; o rei inimigo não consegue apoiar o peão sem levar xeque."
    },
    "source": {
     "kind": "theory"

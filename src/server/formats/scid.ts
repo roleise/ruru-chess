@@ -9,9 +9,6 @@
 // Translated to TypeScript and modified for Ruru Chess: 2026-11-16 to 2026-12-13.
 // License texts: LICENSE, licenses/NOTICES.txt
 /**
- * Βάσεις Scid, μορφή 4 (Scid, Scid vs PC): .si4 (ευρετήριο), .sn4 (ονόματα), .sg4 (παρτίδες).
- * Η ανάγνωση προέρχεται από τον κώδικα του Scid (δες την κεφαλίδα και το licenses/NOTICES.txt).
- * Οι κινήσεις γίνονται tokens του Ruru όπως στο cbh.ts, με τη σειρά της PGN.
  * Scid databases, format 4 (.si4/.sn4/.sg4, plus legacy format 3) and format 5 (.si5/.sn5/.sg5).
  * Reader derived from the Scid codebase (see file header and licenses/NOTICES.txt).
  * Moves are converted to Ruru tokens as in cbh.ts, in PGN order.
@@ -21,13 +18,10 @@ import { BISHOP, F_CASTLE, F_EP, KING, KNIGHT, NULL_MOVE, PAWN, Position, QUEEN,
 import { TK_COMMENT, TK_NAG, TK_PRE, TK_VEND, TK_VSTART, GF_COMMENTS, GF_NAGS, GF_SETUP, GF_VARIATIONS, GF_ERROR, moveToToken } from '../../core/codec.ts';
 
 const HEADER_SIZE = 182;
-// παίκτες, τουρνουά, τόποι, γύροι
 const NAME_TYPES = 4; // players, tournaments, sites, rounds
 
-// Κοινά tags που αποθηκεύονται ως ένα byte (241…250).
 /** Common tags stored as a single byte (241…250). */
 const COMMON_TAGS = ['WhiteCountry', 'BlackCountry', 'Annotator', 'PlyCount', 'EventDate', 'Opening', 'Variation', 'Setup', 'Source', 'SetUp'];
-// Tags που τα βάζουμε εμείς ή που περιγράφουν την αρχική θέση (αυτή έρχεται χωριστά).
 /** Tags added by us or describing the starting position (handled separately). */
 const SKIP_TAGS = new Set(['PlyCount', 'Setup', 'SetUp', 'FEN']);
 const RESULTS = ['*', '1-0', '0-1', '1/2-1/2'];
@@ -63,7 +57,6 @@ export interface DecodedScidGame {
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
-// Κείμενο: UTF-8 αν είναι έγκυρο, αλλιώς Latin-1 (οι παλιές βάσεις).
 /** Text: UTF-8 if valid, otherwise Latin-1 (older databases). */
 function text(b: Uint8Array): string {
   try {
@@ -74,7 +67,6 @@ function text(b: Uint8Array): string {
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
-// Ημερομηνία Scid (έτος << 9 | μήνας << 5 | μέρα) σε PGN.
 /** Converts a Scid date (year << 9 | month << 5 | day) to PGN format. */
 export function scidDateToPgn(d: number): string {
   const y = d >> 9;
@@ -83,7 +75,6 @@ export function scidDateToPgn(d: number): string {
   return `${y ? String(y).padStart(4, '0') : '????'}.${m ? pad2(m) : '??'}.${day ? pad2(day) : '??'}`;
 }
 
-// ECO του Scid (0 = κανένα, A00 = 1, κάθε βασικός κωδικός +131) σε «B12».
 /** Converts a Scid ECO code (0 = none, A00 = 1, each base code +131) to "B12". */
 export function scidEcoToString(eco: number): string {
   if (!eco) return '';
@@ -93,7 +84,6 @@ export function scidEcoToString(eco: number): string {
   return String.fromCharCode(65 + letter) + pad2(basic % 100);
 }
 
-// διαφορές τετραγώνων (a1 = 0 … h8 = 63)
 // square offsets (a1 = 0 … h8 = 63)
 const PAWN_DIFF = [7, 8, 9, 7, 8, 9, 7, 8, 9, 7, 8, 9, 7, 8, 9, 16];
 const PAWN_PROMO = [0, 0, 0, QUEEN, QUEEN, QUEEN, ROOK, ROOK, ROOK, BISHOP, BISHOP, BISHOP, KNIGHT, KNIGHT, KNIGHT, 0];
@@ -109,22 +99,16 @@ const ENCODE_END_GAME = 15;
 const to88 = (sq: number) => (sq >> 3) * 16 + (sq & 7);
 const to64 = (sq: number) => (sq >> 4) * 8 + (sq & 7);
 
-// Λίστες κομματιών του Scid: σε κάθε κίνηση το byte λέει «κομμάτι νούμερο Ν» (ο βασιλιάς είναι πάντα 0).
 /** Scid piece lists: on each move the byte specifies "piece number N" (the king is always 0). */
 interface Lists {
-  // [χρώμα * 16 + αριθμός] → τετράγωνο 0–63
-  // τετράγωνο → αριθμός
-  // [χρώμα]
   sq: Int8Array; // [color * 16 + index] → square 0-63
   at: Int8Array; // square → index
   count: Int8Array; // [color]
 }
 const cloneLists = (l: Lists): Lists => ({ sq: l.sq.slice(), at: l.at.slice(), count: l.count.slice() });
 
-// e, a, b, c, d, f, g, h (ο βασιλιάς πρώτος)
 const STD_ORDER = [4, 0, 1, 2, 3, 5, 6, 7]; // e, a, b, c, d, f, g, h (king first)
 
-// Η αρχή: όπως το Position::StdStart του Scid, ή για FEN από αριστερά προς τα δεξιά με τον βασιλιά στο 0.
 /** Starting setup: matches Scid's Position::StdStart, or left-to-right from FEN with the king at index 0. */
 function initLists(pos: Position, standard: boolean): Lists {
   const l: Lists = { sq: new Int8Array(32).fill(-1), at: new Int8Array(64).fill(-1), count: new Int8Array(2) };
@@ -154,7 +138,6 @@ function initLists(pos: Position, standard: boolean): Lists {
       const sq = rank * 8 + file;
       const i = add(c, sq);
       if ((p & 7) === KING && i !== 0) {
-        // ο βασιλιάς ανταλλάσσει θέση με το κομμάτι 0
         // king swaps slots with piece 0
         const s0 = l.sq[c * 16];
         l.sq[c * 16] = sq;
@@ -167,7 +150,6 @@ function initLists(pos: Position, standard: boolean): Lists {
   return l;
 }
 
-// Ανοιχτή βάση Scid (μορφή 4· και η παλιά 3 με εγγραφές 46 bytes).
 /** Open Scid database (format 5 .si5, format 4 .si4, and legacy format 3 with 46-byte records). */
 export class ScidDatabase {
   readonly count: number;
@@ -231,7 +213,6 @@ export class ScidDatabase {
     this.entrySize = this.version >= 400 ? 47 : 46;
     const headerSize = this.version >= 400 ? HEADER_SIZE : HEADER_SIZE - 54;
     const fromHeader = h.readUIntBE(14, 3);
-    // μισό αρχείο: όσες εγγραφές χωράνε
     // truncated file: as many records as fit
     const fit = Math.floor((fs.fstatSync(this.idx).size - headerSize) / this.entrySize);
     this.count = Math.max(0, Math.min(fromHeader, fit));
@@ -275,7 +256,6 @@ export class ScidDatabase {
     }
   }
 
-  // Τα ονόματα (.sn4): ταξινομημένα, με front-coding, και το id τους στο ευρετήριο.
   /** Name table (.sn4): sorted, front-coded, with index IDs. */
   private readNames(file: string): void {
     const b = fs.readFileSync(file);
@@ -305,7 +285,6 @@ export class ScidDatabase {
     }
   }
 
-  // Εγγραφή του ευρετηρίου (0 = πρώτη παρτίδα).
   /** Index record (0 = first game). */
   record(i: number): ScidRecord {
     const per = 4096;
@@ -395,7 +374,6 @@ export class ScidDatabase {
     return this.names[t][id] ?? '';
   }
 
-  // Τα βασικά tags από το ευρετήριο και τα ονόματα.
   /** Core tags from the index and name tables. */
   headers(r: ScidRecord): Record<string, string> {
     const h: Record<string, string> = {};
@@ -415,7 +393,6 @@ export class ScidDatabase {
     return h;
   }
 
-  // Η παρτίδα (.sg4): tags, αρχική θέση, κινήσεις με βαριάντες / NAG / σχόλια.
   /** Game data (.sg4 / .sg5): tags, starting position, moves with variations / NAGs / comments. */
   decodeGame(r: ScidRecord): DecodedScidGame {
     const ext = this.version >= 500 ? '.sg5' : '.sg4';
@@ -433,20 +410,17 @@ export class ScidDatabase {
       fs.closeSync(this.idx);
       if (this.games >= 0) fs.closeSync(this.games);
     } catch {
-      // ήδη κλειστά
       // already closed
     }
   }
 }
 
-// είδη γεγονότων στη σειρά της PGN
 // event types in PGN order
 const EV_MOVE = 0;
 const EV_NAG = 1;
 const EV_VSTART = 2;
 const EV_VEND = 3;
 
-// Αποκωδικοποίηση μιας εγγραφής .sg4 (εξάγεται για τα τεστ).
 /** Decodes an .sg4 record (exported for tests). */
 export function decodeScidGame(buf: Buffer, pos: Position = new Position()): DecodedScidGame {
   const n = buf.length;
@@ -454,7 +428,6 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
   const tags: Record<string, string> = {};
   const fail = (error: string, startFen: string | null = null): DecodedScidGame => ({ startFen, tokens: new Uint16Array(0), comments: null, flags: GF_ERROR | (startFen ? GF_SETUP : 0), plies: 0, error, tags });
 
-  // 1. επιπλέον tags
   // 1. extra tags
   for (;;) {
     if (at >= n) return fail('Κομμένα tags');
@@ -476,7 +449,6 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
     } else if (tag && !SKIP_TAGS.has(tag)) tags[tag] = text(value);
   }
 
-  // 2. αρχική θέση
   // 2. starting position
   const gameFlags = buf[at++];
   let startFen: string | null = null;
@@ -498,11 +470,9 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
     return fail((e as Error).message, startFen);
   }
 
-  // 3. κινήσεις: γεγονότα με τη σειρά της PGN (τα σχόλια έρχονται στο τέλος)
   // 3. moves: events in PGN order (comments follow at the end)
   const evKind: number[] = [];
   const evVal: number[] = [];
-  // όποιο μπορεί να έχει σχόλιο: η αρχή (-1), μια κίνηση ή η αρχή μιας βαριάντας, με τη σειρά της PGN
   // anything that can carry a comment: start (-1), a move, or variation start, in PGN order
   const receivers: number[] = [-1];
   const marks: number[] = [];
@@ -568,7 +538,6 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
       break;
     }
 
-    // κίνηση: κομμάτι νούμερο (4 bits) + κωδικός (4 bits)
     // move: piece index (4 bits) + move code (4 bits)
     const us = pos.turn;
     const num = b >> 4;
@@ -602,7 +571,6 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
         to = code >= 1 && code <= 8 ? from + KNIGHT_DIFF[code] : -1;
         break;
       case QUEEN:
-        // διαγώνια κίνηση βασίλισσας: δεύτερο byte = 64 + προορισμός· αλλιώς όπως ο πύργος
         // diagonal queen move: second byte = 64 + target square; otherwise same as rook
         if (code === (from & 7)) to = at < n ? buf[at++] - 64 : -1;
         else to = code >= 8 ? (code - 8) * 8 + (from & 7) : (from & 56) + code;
@@ -627,7 +595,6 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
         break;
     }
 
-    // κοιτάμε μπροστά: αν ακολουθεί βαριάντα, κρατάμε τη θέση πριν από την κίνηση
     // look ahead: if a variation follows, save the position before the move
     let j = at;
     while (j < n && (buf[j] === ENCODE_NAG || buf[j] === ENCODE_COMMENT)) j += buf[j] === ENCODE_NAG ? 2 : 1;
@@ -654,7 +621,6 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
           break;
         }
       }
-      // λίστες: πρώτα η αιχμαλωσία (το τελευταίο κομμάτι παίρνει τη θέση του), μετά η κίνηση
       // piece lists: handle capture first (last piece takes its slot), then the move
       const them = us ^ 1;
       const cap = m & F_EP ? to + (us === WHITE ? -8 : 8) : m & F_CASTLE ? -1 : target ? to : -1;
@@ -687,11 +653,9 @@ export function decodeScidGame(buf: Buffer, pos: Position = new Position()): Dec
     lastReceiver = id;
     if (!stack.length) mainPlies++;
   }
-  // βαριάντες που έμειναν ανοιχτές από σφάλμα
   // variations left unclosed due to an error
   for (let k = stack.length; k > 0; k--) push(EV_VEND, 0);
 
-  // 4. σχόλια: όσα έχουν σημάδι με τη σειρά τους· τα υπόλοιπα στις επόμενες κινήσεις (βάσεις «όλα σχολιασμένα»)
   // 4. comments: flagged ones in order; the rest attach to subsequent moves ("all commented" databases)
   const commentFor = new Map<number, string>();
   if (!error) {

@@ -1,17 +1,19 @@
 /**
- * Καρτέλα «Κοινή ανάλυση»: ξεκινάς ανάλυση live με όποιον θέλεις, μέσω link. Η ανάλυση γίνεται μέσα σε αυτή την
- * καρτέλα, στο κανονικό παράθυρο ανάλυσης του Ruru (βαριάντες, σύμβολα, σχόλια, μηχανή, αποθήκευση)·
- * ο άλλος τη βλέπει στον browser του.
+ * "Shared analysis" tab: start a live analysis with anyone via a link. Analysis runs inside this
+ * tab in Ruru's normal analysis window (variations, symbols, comments, engine, saving);
+ * the other participant views it in their browser.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { ClipboardPaste, Database, Eye, FilePlus2, History, Link2, LogOut, Radio, Users, X, type LucideIcon } from 'lucide-react';
 import { START_FEN, Position } from '../../core/chess.ts';
 import { parseGames } from '../../core/pgn.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { useApp } from '../store.ts';
+import { autoSaveOn } from '../autosave.ts';
 import type { LiveSource } from '../watch/useLive.ts';
 import { setUiLater } from '../tactics/store.ts';
 import { lastShare, type ShareStart } from '../share/ShareHost.tsx';
+import { wiseOwl } from '../share/Quiz.tsx';
 import { controllerFor, dropController, GameController } from '../gameModel.ts';
 import { BoardWindow } from './BoardWindow.tsx';
 import { DbPicker, FilePicker } from '../share/GamePicker.tsx';
@@ -37,21 +39,26 @@ export function ShareWindow({ active }: { active: boolean }) {
   };
   const title = L('Κοινή ανάλυση', 'Shared analysis');
 
-  const [session, setSession] = useState<{ key: number; title: string; start: ShareStart; pgn?: string; fen?: string; live?: LiveSource; orientation?: 'white' | 'black' } | null>(null);
+  const [session, setSession] = useState<{ key: number; title: string; start: ShareStart; pgn?: string; fen?: string; live?: LiveSource; orientation?: 'white' | 'black'; autoOpenQuiz?: boolean } | null>(null);
   const [leaveSignal, setLeaveSignal] = useState(0);
-  const begin = (s: { start: ShareStart; pgn?: string; fen?: string; live?: LiveSource; orientation?: 'white' | 'black'; title?: string }) => {
+  const [quizOpenSignal, setQuizOpenSignal] = useState(0);
+  const begin = (s: { start: ShareStart; pgn?: string; fen?: string; live?: LiveSource; orientation?: 'white' | 'black'; title?: string; autoOpenQuiz?: boolean }) => {
     const h = s.pgn ? parseGames(s.pgn)[0]?.game.headers : undefined;
     const players = h && h.White && h.White !== '?' ? `${h.White} – ${h.Black}` : (s.title ?? title);
     setSession({ key: Date.now(), ...s, title: players });
   };
+  useEffect(() => {
+    useApp.setState(session ? { shareSessionOpen: true } : { shareSessionOpen: false, quizSet: null });
+    return () => useApp.setState({ shareSessionOpen: false });
+  }, [session]);
   const forceCloseSession = () => {
     if (!session) return;
     dropController(`share-${session.key}`);
     setSession(null);
   };
   /**
-   * Κλείνει την ανάλυση που είναι ανοιχτή: ερώτηση `dirty` αν δεν αποθηκεύτηκε, αλλιώς `clean` (αν δοθεί).
-   * false αν ο χρήστης είπε όχι.
+   * Closes the open analysis: prompts `dirty` if unsaved, otherwise `clean` (if provided).
+   * Returns false if the user declined.
    */
   const closeSession = (dirty: string, clean?: string): boolean => {
     if (!session) return true;
@@ -62,7 +69,7 @@ export function ShareWindow({ active }: { active: boolean }) {
     return true;
   };
 
-  // «Κοινή ανάλυση με…» από τους Φίλους: άδεια σκακιέρα ή η τελευταία ανάλυση, αμέσως
+  // "Shared analysis with..." from Friends: empty board or last analysis, immediately
   const autoStart = useSocial((s) => s.shareStart);
   useEffect(() => {
     if (!autoStart) return;
@@ -90,7 +97,7 @@ export function ShareWindow({ active }: { active: boolean }) {
     useApp.getState().activate('watch');
   };
 
-  // επιλογή live παρτίδας από την καρτέλα «Ζωντανά» για κοινή ανάλυση
+  // picking a live game from the "Live" tab for shared analysis
   const livePick = useApp((s) => s.shareLivePick);
   useEffect(() => {
     if (!livePick) return;
@@ -110,7 +117,7 @@ export function ShareWindow({ active }: { active: boolean }) {
     const t = text.trim();
     if (!t) return;
     saveName();
-    // FEN ή PGN
+    // FEN or PGN
     if (/^[rnbqkpRNBQKP1-8]+(\/[rnbqkpRNBQKP1-8]+){7}\s+[wb]\b/.test(t)) {
       try {
         Position.fromFen(t);
@@ -134,9 +141,9 @@ export function ShareWindow({ active }: { active: boolean }) {
     begin({ start: { server: last.server, id: last.id, token: last.token }, title: last.title });
   };
 
-  // πρόσκληση από τους Φίλους: μπαίνουμε ως καλεσμένος (το PGN έρχεται από τον server)
+  // invite from Friends: join as a guest (PGN comes from the server)
   const join = useSocial((s) => s.joinAnalysis);
-  // πρόσκληση σε φίλους / ομάδες που περιμένει να ξεκινήσει η ανάλυση
+  // invite to friends / teams waiting for the analysis to start
   const pending = useSocial((s) => s.pending);
   const friends = useSocial((s) => s.friends);
   const teams = useSocial((s) => s.teams);
@@ -144,7 +151,7 @@ export function ShareWindow({ active }: { active: boolean }) {
     ? [
         ...pending.teams.map((id) => {
           const t = teams.find((x) => x.id === id);
-          return t ? LT("όλη την ομάδα «{name}»", "the whole team “{name}”", { name: t.name }) : '';
+          return t ? L(`όλη την ομάδα «${t.name}»`, `the whole team “${t.name}”`) : '';
         }),
         ...pending.peers.map((id) => friends.find((f) => f.id === id)?.name ?? ''),
       ]
@@ -154,7 +161,7 @@ export function ShareWindow({ active }: { active: boolean }) {
   useEffect(() => {
     if (!join) return;
     useSocial.setState({ joinAnalysis: null });
-    // είμαστε ήδη μέσα (π.χ. δεύτερο κλικ στο «Μπες»)
+    // already joined (e.g., second click on "Join")
     if (session && typeof session.start === 'object' && session.start.id === join.id) return;
     if (
       !closeSession(
@@ -167,8 +174,43 @@ export function ShareWindow({ active }: { active: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [join]);
 
+  // launch or join Wise Owl quiz from Play -> Minigames
+  const quizReq = useApp((s) => s.shareQuizRequest);
+  useEffect(() => {
+    if (!quizReq) return;
+    useApp.setState({ shareQuizRequest: null });
+    if (quizReq.mode === 'host' && session) {
+      if (quizReq.set) useApp.setState({ quizSet: quizReq.set });
+      else setQuizOpenSignal((n) => n + 1);
+      return;
+    }
+    if (quizReq.mode === 'join' && quizReq.id && quizReq.server) {
+      if (session && typeof session.start === 'object' && session.start.id === quizReq.id) return;
+      if (
+        !closeSession(
+          L('Η τωρινή ανάλυση δεν αποθηκεύτηκε σε βάση. Να κλείσει για να μπεις στη νέα;', 'The current analysis is not saved to a database. Close it and join the new one?'),
+          L('Να κλείσει η τωρινή κοινή ανάλυση για να μπεις στη νέα;', 'Close the current shared analysis and join the new one?'),
+        )
+      )
+        return;
+      setSession({ key: Date.now(), title: wiseOwl(), start: { server: quizReq.server, id: quizReq.id, token: randomId(24), name: quizReq.name } });
+      return;
+    }
+    if (
+      session &&
+      !closeSession(
+        L('Η τωρινή ανάλυση δεν αποθηκεύτηκε σε βάση. Να κλείσει για να ξεκινήσει η νέα;', 'The current analysis is not saved to a database. Close it and start the new one?'),
+        L('Να κλείσει η τωρινή κοινή ανάλυση για να ξεκινήσει η νέα;', 'Close the current shared analysis and start the new one?'),
+      )
+    )
+      return;
+    useApp.setState({ quizSet: quizReq.set ?? null });
+    begin({ start: 'new', fen: START_FEN, title: wiseOwl(), autoOpenQuiz: !quizReq.set });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quizReq]);
+
   if (session) {
-    // το κανονικό παράθυρο ανάλυσης (βαριάντες, σύμβολα, σχόλια, μηχανή, αποθήκευση), μέσα σε αυτή την καρτέλα
+    // standard analysis window (variations, symbols, comments, engine, saving) inside this tab
     const tabId = `share-${session.key}`;
     const leaveGuest = () => closeSession(L('Η ανάλυση δεν αποθηκεύτηκε σε βάση. Να βγεις χωρίς αποθήκευση;', 'The analysis is not saved to a database. Leave without saving?'));
     return (
@@ -196,6 +238,8 @@ export function ShareWindow({ active }: { active: boolean }) {
             tab={{ id: tabId, kind: 'game', title: session.title, pgn: session.pgn, fen: session.fen, live: session.live, orientation: session.orientation, share: session.start }}
             active={active}
             shareLeaveSignal={leaveSignal}
+            autoOpenQuiz={session.autoOpenQuiz}
+            quizOpenSignal={quizOpenSignal}
             onShareExit={leaveGuest}
             onShareEnded={forceCloseSession}
           />
@@ -214,7 +258,12 @@ export function ShareWindow({ active }: { active: boolean }) {
       </>,
     ],
     [Users, L('Σχόλια, βαριάντες και βέλη της παρτίδας φαίνονται κανονικά. «Ίδια θέση»: όταν κάποιος παίζει ή αλλάζει θέση, πηγαίνετε όλοι εκεί.', 'The game’s comments, variations and arrows show as usual. “Same position”: when someone plays or moves, everyone goes there.')],
-    [Database, L('Στο τέλος πάτα «Αποθήκευση» για να μείνει η ανάλυση σε μια βάση σου.', 'At the end press “Save” to keep the analysis in one of your databases.')],
+    [
+      Database,
+      autoSaveOn(ui)
+        ? L('Η ανάλυση αποθηκεύεται αυτόματα σε μια βάση σου («Οι παρτίδες μου» ή όποια διάλεξες στις Ρυθμίσεις).', 'The analysis is saved automatically to one of your databases (“My games” or the one picked in Settings).')
+        : L('Στο τέλος πάτα «Αποθήκευση» για να μείνει η ανάλυση σε μια βάση σου.', 'At the end press “Save” to keep the analysis in one of your databases.'),
+    ],
   ];
   const pick = (pgn: string) => {
     saveName();
@@ -250,8 +299,8 @@ export function ShareWindow({ active }: { active: boolean }) {
             </h1>
             <p className="kb-sub">
               {L(
-                'Αναλύστε μαζί μια παρτίδα, ζωντανά. Ο άλλος ανοίγει το link στον browser του και βλέπει ό,τι βλέπεις: βαριάντες, σχόλια, βέλη και τη μηχανή σου.',
-                'Analyse a game together, live. The other person opens the link in their browser and sees what you see: variations, comments, arrows and your engine.',
+                'Αναλύστε μαζί μια παρτίδα, ζωντανά. Ο άλλος ανοίγει το link στον browser του και βλέπει ό,τι βλέπεις: βαριάντες, σχόλια, βέλη και, αν θέλεις, τη μηχανή σου.',
+                'Analyse a game together, live. The other person opens the link in their browser and sees what you see: variations, comments, arrows and, if you want, your engine.',
               )}
             </p>
           </div>

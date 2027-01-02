@@ -1,17 +1,20 @@
 /**
- * Παγκόσμιο απόκομμα οθόνης (Electron desktop): κόβει οποιαδήποτε περιοχή από όλη την οθόνη
- * (browser, YouTube, Kindle, Chessable, PDF κ.λπ.) και την περνά στα υπάρχοντα endpoints:
- * - Διάγραμμα -> POST /api/book/page-diagrams (?single=1 με fallback πλήρους ανίχνευσης)
- * - Κινήσεις -> POST /api/book/snip-import (υποστηρίζει 1 έως 8 διαδοχικά αποκόμματα)
+ * Global screen snip (Electron desktop): captures any region across the entire screen
+ * (browser, YouTube, Kindle, Chessable, PDF, etc.) and sends it to the existing endpoints:
+ * - Diagram -> POST /api/book/page-diagrams (?single=1 with full-detection fallback)
+ * - Moves -> POST /api/book/snip-import (supports 1 to 8 sequential snips)
+ * - Scoresheet written by hand -> Scoresheet.tsx (only with the AI of the user)
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Crop, FileInput, Pencil, Plus, ScanSearch, Trash2 } from 'lucide-react';
+import { Crop, FileInput, Pencil, Plus, ScanSearch, ScanText, Trash2 } from 'lucide-react';
 import { Position, START_FEN } from '../../core/chess.ts';
 import { api, onServerEvent } from '../api.ts';
+import { findDiagrams, type DetectedDiagram } from '../books/findDiagrams.ts';
 import { L, language } from '../i18n.ts';
 import { newTabId, reportError, useApp } from '../store.ts';
 import { Board } from './Board.tsx';
 import { setupProblem } from './GameDialogs.tsx';
+import { openScoresheet, useCanReadSheets } from './Scoresheet.tsx';
 import { Dialog } from './ui.tsx';
 
 const MAX_SNIPS = 8;
@@ -31,13 +34,6 @@ interface ScreenSnipReply {
   height?: number;
   dpi?: number;
   snips?: CapturedSnip[];
-}
-
-interface DetectedDiagram {
-  box: { x: number; y: number; w: number; h: number };
-  fen: string;
-  valid: boolean;
-  source: 'net' | 'shapes';
 }
 
 interface SnipGame {
@@ -72,7 +68,7 @@ function fetchHostCaps(): Promise<string[]> {
   return cachedCaps;
 }
 
-/** True μόνο όταν η εφαρμογή τρέχει μέσα από Electron host που υποστηρίζει `screen-snip`. */
+/** True only when running inside an Electron host that supports `screen-snip`. */
 export function useCanScreenSnip(): boolean {
   const [can, setCan] = useState(false);
   useEffect(() => {
@@ -89,7 +85,7 @@ export function useCanScreenSnip(): boolean {
 
 let activeBoardTarget: BoardSnipTarget | null = null;
 
-/** Καταχωρεί την ενεργή σκακιέρα ώστε το Screen Snip να μπορεί να φορτώσει απευθείας πάνω της ή να ξεκινήσει από τη θέση της. */
+/** Registers the active board so Screen Snip can load directly into it or start from its position. */
 export function useRegisterBoardSnip(active: boolean, target: BoardSnipTarget): void {
   const ref = useRef(target);
   ref.current = target;
@@ -109,7 +105,7 @@ export function useRegisterBoardSnip(active: boolean, target: BoardSnipTarget): 
 
 const SNIP_EVENT = 'ruru:screen-snip-trigger';
 
-/** Ξεκινά τη διαδικασία παγκόσμιου αποκόμματος οθόνης από οποιοδήποτε κουμπί της εφαρμογής. */
+/** Starts the global screen snip flow from any button in the app. */
 export function triggerScreenSnip(): void {
   window.dispatchEvent(new CustomEvent(SNIP_EVENT));
 }
@@ -119,6 +115,97 @@ function base64ToPngBlob(b64: string): Blob {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new Blob([bytes], { type: 'image/png' });
+}
+
+/**
+ * Prepares a screen snip for move OCR:
+ * - Brightness normalization (dark mode -> black on white; light mode -> boosts thin anti-aliased
+ *   outlines such as hollow figurines ♘/♗/♕ on 1080p displays so ink thresholding does not erase them).
+ * - 2x upscale on low-DPI displays (96-144 DPI) for crisp small text.
+ * - Small white border padding so OCR does not clip characters along the edges.
+ */
+async function prepareSnipForOcr(snip: CapturedSnip): Promise<{ png: string; dpi: number }> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('image decode failed'));
+    el.src = `data:image/png;base64,${snip.png}`;
+  });
+  const srcW = img.naturalWidth || snip.width;
+  const srcH = img.naturalHeight || snip.height;
+  const scale = snip.dpi < 240 && Math.max(srcW, srcH) <= 1600 ? 2 : 1;
+  const drawW = Math.round(srcW * scale);
+  const drawH = Math.round(srcH * scale);
+  const pad = 24;
+  const canvas = document.createElement('canvas');
+  canvas.width = drawW + pad * 2;
+  canvas.height = drawH + pad * 2;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { png: snip.png, dpi: snip.dpi };
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, pad, pad, drawW, drawH);
+
+  // inspect brightness and boost thin strokes inside the image region (excluding padding)
+  const imgData = ctx.getImageData(pad, pad, drawW, drawH);
+  const d = imgData.data;
+  const hist = new Uint32Array(256);
+  let lumSum = 0;
+  let count = 0;
+  for (let i = 0; i < d.length; i += 16) {
+    const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+    lumSum += lum;
+    hist[lum]++;
+    count++;
+  }
+  const avgLum = count > 0 ? lumSum / count : 255;
+  if (avgLum < 120) {
+    // dark mode (e.g. Lichess / Chess.com / YouTube dark): invert + light contrast stretch for OCR
+    for (let i = 0; i < d.length; i += 4) {
+      const g = 255 - (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      const stretched = Math.max(0, Math.min(255, Math.round((g - 35) * 1.25)));
+      d[i] = stretched;
+      d[i + 1] = stretched;
+      d[i + 2] = stretched;
+    }
+    ctx.putImageData(imgData, pad, pad);
+  } else if (count > 0) {
+    // light mode: whiten background (p90) and darken thin anti-aliased outlines (e.g. ♘/♗/♕)
+    let acc = 0;
+    let p90 = 255;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= 0.9 * count) {
+        p90 = v;
+        break;
+      }
+    }
+    if (p90 >= 180) {
+      const bg = Math.max(180, p90 - 12);
+      const lut = new Uint8Array(256);
+      for (let v = 0; v < 256; v++) {
+        lut[v] = v >= bg ? 255 : Math.round(Math.pow(v / bg, 2.8) * 255);
+      }
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        const out = lut[lum];
+        d[i] = out;
+        d[i + 1] = out;
+        d[i + 2] = out;
+      }
+      ctx.putImageData(imgData, pad, pad);
+    }
+  }
+
+  const outUrl = canvas.toDataURL('image/png');
+  const comma = outUrl.indexOf(',');
+  if (comma < 0) return { png: snip.png, dpi: snip.dpi };
+  return {
+    png: outUrl.slice(comma + 1),
+    dpi: Math.min(360, Math.round(snip.dpi * scale)),
+  };
 }
 
 const withTurn = (fen: string, turn: 'w' | 'b') => fen.split(' ').map((p, i) => (i === 1 ? turn : p)).join(' ');
@@ -136,24 +223,7 @@ function snipErrorText(code: string): string {
   return L('Δεν ήταν δυνατή η λήψη αποκόμματος οθόνης.', 'Could not capture the screen.');
 }
 
-async function detectDiagrams(pngB64: string): Promise<DetectedDiagram[]> {
-  const blob = base64ToPngBlob(pngB64);
-  const run = async (single: boolean) => {
-    const res = await fetch(`/api/book/page-diagrams${single ? '?single=1' : ''}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'image/png' },
-      body: blob,
-    });
-    const data = (await res.json().catch(() => null)) as { diagrams?: DetectedDiagram[]; error?: string } | null;
-    if (!res.ok || !data) throw new Error(data?.error ?? `HTTP ${res.status}`);
-    return Array.isArray(data.diagrams) ? data.diagrams : [];
-  };
-  const first = await run(true);
-  if (first.length > 0) return first;
-  return await run(false);
-}
-
-/** Κουμπί εικονιδίου στην πάνω μπάρα (εμφανίζεται μόνο στο Electron με `screen-snip`). */
+/** Top-bar icon button (shown only in Electron with `screen-snip`). */
 export function ScreenSnipTopButton() {
   const can = useCanScreenSnip();
   if (!can) return null;
@@ -169,7 +239,7 @@ export function ScreenSnipTopButton() {
   );
 }
 
-/** Κουμπί γραμμής εργαλείων της σκακιέρας (δίπλα στο PDF). */
+/** Board toolbar button (next to PDF). */
 export function ScreenSnipBoardButton() {
   const can = useCanScreenSnip();
   if (!can) return null;
@@ -185,11 +255,12 @@ export function ScreenSnipBoardButton() {
   );
 }
 
-/** Κεντρικός υποδοχέας διαλόγου Screen Snip (ένας ανά παράθυρο, μέσα στο App). */
+/** Root Screen Snip dialog host (one per window, mounted in App). */
 export function ScreenSnipHost() {
   const settings = useApp((s) => s.settings);
   const openTab = useApp((s) => s.openTab);
   const toast = useApp((s) => s.toast);
+  const canReadSheets = useCanReadSheets();
 
   const [snips, setSnips] = useState<CapturedSnip[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -225,7 +296,6 @@ export function ScreenSnipHost() {
 
   const closeDialog = useCallback(() => {
     cancelMoves();
-    snipJobId.current = null;
     setOpen(false);
     setSnips([]);
     setSelectedIdx(0);
@@ -240,9 +310,6 @@ export function ScreenSnipHost() {
   const captureOne = useCallback(
     async (append: boolean) => {
       if (capturing) return;
-      cancelMoves();
-      snipJobId.current = null;
-      setMovesBusy(null);
       setCapturing(true);
       try {
         const body = append
@@ -285,7 +352,7 @@ export function ScreenSnipHost() {
         setCapturing(false);
       }
     },
-    [capturing, toast, cancelMoves],
+    [capturing, toast],
   );
 
   useEffect(() => {
@@ -311,7 +378,7 @@ export function ScreenSnipHost() {
     setDiagIdx(0);
     setTurn('w');
     try {
-      const found = await detectDiagrams(activeSnip.png);
+      const found = await findDiagrams(base64ToPngBlob(activeSnip.png));
       if (!found.length) {
         setNote(L('Δεν βρέθηκε σκακιστικό διάγραμμα στο απόκομμα. Δοκίμασε να κόψεις πιο κοντά στη σκακιέρα.', 'No chess diagram was found in the snip. Try cropping closer to the board.'));
       } else {
@@ -362,47 +429,30 @@ export function ScreenSnipHost() {
     setMovesBusy({ status: 'upload', page: 0, pages: snips.length });
     try {
       const mode = hasBoard ? startMode : 'start';
+      const prepared = await Promise.all(snips.map((s) => prepareSnipForOcr(s).catch(() => ({ png: s.png, dpi: s.dpi }))));
       const body = {
         id,
-        source: 'screen',
         name: 'ScreenSnip',
-        snips: snips.map((s, idx) => ({ page: idx + 1, png: s.png, dpi: s.dpi })),
+        snips: prepared.map((s, idx) => ({ page: idx + 1, png: s.png, dpi: s.dpi })),
         startMode: mode,
         ...(mode !== 'start' && currentBoardFen ? { startFen: currentBoardFen } : {}),
         ...(movesOnly ? { movesOnly: true } : {}),
       };
-      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean; recognition?: {review:boolean;unplaced:number;lowResolution?:boolean;scoreRecovered?:boolean;needsPosition?:boolean;commentMoveReferences?:number} }>('/api/book/snip-import', body);
-      if (snipJobId.current !== id) return;
+      const res = await api.post<{ games: SnipGame[]; cancelled?: boolean }>('/api/book/snip-import', body);
       if (res.cancelled) {
         setNote(L('Ακυρώθηκε.', 'Cancelled.'));
         return;
       }
       if (!res.games?.length) {
-        setNote(res.recognition?.needsPosition
-          ? L('Το απόκομμα αρχίζει στη μέση της παρτίδας. Πρόσθεσε το προηγούμενο διάγραμμα στο απόκομμα ή στήσε τη θέση στη σκακιέρα και επίλεξε «Από τη θέση της σκακιέρας».', 'The snip starts in the middle of a game. Include the preceding diagram in the snip, or set up the position on the board and choose "From board position".')
-          : res.recognition?.lowResolution
-          ? L('Τα γράμματα είναι πολύ μικρά για να αναγνωριστούν. Μεγέθυνε το έγγραφο και κάνε νέο απόκομμα.', 'The captured text is too small to read. Zoom in on the document and capture again.')
-          : L('Δεν βρέθηκαν κινήσεις στο απόκομμα. Αν είναι διάγραμμα, πάτησε «Διάγραμμα -> Σκακιέρα».', 'No moves were found in the snip. If it is a diagram, click "Diagram -> Board".'));
+        setNote(L('Δεν βρέθηκαν κινήσεις στο απόκομμα. Αν είναι διάγραμμα, πάτησε «Διάγραμμα -> Σκακιέρα».', 'No moves were found in the snip. If it is a diagram, click "Diagram -> Board".'));
         return;
       }
-      if (res.recognition?.review) {
-        setNote(res.recognition.scoreRecovered
-          ? L('Η παρτίδα ανακτήθηκε από το απόκομμα. Έλεγξε κάθε κίνηση και τα σύμβολα σύλληψης με το πρωτότυπο πριν την ανοίξεις.', 'The score was recovered from the capture. Check each move and capture against the source before opening it.')
-          : res.recognition.lowResolution
-          ? L('Τα γράμματα στο απόκομμα είναι πολύ μικρά. Μεγέθυνε το έγγραφο και κάνε νέο απόκομμα· έλεγξε τις κινήσεις και τις βαριάντες πριν ανοίξεις την παρτίδα.', 'The captured text is very small. Zoom in on the document and capture again; check moves and variations before opening the game.')
-          : res.recognition.commentMoveReferences
-          ? movesOnly
-            ? L('Κάποιες αναφορές κινήσεων ήταν σε σχόλια και μπορεί να λείπουν. Έλεγξε τις βαριάντες με το πρωτότυπο.', 'Some move references were in comments and may be missing. Check the variations against the source.')
-            : L('Κάποιες κινήσεις παραμένουν σε σχόλια. Επιλέγονται μόνο όσες ταιριάζουν νόμιμα στην τρέχουσα θέση ή στη θέση του σχολίου· έλεγξε τις υπόλοιπες με το πρωτότυπο.', 'Some moves remain in comments. Only moves legal from the current or comment position can be clicked; check the rest against the source.')
-          : L('Η ανάγνωση χρειάζεται έλεγχο: μπορεί να λείπουν κινήσεις. Έλεγξε την κύρια γραμμή και τις βαριάντες πριν ανοίξεις την παρτίδα.', 'Recognition needs review: some moves may be missing. Check the main line and variations before opening the game.'));
-        setGames(res.games);
-      } else if (res.games.length === 1) {
+      if (res.games.length === 1) {
         openGamePgn(res.games[0], false);
       } else {
         setGames(res.games);
       }
     } catch (e) {
-      if (snipJobId.current !== id) return;
       setNote(L(`Η ανάγνωση απέτυχε: ${(e as Error).message}`, `Reading failed: ${(e as Error).message}`));
     } finally {
       if (snipJobId.current === id) {
@@ -498,6 +548,21 @@ export function ScreenSnipHost() {
             <FileInput size={16} />
             {movesBusy ? progressLabel(movesBusy) : L('Κινήσεις -> Σκακιέρα', 'Moves -> Board')}
           </button>
+          {canReadSheets && (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              title={L('Κινήσεις γραμμένες με το χέρι', 'Moves written by hand')}
+              onClick={() => {
+                openScoresheet(snips.map((s) => `data:image/png;base64,${s.png}`));
+                closeDialog();
+              }}
+            >
+              <ScanText size={16} />
+              {L('Παρτιδόφυλλο -> Παρτίδα', 'Scoresheet -> Game')}
+            </button>
+          )}
           {movesBusy && (
             <button type="button" onClick={cancelMoves}>
               {L('Ακύρωση', 'Cancel')}

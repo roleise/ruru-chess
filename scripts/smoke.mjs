@@ -1,11 +1,11 @@
-// Smoke test πριν από κάθε έκδοση: `npm run smoke`.
-// Ξεκινά δικό του server σε ελεύθερη θύρα με προσωρινό «σπίτι» (USERPROFILE / APPDATA / LOCALAPPDATA στα
-// Windows, HOME / XDG_DATA_HOME / XDG_CONFIG_HOME σε Linux / macOS),
-// άρα δεν αγγίζει τον server του χρήστη (4747), τις βάσεις του ή τις ρυθμίσεις του, και ελέγχει
-// μέσω του API τις βασικές λειτουργίες: εισαγωγή PGN, λίστα, παρτίδα, αποθήκευση, αναζήτηση παίκτη
-// και θέσης, δέντρο, διπλές, αντιγραφή, εξαγωγή, βάση νεότερης μορφής, ανάγνωση βάσης κατά την
-// εισαγωγή της και (αν υπάρχει) μηχανή.
-// Στο τέλος σταματά τον server και σβήνει τον προσωρινό φάκελο.
+// Smoke test before each release: `npm run smoke`.
+// Starts its own server on a free port with a temporary home directory (USERPROFILE / APPDATA / LOCALAPPDATA on
+// Windows, HOME / XDG_DATA_HOME / XDG_CONFIG_HOME on Linux / macOS),
+// so it never touches the user's server (4747), databases, or settings, and tests
+// core features via the API: PGN import, list, game, save, player
+// and position search, tree, duplicates, copy, export, newer database format, reading a database during
+// import, and engine (if available).
+// At the end, stops the server and deletes the temporary directory.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -91,7 +91,7 @@ async function api(method, url, body) {
   try {
     json = JSON.parse(text);
   } catch {
-    // όχι JSON (π.χ. εξαγωγή PGN)
+    // non-JSON (e.g. PGN export)
   }
   return { status: res.status, json, text };
 }
@@ -114,11 +114,12 @@ async function check(name, fn) {
     console.log(`  ✓ ${name}${note ? ` — ${note}` : ''} (${Date.now() - t} ms)`);
   } catch (e) {
     results.push({ name, ok: false });
-    console.log(`  ✗ ${name}: ${e.message}`);
+    // "fetch failed" says nothing by itself, the reason is in the cause
+    console.log(`  ✗ ${name}: ${e.message}${e.cause ? ` (${e.cause.code ?? ''} ${e.cause.message ?? ''})` : ''}`);
   }
 }
 
-/** Περιμένει να τελειώσουν όλες οι εργασίες (εισαγωγή, ευρετήριο) της βάσης. */
+/** Waits for all database jobs (import, indexing) to finish. */
 async function waitJobs(dbId, timeoutMs = 120_000) {
   const until = Date.now() + timeoutMs;
   for (;;) {
@@ -142,7 +143,7 @@ async function startServer() {
     HOME: home,
     APPDATA: path.join(home, 'AppData', 'Roaming'),
     LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
-    // Linux: τοπικά δεδομένα και user-dirs.dirs μόνο μέσα στο προσωρινό «σπίτι» (στα Windows / macOS αγνοούνται)
+    // Linux: local data and user-dirs.dirs scoped to the temporary home directory (ignored on Windows / macOS)
     XDG_DATA_HOME: path.join(home, '.local', 'share'),
     XDG_CONFIG_HOME: path.join(home, '.config'),
   };
@@ -197,8 +198,13 @@ async function main() {
 
   await check('Άνοιγμα παρτίδας (βαριάντα, σχόλιο, σύμβολο)', async () => {
     const g = await ok('GET', `/api/db/${dbId}/game/${gid}`);
-    // το «!» γράφεται ως NAG $1 (κανονική μορφή PGN)
+    // "!" is written as NAG $1 (canonical PGN format)
     for (const part of ['(2. f4 exf4)', '{σχόλιο}', 'a6 $1', 'Kasparov, Garry']) assert(g.pgn.includes(part), `λείπει «${part}» από το PGN`);
+  });
+
+  await check('Διπλές παρτίδες (χωρίς σήμανση)', async () => {
+    const r = await ok('POST', `/api/db/${dbId}/doubles`, { mark: false });
+    assert(r.doubles === 1, `περίμενα 1, βρέθηκαν ${r.doubles}`);
   });
 
   await check('Αποθήκευση αλλαγής σε παρτίδα', async () => {
@@ -225,17 +231,21 @@ async function main() {
     assert(w.count === 1, `μόνο λευκά: περίμενα 1, βρέθηκαν ${w.count}`);
   });
 
-  await check('Δέντρο ανοιγμάτων', async () => {
+  await check('Δέντρο ανοιγμάτων & παρτίδες θέσης', async () => {
+    // 1.5 s after the edit above the index is made again, and until it is ready the server has no games for a position
+    for (let i = 0; i < 150; i++) {
+      const e = (await ok('GET', '/api/library')).databases.find((d) => d.id === dbId);
+      if (!e.indexStale && !e.busy) break;
+      await sleep(200);
+    }
     const t = await ok('POST', `/api/db/${dbId}/tree`, {});
     assert(t.indexed, 'χωρίς ευρετήριο θέσεων');
     const e4 = t.moves.find((m) => m.uci === 'e2e4');
     const d4 = t.moves.find((m) => m.uci === 'd2d4');
     assert(e4 && d4, `κινήσεις: ${t.moves.map((m) => m.uci).join(' ')}`);
-  });
-
-  await check('Διπλές παρτίδες (χωρίς σήμανση)', async () => {
-    const r = await ok('POST', `/api/db/${dbId}/doubles`, { mark: false });
-    assert(r.doubles === 1, `περίμενα 1, βρέθηκαν ${r.doubles}`);
+    const pg = await ok('POST', `/api/db/${dbId}/position-games`, { fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2', limit: 10 });
+    assert(pg.total === 2 && pg.games.length === 2, `position-games: total=${pg.total} len=${pg.games.length}`);
+    assert(pg.games[0].next.length > 0, 'λείπει η συνέχεια της παρτίδας');
   });
 
   await check('Αντιγραφή σε άλλη βάση', async () => {
@@ -250,7 +260,7 @@ async function main() {
   });
 
   await check('Εξαγωγή PGN', async () => {
-    // η αποθήκευση πιο πάνω ακυρώνει τις λίστες της βάσης: νέα λίστα πριν από την εξαγωγή
+    // saving above invalidates database lists: fetch a fresh list before exporting
     viewKey = (await ok('POST', `/api/db/${dbId}/view`, {})).key;
     const text = await ok('GET', `/api/db/${dbId}/export.pgn?key=${encodeURIComponent(viewKey)}`);
     const n = (text.match(/\[Event /g) ?? []).length;
@@ -322,7 +332,7 @@ async function main() {
     fs.closeSync(fd);
     const id = (await ok('POST', '/api/library/open', { path: file })).opened[0].entry.id;
     const entry = async () => (await ok('GET', '/api/library')).databases.find((d) => d.id === id);
-    // οι πρώτες παρτίδες φαίνονται μετά το πρώτο COMMIT (20.000 παρτίδες), ενώ η εισαγωγή τρέχει ακόμη
+    // initial games become visible after the first COMMIT (20,000 games), while import is still running
     let seen = 0;
     for (const until = Date.now() + 60_000; !seen; ) {
       const e = await entry();
@@ -354,6 +364,40 @@ async function main() {
     return `${seen} από ${N} παρτίδες ορατές στη διάρκεια`;
   });
 
+  await check('Ιδιωτικό τουρνουά: αρχείο στον φάκελο της εφαρμογής, ίδιο rev απορρίπτεται, κανένα id έξω από τον φάκελο', async () => {
+    const players = ['Άννα', 'Νίκος', 'Μαρία', 'Γιώργος'].map((name) => ({ name }));
+    const c = await ok('POST', '/api/tournaments', { name: 'Smoke', format: 'swiss', players, clock: { minutes: 5, increment: 3 }, settings: { rounds: 3 } });
+    assert(c.ok && /^[0-9a-f]{16}$/.test(c.doc.id), `δημιουργία: ${JSON.stringify(c).slice(0, 200)}`);
+    const id = c.doc.id;
+    const n = await ok('POST', `/api/tournaments/${id}`, { rev: 1, op: 'nextRound' });
+    assert(n.ok && n.doc.rev === 2 && n.doc.state.rounds.length === 1, 'ζευγάρια γύρου 1');
+    const again = await api('POST', `/api/tournaments/${id}`, { rev: 1, op: 'undoRound' });
+    assert(again.status === 409 && again.json?.error === 'REV', `ίδιο rev: ${again.status} ${again.text.slice(0, 100)}`);
+    for (const p of ['..%2Fsettings', '..%5Csettings', '%2E%2E%2F%2E%2E%2Fsettings']) {
+      for (const method of ['GET', 'POST', 'DELETE']) {
+        const r = await api(method, `/api/tournaments/${p}`, method === 'POST' ? { rev: 1, op: 'rename', name: 'x' } : undefined);
+        assert(r.status === 400 && r.json?.error === 'BAD_ID', `${method} ${p}: ${r.status}`);
+      }
+    }
+    const files = fs.readdirSync(home, { recursive: true }).map(String).filter((f) => path.basename(f).startsWith(id));
+    assert(files.length === 2 && files.every((f) => path.basename(path.dirname(f)) === 'tournaments'), `αρχεία: ${files.join(', ')}`);
+    const list = await ok('GET', '/api/tournaments');
+    assert(list.tournaments.length === 1 && list.tournaments[0].name === 'Smoke', 'λίστα');
+    await ok('DELETE', `/api/tournaments/${id}`);
+    assert((await ok('GET', '/api/tournaments')).tournaments.length === 0, 'η διαγραφή δεν έσβησε το τουρνουά');
+    return path.dirname(files[0]);
+  });
+
+  await check('Φωνή των κινήσεων: το αρχείο έχει όλες τις φράσεις', async () => {
+    const { clips } = await ok('GET', '/api/voice/moves.json');
+    const sound = await fetch(`${base}/api/voice/moves.ogg`);
+    const size = (await sound.arrayBuffer()).byteLength;
+    const end = Math.max(...Object.values(clips).map(([at, bytes]) => at + bytes));
+    assert(sound.headers.get('content-type') === 'audio/ogg' && size === end, `${size} bytes, οι φράσεις φτάνουν ως ${end}`);
+    assert((await api('GET', '/api/voice/README.md')).status === 404, 'δίνει και άλλα αρχεία');
+    return `${Object.keys(clips).length} φράσεις`;
+  });
+
   await check('Μηχανή (κίνηση σε 100 ms)', async () => {
     const e = await ok('GET', '/api/engines');
     if (!e.engines.length) return 'παραλείφθηκε: δεν υπάρχει μηχανή στον προσωρινό φάκελο';
@@ -373,7 +417,7 @@ async function stop() {
       fs.rmSync(home, { recursive: true, force: true });
       return;
     } catch {
-      await sleep(250); // τα αρχεία της βάσης κλείνουν λίγο μετά τον server
+      await sleep(250); // database files close shortly after the server exits
     }
   }
   console.log(`  (ο προσωρινός φάκελος δεν σβήστηκε: ${home})`);

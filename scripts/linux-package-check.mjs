@@ -1,13 +1,13 @@
-// Πλήρης έλεγχος του πακεταρισμένου Ruru Chess (.AppImage ή .deb) ενώ τρέχει σε πραγματικό Linux:
-// 1. Ο server τρέχει μέσα από το πακέτο με το ενσωματωμένο Node 24
-// 2. Βασικά API (/api/library, /api/otb/tournaments, /api/update, /api/fs/*, /api/book/scanpack)
-// 3. Ενσωματωμένο 7za + πραγματική εισαγωγή .zip PGN σε βάση SQLite + ανάγνωση παρτίδας
-// 4. Πραγματική λήψη Stockfish για Linux + ζωντανή ανάλυση UCI (multi-PV)
-// 5. Βιβλία με το κομμένο node_modules: PDF (pdfjs-dist) + EPUB→PDF (Electron IPC printHtmlToPdf)
-// 6. Τακτική & μαθήματα (ts-fsrs + SQLite tactics DB)
-// 7. Άνοιγμα 2ου εγγενούς Electron παραθύρου (Σκακιέρα)
-// 8. Διαδραστικός έλεγχος UI (Βιβλιοθήκη, Σκακιέρα με drag κίνηση, OTB, Bots, Βελτίωση, Βιβλία, Ρυθμίσεις) + screenshots
-// Χρήση: node scripts/linux-package-check.mjs <appRootSuffix|exactAppRoot> <φάκελος για screenshots>
+// Full check of packaged Ruru Chess (.AppImage or .deb) running on real Linux:
+// 1. Server runs from inside the package using the bundled Node 24
+// 2. Core APIs (/api/library, /api/otb/tournaments, /api/update, /api/fs/*, /api/book/scanpack)
+// 3. Bundled 7-Zip + real .zip PGN import into SQLite database + game read
+// 4. Real Linux Stockfish download + live UCI analysis (multi-PV)
+// 5. Books with trimmed node_modules: PDF (pdfjs-dist) + EPUB→PDF (Electron IPC printHtmlToPdf)
+// 6. Tactics & lessons (ts-fsrs + SQLite tactics DB)
+// 7. Open a 2nd native Electron window (Board)
+// 8. Interactive UI check (Library, Board with drag move, OTB, Bots, Training, Books, Settings) + screenshots
+// Usage: node scripts/linux-package-check.mjs <appRootSuffix|exactAppRoot> <screenshotsDir>
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,14 +46,14 @@ async function req(method, url, body, extraHeaders = {}, timeout = 20_000) {
   try {
     json = JSON.parse(text);
   } catch {
-    // όχι JSON
+    // not JSON
   }
   return { status: res.status, body: json, text, buf };
 }
 const get = (url, timeout = 15_000) => req('GET', url, undefined, {}, timeout);
 const post = (url, body, timeout = 30_000) => req('POST', url, body, {}, timeout);
 
-/** Ελάχιστο έγκυρο PDF 1 σελίδας με σκακιστική παρτίδα (για δοκιμή του pdfjs-dist μέσα στο πακέτο). */
+/** Minimal valid 1-page PDF with a chess game (for testing pdfjs-dist inside the package). */
 function makeMinimalChessPdf() {
   const lines = [
     { text: 'Chapter 1 - Open Games', size: 16 },
@@ -82,7 +82,7 @@ function makeMinimalChessPdf() {
   return Buffer.from(out, 'latin1');
 }
 
-/** Ελάχιστο έγκυρο EPUB χωρίς DRM (με zip) για δοκιμή του Electron IPC printHtmlToPdf. */
+/** Minimal valid DRM-free EPUB (zipped) for testing Electron IPC printHtmlToPdf. */
 function makeMinimalEpub(workDir) {
   const dir = path.join(workDir, 'epub-src');
   fs.mkdirSync(path.join(dir, 'META-INF'), { recursive: true });
@@ -119,14 +119,14 @@ function makeMinimalEpub(workDir) {
   return fs.readFileSync(out);
 }
 
-// 1. Ο server του πακέτου, με το ενσωματωμένο Node 24
+// 1. Packaged server with bundled Node 24
 let version = null;
 for (const deadline = Date.now() + 90_000; !version && Date.now() < deadline; ) {
   try {
     const r = await get('/api/version', 2000);
     if (r.status === 200 && r.body?.name === 'KnightBase') version = r.body;
   } catch {
-    // δεν άνοιξε ακόμη
+    // not open yet
   }
   if (!version) await sleep(1000);
 }
@@ -143,7 +143,7 @@ check(version.node === bundled && /^24\./.test(bundled), `Node ${version.node} (
 const cmd = execFileSync('ps', ['-o', 'args=', '-p', String(version.pid)], { encoding: 'utf8' }).trim();
 check([nodeBin, path.join(version.root, 'node', 'bin', 'node')].some((p) => cmd.startsWith(`${p} `)), 'ο server τρέχει από το node/bin/node του πακέτου', cmd);
 
-// 2. Βασικά API + φάκελοι Linux + ScanPack status
+// 2. Core APIs + Linux directories + ScanPack status
 const lib = await get('/api/library');
 check(lib.status === 200 && Array.isArray(lib.body?.databases), '/api/library', `${lib.status} ${lib.text.slice(0, 200)}`);
 const otb = await get('/api/otb/tournaments', 60_000);
@@ -167,12 +167,18 @@ if (upd.status === 200) {
   console.warn(`! /api/update: ${upd.status} (π.χ. όριο αιτημάτων του GitHub): ο έλεγχος του πακέτου ενημέρωσης παραλείπεται`);
 }
 
-// 3. Ενσωματωμένο 7za + πραγματική εισαγωγή .zip PGN σε βάση SQLite + ανάγνωση παρτίδας
+// Maia-2 inside the package: the owls play like people at once, with nothing to download
+const maia = await get('/api/maia2');
+check(maia.body?.installed === true && maia.body?.bundled === true, 'η Maia-2 είναι μέσα στο πακέτο', maia.text.slice(0, 180));
+const human = await post('/api/maia2/moves', { fen: 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2PP1N2/PP3PPP/RNBQ1RK1 b kq - 0 6', elo: 1500 });
+check(human.status === 200 && human.body?.moves?.length > 20, `η Maia-2 δίνει κινήσεις (${human.body?.moves?.length ?? 0})`, human.text.slice(0, 180));
+
+// 3. Bundled 7-Zip + real .zip PGN import into SQLite database + game read
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ruru-linux-check-'));
 let dbId = '';
 let stockfishOk = false;
 try {
-  const sevenZa = path.join(appRoot, 'node_modules', '7zip-bin', 'linux', arch, '7za');
+  const sevenZa = path.join(appRoot, 'vendor', '7zip', `linux-${arch}`, '7zzs');
   const pgn = [
     '[Event "Ruru Linux Test"]',
     '[Site "Ubuntu"]',
@@ -189,7 +195,7 @@ try {
   fs.writeFileSync(pgnPath, pgn);
   execFileSync('zip', ['-q', '-j', zipPath, pgnPath]);
   execFileSync(sevenZa, ['x', '-y', `-o${path.join(work, 'out')}`, zipPath], { stdio: 'ignore' });
-  check(fs.readFileSync(path.join(work, 'out', 'game.pgn'), 'utf8') === pgn, `το 7za του πακέτου αποσυμπιέζει zip (linux/${arch}/7za)`);
+  check(fs.readFileSync(path.join(work, 'out', 'game.pgn'), 'utf8') === pgn, `το 7-Zip του πακέτου αποσυμπιέζει zip (linux-${arch}/7zzs)`);
 
   const created = await post('/api/library/new', { name: 'Linux Test DB' });
   dbId = created.body?.entry?.id ?? '';
@@ -212,7 +218,7 @@ try {
     check(g.status === 200 && /Kasparov, Garry/.test(g.body?.pgn ?? '') && /Bb5/.test(g.body?.pgn ?? ''), 'ανάγνωση παρτίδας από SQLite', g.text.slice(0, 200));
   }
 
-  // 4. Πραγματική λήψη Stockfish (Linux) + ζωντανή ανάλυση UCI (multi-PV)
+  // 4. Real Stockfish download (Linux) + live UCI analysis (multi-PV)
   const sfStart = await post('/api/stockfish/install', {}, 30_000);
   check(sfStart.status === 200, 'εκκίνηση λήψης Stockfish για Linux', sfStart.text.slice(0, 180));
   let sf = null;
@@ -239,7 +245,7 @@ try {
     check(false, 'λήψη και έλεγχος Stockfish στο Linux', JSON.stringify(sf));
   }
 
-  // 5. Βιβλία με το κομμένο node_modules: PDF (pdfjs-dist) + EPUB→PDF (Electron IPC printHtmlToPdf)
+  // 5. Books with trimmed node_modules: PDF (pdfjs-dist) + EPUB→PDF (Electron IPC printHtmlToPdf)
   const pdfBuf = makeMinimalChessPdf();
   const pdfUp = await req('POST', '/api/book/upload?name=linux-test.pdf&title=LinuxBook', pdfBuf, { 'Content-Type': 'application/pdf' }, 30_000);
   const bookJobId = pdfUp.body?.job?.id;
@@ -267,7 +273,7 @@ try {
   const isPdf = epubRes.status === 200 && epubRes.buf.subarray(0, 5).toString('latin1') === '%PDF-';
   check(isPdf, `EPUB→PDF μέσω Electron IPC printHtmlToPdf (${epubRes.buf.length} bytes)`, `${epubRes.status} ${epubRes.text.slice(0, 160)}`);
 
-  // 6. Τακτική & μαθήματα (ts-fsrs + SQLite tactics DB)
+  // 6. Tactics & lessons (ts-fsrs + SQLite tactics DB)
   const eg = await get('/api/tactics/endgame-lessons');
   const egItems = eg.body?.items ?? eg.body?.lessons ?? [];
   check(eg.status === 200 && Array.isArray(egItems) && egItems.length > 0, `μαθήματα φινάλε (${egItems.length})`, eg.text.slice(0, 150));
@@ -279,7 +285,7 @@ try {
   const dash = await get('/api/tactics/dashboard');
   check(decks.status === 200 && rating.status === 200 && dash.status === 200, 'Τακτική (decks / rating / dashboard με ts-fsrs)');
 
-  // 7. 2ο Electron παράθυρο (Σκακιέρα)
+  // 7. 2nd Electron window (Board)
   fs.mkdirSync(shots, { recursive: true });
   await req('PUT', '/api/settings/ui', { guideSeen: true });
   if (dbId) {
@@ -291,15 +297,14 @@ try {
     await sleep(2000);
   }
 
-  // 8. Διαδραστικός έλεγχος UI σε headless Chrome
+  // 8. Interactive UI check in headless Chrome
   let browser;
   try {
     browser = await chromium.launch({ channel: 'chrome' });
   } catch {
     const { findChromium } = await import('../src/server/desktop.ts');
-    const exe = findChromium();
-    if (!exe) throw new Error('Δεν βρέθηκε Chrome / Chromium για το screenshot');
-    browser = await chromium.launch({ executablePath: exe });
+    // (without either, the Chromium of Playwright, which the workflow downloads on arm64)
+    browser = await chromium.launch({ executablePath: findChromium() ?? undefined });
   }
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -321,7 +326,7 @@ try {
     await page.locator('.tab').first().waitFor({ timeout: 20_000 });
     for (const t of [
       { label: /Improve|Βελτίωση/, shot: null },
-      { label: /Play bots|Παίξε με bots/, shot: null },
+      { label: /^(Play|Παίξε)$/, card: 'bots', shot: null },
       { label: /Books|Βιβλία/, shot: `ruru-books-linux-${arch}.png` },
       { label: /OTB Tournaments|OTB Τουρνουά/, shot: `ruru-otb-linux-${arch}.png` },
     ]) {
@@ -329,6 +334,15 @@ try {
       if ((await btn.count()) > 0) {
         await btn.click();
         await page.waitForTimeout(1000);
+        if (t.card) {
+          // "Play" opens on its cards
+          const shown = await page
+            .locator(`section.window.active .imp-card.is-${t.card}`)
+            .click({ timeout: 10_000 })
+            .then(() => page.locator(`section.window.active [data-guide="${t.card}"]`).waitFor({ timeout: 10_000 }))
+            .then(() => true, () => false);
+          check(shown, `κάρτα ${t.card} στην καρτέλα ${t.label}`);
+        }
         if (t.shot) await page.screenshot({ path: path.join(shots, t.shot) });
         check(true, `άνοιγμα καρτέλας ${t.label}`);
       } else {

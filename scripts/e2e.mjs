@@ -1,28 +1,29 @@
-// Έλεγχοι των οθονών (e2e) πριν από κάθε έκδοση: `npm run e2e` (πρώτα `vite build`, μετά αυτό).
-// Όπως το smoke.mjs: δικός του server σε ελεύθερη θύρα με προσωρινό «σπίτι» (USERPROFILE / APPDATA /
-// LOCALAPPDATA στα Windows, HOME / XDG_DATA_HOME / XDG_CONFIG_HOME σε Linux / macOS), άρα δεν αγγίζει τον
-// server του χρήστη (4747), τις βάσεις ή τις ρυθμίσεις του.
-// Το UI (dist/web) ανοίγει χωρίς παράθυρο, μέσω του playwright-core, σε εγκατεστημένο browser (καμία λήψη):
-// Microsoft Edge, αλλιώς Google Chrome, αλλιώς ό,τι βρίσκει το findChromium (Chromium σε Linux, κ.λπ.).
-// Όλα σε καρτέλες, χωρίς οδηγό και χωρίς κίνηση κομματιών· καμία τυφλή αναμονή:
-// κάθε βήμα περιμένει μια συνθήκη (στοιχείο, FEN της σκακιέρας, απάντηση του server).
-// Στο τέλος σταματά τον server και σβήνει τον προσωρινό φάκελο.
+// UI end-to-end checks before each release: `npm run e2e` (run `vite build` first, then this).
+// Like smoke.mjs: dedicated server on a free port with a temporary home directory (USERPROFILE / APPDATA /
+// LOCALAPPDATA on Windows, HOME / XDG_DATA_HOME / XDG_CONFIG_HOME on Linux / macOS), so it never touches the
+// user's server (4747), databases, or settings.
+// The UI (dist/web) launches headless via playwright-core using an installed browser (no download):
+// Microsoft Edge, otherwise Google Chrome, otherwise whatever findChromium finds (Chromium on Linux, etc.).
+// Everything in tabs, with no onboarding wizard and no piece animations; no blind sleeps:
+// each step waits for a condition (element, board FEN, server response).
+// At the end, stops the server and deletes the temporary directory.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { parseOtbCatalog } from '../src/core/otb.ts';
+import { fakeEngine, voiceArgs, voiceChecks } from './e2e-voice.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'knightbase-e2e-'));
 const docs = path.join(home, 'Documents');
 fs.mkdirSync(docs, { recursive: true });
+const scanPack = path.join(home, 'scanpack');
 
 const DB_NAME = 'Δοκιμή e2e';
-const PREP_FIXTURE_AT = Date.UTC(2026, 11, 17, 15, 42);
 const PGN = `[Event "Smoke"]
 [Site "Moscow"]
 [Date "1985.10.15"]
@@ -67,6 +68,7 @@ const PGN = `[Event "Smoke"]
 `;
 
 const FEN = {
+  pasted: 'rnbqkbnr/1ppp1ppp/p7/1B2p3/4P3/8/PPPP1PPP/RNBQK1NR w KQkq - 0 3',
   start: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
   e4e5: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
   nf3: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
@@ -80,7 +82,7 @@ const FEN = {
 };
 
 const results = [];
-/** σφάλματα της σελίδας (κονσόλα, εξαιρέσεις, απαντήσεις 5xx) και του server, για τον τελευταίο έλεγχο */
+/** page errors (console, exceptions, 5xx responses) and server errors, checked at the end */
 const errors = [];
 let base = '';
 let server = null;
@@ -88,7 +90,6 @@ let serverLog = '';
 let serverErr = '';
 let browser = null;
 let page = null;
-let prepFixtureHandler = null;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -124,6 +125,8 @@ function assert(cond, message) {
 }
 
 async function check(name, fn) {
+  // while working on one part: E2E_ONLY='Εισαγωγή|Φωνή' runs only the checks with these words in their name
+  if (process.env.E2E_ONLY && !new RegExp(process.env.E2E_ONLY).test(name)) return;
   const t = Date.now();
   try {
     const note = await fn();
@@ -139,7 +142,7 @@ async function check(name, fn) {
   }
 }
 
-/** Περιμένει να τελειώσουν όλες οι εργασίες (εισαγωγή, ευρετήριο) της βάσης. */
+/** Waits for all database jobs (import, indexing) to finish. */
 async function waitJobs(dbId, timeoutMs = 30_000) {
   const until = Date.now() + timeoutMs;
   for (;;) {
@@ -163,9 +166,12 @@ async function startServer() {
     HOME: home,
     APPDATA: path.join(home, 'AppData', 'Roaming'),
     LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
-    // Linux: τοπικά δεδομένα και user-dirs.dirs μόνο μέσα στο προσωρινό «σπίτι» (στα Windows / macOS αγνοούνται)
+    // Linux: local data and user-dirs.dirs scoped to the temporary home directory (ignored on Windows / macOS)
     XDG_DATA_HOME: path.join(home, '.local', 'share'),
     XDG_CONFIG_HOME: path.join(home, '.config'),
+    // no Scan Pack, until a check puts a small one here
+    KNIGHTBASE_CDN_DIR: path.join(scanPack, 'cdn'),
+    KNIGHTBASE_PPOCR_DIR: path.join(scanPack, 'ppocr'),
   };
   server = spawn(process.execPath, [path.join(root, 'src', 'server', 'main.ts')], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   server.stdout.on('data', (d) => (serverLog += d));
@@ -185,13 +191,14 @@ async function startServer() {
   }
 }
 
-/** Browser χωρίς παράθυρο, χωρίς λήψη: Edge, αλλιώς Chrome, αλλιώς ο browser τύπου Chromium του συστήματος (desktop.ts). */
+/** Headless browser without downloading: Edge, otherwise Chrome, otherwise system Chromium-based browser (desktop.ts). */
 async function launchBrowser() {
   const tried = [];
   const first = (e) => e.message.split('\n')[0];
+  const args = voiceArgs(home);
   for (const [channel, name] of [['msedge', 'Microsoft Edge'], ['chrome', 'Google Chrome']]) {
     try {
-      return { browser: await chromium.launch({ channel }), name };
+      return { browser: await chromium.launch({ channel, args }), name };
     } catch (e) {
       tried.push(`${name} (channel ${channel}): ${first(e)}`);
     }
@@ -200,7 +207,7 @@ async function launchBrowser() {
   const exe = findChromium();
   if (exe) {
     try {
-      return { browser: await chromium.launch({ executablePath: exe }), name: exe };
+      return { browser: await chromium.launch({ executablePath: exe, args }), name: exe };
     } catch (e) {
       tried.push(`${exe}: ${first(e)}`);
     }
@@ -209,14 +216,14 @@ async function launchBrowser() {
 }
 
 // ---------------------------------------------------------------------------
-// βοηθητικά για τη σελίδα
+// page helpers
 
-/** το ενεργό παράθυρο (οι άλλες καρτέλες μένουν στο DOM, κρυφές) */
+/** the active window (other tabs remain hidden in the DOM) */
 const win = () => page.locator('section.window.active');
 const board = () => win().locator('svg.board');
 const tabClose = () => page.locator('.tab.active .tab-close');
 
-/** η σκακιέρα του ενεργού παραθύρου δείχνει αυτή τη θέση (το aria-label της έχει το FEN) */
+/** the active window's board displays this position (its aria-label holds the FEN) */
 async function waitFen(fen) {
   try {
     await win().locator(`svg.board[aria-label="Σκακιέρα: ${fen}"]`).waitFor();
@@ -225,10 +232,10 @@ async function waitFen(fen) {
   }
 }
 
-/** οι Λευκοί των γραμμών της λίστας παρτίδων στο ενεργό παράθυρο */
+/** the White players in the game list rows of the active window */
 const listWhites = () => page.evaluate(() => [...document.querySelectorAll('section.window.active .gl-row')].map((r) => r.children[1]?.textContent ?? ''));
 
-/** η λίστα δείχνει αυτούς τους Λευκούς (με αυτή τη σειρά ή, με `anyOrder`, σε οποιαδήποτε) */
+/** the list displays these White players (in this order, or any order when `anyOrder` is set) */
 async function waitWhites(want, anyOrder = false) {
   const norm = (a) => JSON.stringify(anyOrder ? [...a].sort() : a);
   try {
@@ -244,7 +251,7 @@ async function waitWhites(want, anyOrder = false) {
   }
 }
 
-/** σύρσιμο κομματιού (λευκά κάτω· viewBox 0 0 8 8) */
+/** drag a piece (White at the bottom; viewBox 0 0 8 8) */
 async function drag(from, to) {
   const box = await board().boundingBox();
   const at = (sq) => ({ x: box.x + ('abcdefgh'.indexOf(sq[0]) + 0.5) * (box.width / 8), y: box.y + (8.5 - Number(sq[1])) * (box.height / 8) });
@@ -256,19 +263,19 @@ async function drag(from, to) {
   await page.mouse.up();
 }
 
-/** κίνηση με δύο κλικ: κομμάτι και προορισμός */
+/** two-click move: piece and destination square */
 async function clickMove(from, to) {
   const box = await board().boundingBox();
   for (const sq of [from, to]) await page.mouse.click(box.x + ('abcdefgh'.indexOf(sq[0]) + 0.5) * (box.width / 8), box.y + (8.5 - Number(sq[1])) * (box.height / 8));
 }
 
-/** τα πλήκτρα πάνε στο window (όχι σε κρυφή λίστα που κράτησε την εστίαση) */
+/** send keystrokes to window (not to a hidden list that retained focus) */
 async function keys(...list) {
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   for (const k of list) await page.keyboard.press(k);
 }
 
-/** η καρτέλα της παρτίδας δείχνει (ή όχι) «• » για αλλαγές που δεν αποθηκεύτηκαν */
+/** whether the game tab shows "• " for unsaved changes */
 async function waitDirty(dirty) {
   await page.waitForFunction((d) => (document.querySelector('.tab.active .tab-title')?.textContent ?? '').startsWith('• ') === d, dirty);
 }
@@ -280,8 +287,11 @@ const isGamePut = (dbId, gid) => (r) => r.request().method() === 'PUT' && r.url(
 async function main() {
   console.log(`KnightBase e2e (προσωρινός φάκελος ${home})`);
   if (!fs.existsSync(path.join(root, 'dist', 'web', 'index.html'))) throw new Error('λείπει το dist/web: τρέξε πρώτα `npx vite build` (το `npm run e2e` το κάνει μόνο του)');
+  // its own small engine from the start, so that no installed one is looked for
+  fs.mkdirSync(path.join(docs, 'Ruru', '.knightbase'), { recursive: true });
+  fs.writeFileSync(path.join(docs, 'Ruru', '.knightbase', 'settings.json'), JSON.stringify({ engines: [fakeEngine(home)], defaultEngine: 'fake' }));
   const version = await startServer();
-  // καρτέλες αντί για παράθυρα, χωρίς οδηγό / «Καλώς ήρθες», χωρίς κίνηση κομματιών και χωρίς Lichess
+  // tabs instead of windows, no onboarding wizard / "Welcome", no piece animations, and no Lichess
   await ok('PUT', '/api/settings', {
     language: 'el',
     animationMs: 0,
@@ -293,16 +303,16 @@ async function main() {
   const launched = await launchBrowser();
   browser = launched.browser;
   console.log(`  server ${version.version} στη ${base} · ${launched.name} ${browser.version()}`);
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, permissions: ['microphone'] });
   page = await context.newPage();
   page.setDefaultTimeout(5000);
-  // τα «Failed to load resource» της κονσόλας τα πιάνει, με τη διεύθυνση, ο έλεγχος των απαντήσεων
+  // console "Failed to load resource" messages are caught with their URL by the response checker
   page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && errors.push(`κονσόλα: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`σελίδα: ${e.message}`));
-  // εξαίρεση: 410 στις γραμμές λίστας που έληξε με μια αποθήκευση (η λίστα παίρνει νέο κλειδί και ξαναγεμίζει)
+  // exceptions: 410 on list rows invalidated by a save (the list gets a new key and reloads), 499 on a search the page itself cancelled
   page.on('response', (r) => {
     const url = r.url().replace(base, '');
-    if (r.status() >= 400 && !(r.status() === 400 && url === '/api/library/lichess-study') && !(r.status() === 410 && /^\/api\/db\/[^/]+\/rows\?/.test(url))) errors.push(`${r.status()} ${r.request().method()} ${url}`);
+    if (r.status() >= 400 && r.status() !== 499 && !(r.status() === 410 && /^\/api\/db\/[^/]+\/rows\?/.test(url))) errors.push(`${r.status()} ${r.request().method()} ${url}`);
   });
 
   const pgnFile = path.join(docs, `${DB_NAME}.pgn`);
@@ -325,104 +335,8 @@ async function main() {
     const v = await ok('POST', `/api/db/${dbId}/view`, {});
     const rows = await ok('GET', `/api/db/${dbId}/rows?key=${encodeURIComponent(v.key)}&offset=0&limit=10`);
     gid = rows.rows.find((r) => r.white === 'Kasparov, Garry').id;
-  });
-
-  await check('Private 4.2 release notes match the installed version', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    await p.route('**/api/settings', route => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, guide: { off: true } } } }) : route.continue());
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-notes"]').click();
-      await p.locator('.rn-versions').getByRole('tab', { name: 'v4.2.0', exact: true }).waitFor();
-      assert(await p.locator('.rn-versions').getByRole('tab', { name: 'v4.2.0', exact: true }).getAttribute('aria-selected') === 'true', 'installed version not selected');
-      await p.getByRole('heading', { name: 'Ruru Chess 4.2: privater Integrationsstand (Vorschau)' }).waitFor();
-      await p.getByText('Privater Integrationsstand; die Paketversion ist 4.2.0.').waitFor();
-      await p.getByText(/Die 4.2-Änderungen an OCR, Buchparser/).waitFor();
-      assert((await ok('GET', '/api/version')).version === '4.2.0-private', 'package version changed');
-    } finally { await isolated.close(); await page.bringToFront(); }
-  });
-
-  await check('Lichess study: invalid link is rejected and the Greek dialog remains usable', async () => {
-    await win().getByRole('button', { name: 'Μελέτη Lichess' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Μελέτη Lichess' });
-    await dialog.locator('input').fill('https://example.com/study/ABCD1234');
-    await dialog.getByRole('button', { name: 'Εισαγωγή' }).click();
-    await dialog.getByText('Δεν είναι link μελέτης Lichess.').waitFor();
-    await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-  });
-
-  await check('Coordinate trainer: opens without puzzle packs and accepts a board answer', async () => {
-    await page.locator('[data-guide="tab-tactics"]').click();
-    await page.locator('.imp-modes > .imp-vr').waitFor();
-    await page.locator('[data-guide="nav-coords"]').click();
-    await page.locator('.coords-page').getByRole('button', { name: 'Ξεκίνα' }).click();
-    const target = await page.locator('.coords-target').innerText();
-    assert(/^[a-h][1-8]$/.test(target), `invalid target: ${target}`);
-    const board = page.locator('.coords-page .tx-board svg').first();
-    const box = await board.boundingBox();
-    assert(box && box.width > 0, 'board missing');
-    await page.mouse.click(box.x + ('abcdefgh'.indexOf(target[0]) + 0.5) * box.width / 8, box.y + (8.5 - Number(target[1])) * box.height / 8);
-    await page.waitForFunction((previous) => document.querySelector('.coords-target')?.textContent?.trim() !== previous, target);
-    await page.locator('.coords-page').getByRole('button', { name: 'Τέλος' }).waitFor();
-    await page.locator('[data-guide="tab-library"]').click();
-  });
-
-  await check('Openings: train a repertoire and retain the strategy lessons', async () => {
-    await page.locator('[data-guide="tab-tactics"]').click();
-    await page.locator('[data-guide="nav-openings"]').click();
-    const card = page.locator('.op-rep-card').filter({ hasText: DB_NAME });
-    await card.getByRole('button', { name: 'Προπόνηση Λευκά' }).click();
-    const modes = page.locator('.trainer-modes');
-    const branches = modes.getByRole('button', { name: /Βαριάντες/ });
-    await branches.waitFor();
-    assert(await branches.getAttribute('aria-pressed') === 'true', 'branches should be the initial mode');
-    await modes.getByRole('button', { name: /Τυχαία/ }).click();
-    await modes.getByRole('button', { name: /Επανάληψη/ }).click();
-    await branches.click();
-    await page.locator('.trainer-actions').getByRole('button', { name: 'Υπόδειξη', exact: true }).waitFor({ state: 'visible' });
-    await page.waitForFunction(() => !document.querySelector('.trainer-actions button')?.disabled);
-    const b = await page.locator('[data-guide="page-openings"] svg.board').boundingBox();
-    for (const sq of ['e2', 'e4']) await page.mouse.click(b.x + ('abcdefgh'.indexOf(sq[0]) + 0.5) * b.width / 8, b.y + (8.5 - Number(sq[1])) * b.height / 8);
-    await page.locator('.trainer-line').getByText(/e4/).waitFor();
-    const strategySaved = page.waitForResponse((response) =>
-      response.url().endsWith('/api/settings/ui') && response.request().method() === 'PUT' &&
-      response.request().postDataJSON().improvePage === 'strategy');
-    await page.locator('[data-guide="nav-strategy"]').click();
-    await page.locator('[data-guide="page-strategy"] .sl').waitFor();
-    assert((await strategySaved).ok(), 'strategy preference was not saved');
-    await page.locator('[data-guide="tab-library"]').click();
-  });
-
-  await check('German opening trainer translates move feedback and reset confirmation', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, guide: { off: true } } } }) : route.continue());
-    await p.route('**/api/training/stats**', (route) => route.fulfill({ json: route.request().method() === 'GET' ? { stats: {} } : { ok: true } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.locator('[data-guide="nav-openings"]').click();
-      await p.locator('.op-rep-card').filter({ hasText: DB_NAME }).getByRole('button', { name: 'Weiß trainieren' }).click();
-      await p.waitForFunction(() => !document.querySelector('.trainer-actions button')?.disabled);
-      let resetMessage = '';
-      p.once('dialog', (dialog) => { resetMessage = dialog.message(); void dialog.dismiss(); });
-      await p.locator('.trainer-actions button[title="Fortschritt zurücksetzen"]').click();
-      assert(resetMessage === 'Den Fortschritt für Weiß in dieser Datenbank zurücksetzen?', 'reset confirmation was not translated');
-      const board = p.locator('[data-guide="page-openings"] svg.board').first();
-      const play = async (from, to) => {
-        const box = await board.boundingBox(); assert(box, 'opening board missing');
-        for (const sq of [from, to]) await p.mouse.click(box.x + ('abcdefgh'.indexOf(sq[0]) + 0.5) * box.width / 8, box.y + (8.5 - Number(sq[1])) * box.height / 8);
-      };
-      await play('g1', 'f3');
-      await p.locator('.trainer-msg').getByText('Nf3: nicht im Repertoire · nochmal versuchen').waitFor();
-      await play('g1', 'f3');
-      await p.locator('.trainer-msg').getByText(/Nf3: nicht im Repertoire · spiele (e4|d4) \(Pfeil\)/).waitFor();
-      await play('e2', 'e4');
-      await p.locator('.trainer-msg').getByText(/Richtig \(mit Hilfe\) · ebenfalls gespielt: d4/).waitFor();
-    } finally { await isolated.close(); }
+    const heights = await win().locator('.db-card').evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().height)));
+    assert(heights.length > 1 && new Set(heights).size === 1, `οι κάρτες των βάσεων δεν έχουν το ίδιο ύψος: ${heights.join(', ')}`);
   });
 
   await check('Άνοιγμα βάσης: λίστα, ελληνικά ονόματα, ταξινόμηση', async () => {
@@ -436,125 +350,6 @@ async function main() {
     await waitWhites(['Μπανίκας, Χρήστος', 'Kasparov, Garry', 'Karpov, Anatoly', 'Anand, Viswanathan']);
   });
 
-  await check('Name editor: rename a player in a temporary database and restore it', async () => {
-    await win().getByRole('button', { name: 'Ονόματα', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: /Επεξεργασία ονομάτων/ });
-    await dialog.getByRole('option', { name: /Karpov, Anatoly/ }).click();
-    await dialog.getByRole('combobox', { name: 'Νέο όνομα' }).fill('Karpov, Test');
-    const saved = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/names/rename'));
-    await dialog.getByRole('button', { name: 'Μετονομασία' }).click();
-    assert((await saved).status() === 200, 'rename failed');
-    await dialog.getByText('Karpov, Test', { exact: true }).first().waitFor();
-    await ok('POST', `/api/db/${dbId}/names/rename`, { kind: 'players', from: 'Karpov, Test', to: 'Karpov, Anatoly' });
-    await dialog.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-  });
-
-  await check('Context name editor keeps the correct player, event, site and year', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const fixtureName = 'Context names fixture';
-    const fixtureFile = path.join(docs, `${fixtureName}.pgn`);
-    const one = (event, site, white, black) => `[Event "${event}"]\n[Site "${site}"]\n[Date "2020.01.01"]\n[White "${white}"]\n[Black "${black}"]\n[Result "*"]\n\n1. e4 e5 *\n`;
-    fs.writeFileSync(fixtureFile, [one('Shared', 'Alpha', 'Alice, Test', 'Bob, Test'), one('Shared', 'Beta', 'Alice, Test', 'Carol, Test'), one('Other', 'Alpha', 'Dan, Test', 'Bob, Test')].join('\n'));
-    const fixtureId = (await ok('POST', '/api/library/open', { path: fixtureFile })).opened[0].entry.id;
-    await waitJobs(fixtureId);
-    let writes = 0;
-    let hidePlayerOnce = false, hideTournamentResponses = 0, exactTournamentRequests = 0;
-    for (const kind of ['players', 'tournaments']) {
-      await p.route((url) => url.pathname === `/api/db/${fixtureId}/${kind}`, async (route) => {
-        const response = await route.fetch();
-        const rows = await response.json();
-        const unfiltered = !new URL(route.request().url()).searchParams.get('prefix');
-        if (unfiltered && kind === 'players' && hidePlayerOnce) {
-          hidePlayerOnce = false;
-          return route.fulfill({ response, json: rows.filter((row) => row.name !== 'Renamed, Alice') });
-        }
-        if (kind === 'tournaments' && hideTournamentResponses > 0 && (unfiltered || new URL(route.request().url()).searchParams.get('prefix') === 'Rebranded')) {
-          hideTournamentResponses--;
-          return route.fulfill({ response, json: rows.filter((row) => !(row.event === 'Rebranded' && row.site === 'Alpha' && row.year === 2020)) });
-        }
-        return route.fulfill({ response, json: rows });
-      });
-    }
-    p.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith(`/api/db/${fixtureId}/names/rename`)) writes++;
-      if (request.method() === 'GET' && new URL(request.url()).pathname === `/api/db/${fixtureId}/tournament`) exactTournamentRequests++;
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'el', ui: { ...settings.ui, windows: 'tabs', guide: { off: true } } } }) : route.continue());
-    try {
-      await p.goto(base + '/');
-      await p.locator('.db-card').filter({ hasText: fixtureName }).dblclick();
-      const active = p.locator('section.window.active');
-      await active.getByRole('button', { name: 'Παίκτες', exact: true }).click();
-      await active.getByPlaceholder('Επώνυμο παίκτη…').fill('Alice');
-      await active.locator('.simple-list .sl-row').filter({ hasText: 'Alice, Test' }).click();
-      await active.locator('.dossier').getByRole('button', { name: 'Μετονομασία…' }).click();
-      const editor = p.getByRole('dialog', { name: /Επεξεργασία ονομάτων/ });
-      await editor.locator('.ne-cur-name').getByText('Alice, Test', { exact: true }).waitFor();
-      await editor.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      assert(writes === 0, 'cancelled player rename wrote to the database');
-      await active.locator('.dossier').getByRole('button', { name: 'Μετονομασία…' }).click();
-      await editor.getByRole('combobox', { name: 'Νέο όνομα' }).fill('Bob, Test');
-      await editor.getByRole('alert').getByText(/υπάρχει ήδη σε αυτή τη βάση/).waitFor();
-      assert(writes === 0, 'merge warning wrote to the database');
-      await editor.getByRole('combobox', { name: 'Νέο όνομα' }).fill('Renamed, Alice');
-      hidePlayerOnce = true;
-      let saved = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/api/db/${fixtureId}/names/rename`));
-      await editor.getByRole('button', { name: 'Μετονομασία', exact: true }).click();
-      assert((await saved).ok(), 'context player rename failed');
-      await editor.locator('.ne-cur-name').getByText('Renamed, Alice', { exact: true }).waitFor();
-      await editor.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      await active.locator('.dossier h2').getByText('Renamed, Alice', { exact: true }).waitFor();
-      await p.waitForFunction(() => document.querySelector('input[placeholder="Επώνυμο παίκτη…"]')?.value === 'Renamed, Alice');
-      assert(!hidePlayerOnce, 'truncated player list was not exercised');
-      await active.getByRole('button', { name: 'Τουρνουά', exact: true }).click();
-      await active.getByPlaceholder('Όνομα τουρνουά…').fill('Shared');
-      await active.locator('.simple-list .sl-row').filter({ hasText: 'Shared' }).filter({ hasText: 'Alpha' }).click();
-      const table = active.locator('.crosstable-wrap');
-      await table.getByRole('button', { name: 'Μετονομασία τουρνουά…' }).click();
-      await editor.locator('.ne-cur-name').getByText('Shared', { exact: true }).waitFor();
-      await editor.getByRole('combobox', { name: 'Νέο όνομα' }).fill('Rebranded');
-      hideTournamentResponses = 2;
-      saved = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/api/db/${fixtureId}/names/rename`));
-      await editor.getByRole('button', { name: 'Μετονομασία', exact: true }).click();
-      assert((await saved).ok(), 'context event rename failed');
-      await editor.locator('.ne-cur-name').getByText('Rebranded', { exact: true }).waitFor();
-      await editor.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      await table.getByRole('heading', { name: /Rebranded.*Alpha.*2020/ }).waitFor();
-      assert(hideTournamentResponses === 0 && exactTournamentRequests === 1 && await active.getByPlaceholder('Όνομα τουρνουά…').inputValue() === 'Rebranded', 'truncated tournament list was not recovered through exact lookup');
-      await table.getByRole('button', { name: 'Μετονομασία τόπου…' }).click();
-      await editor.locator('.ne-cur-name').getByText('Alpha', { exact: true }).waitFor();
-      await editor.getByRole('combobox', { name: 'Νέο όνομα' }).fill('Gamma');
-      saved = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/api/db/${fixtureId}/names/rename`));
-      await editor.getByRole('button', { name: 'Μετονομασία', exact: true }).click();
-      assert((await saved).ok(), 'context site rename failed');
-      await editor.locator('.ne-cur-name').getByText('Gamma', { exact: true }).waitFor();
-      await editor.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      await table.getByRole('heading', { name: /Rebranded.*Gamma.*2020/ }).waitFor();
-      const rows = await ok('GET', `/api/db/${fixtureId}/tournaments?prefix=&limit=500`);
-      assert(rows.some((row) => row.event === 'Rebranded' && row.site === 'Beta' && row.year === 2020), 'other site was lost or changed');
-      assert(rows.some((row) => row.event === 'Other' && row.site === 'Gamma' && row.year === 2020), 'site rename did not update its other event');
-      await table.getByRole('button', { name: 'Μετονομασία τόπου…' }).click();
-      await editor.getByRole('combobox', { name: 'Νέο όνομα' }).fill('Beta');
-      await editor.getByRole('alert').getByText(/υπάρχει ήδη σε αυτή τη βάση/).waitFor();
-      const merged = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith(`/api/db/${fixtureId}/names/rename`));
-      await editor.getByRole('button', { name: 'Συγχώνευση', exact: true }).click();
-      assert((await (await merged).json()).merged === true, 'site merge was not reported');
-      await editor.locator('.ne-cur-name').getByText('Beta', { exact: true }).waitFor();
-      await editor.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      await table.getByRole('heading', { name: /Rebranded.*Beta.*2020/ }).waitFor();
-      const mergedRows = await ok('GET', `/api/db/${fixtureId}/tournaments?prefix=&limit=500`);
-      assert(mergedRows.some((row) => row.event === 'Rebranded' && row.site === 'Beta' && row.year === 2020 && row.games === 2), 'merged tournament did not retain both games');
-      assert(mergedRows.some((row) => row.event === 'Other' && row.site === 'Beta' && row.year === 2020), 'merged site lost its other event');
-      const exactQuery = new URLSearchParams({ event: 'Rebranded', site: 'Beta', year: '2020' });
-      const exact = await ok('GET', `/api/db/${fixtureId}/tournament?${exactQuery}`);
-      assert(exact.tournament?.games === 2, 'exact lookup did not return the merged tournament');
-      exactQuery.set('year', '2021');
-      assert((await ok('GET', `/api/db/${fixtureId}/tournament?${exactQuery}`)).tournament === null, 'exact lookup matched the wrong year');
-    } finally { await isolated.close(); await ok('POST', `/api/library/${fixtureId}/remove`, { deleteFiles: true }).catch(() => {}); }
-  });
-
   await check('Άνοιγμα παρτίδας: σημειογραφία, βελάκια, επιλογή βαριάντας', async () => {
     await openGame();
     const notation = win().locator('.notation');
@@ -563,7 +358,7 @@ async function main() {
     await notation.locator('.nag', { hasText: '!' }).waitFor();
     await keys('ArrowRight', 'ArrowRight');
     await waitFen(FEN.e4e5);
-    // → σε διακλάδωση: παράθυρο επιλογής, ↓ στη βαριάντα, Enter
+    // → at a branch: selection popup, ↓ to the variation, Enter
     await keys('ArrowRight');
     await win().getByRole('listbox', { name: 'Επιλογή βαριάντας' }).waitFor();
     await keys('ArrowDown', 'Enter');
@@ -571,7 +366,7 @@ async function main() {
     await notation.locator('.move.current', { hasText: '2.f4' }).waitFor();
     await keys('ArrowRight');
     await waitFen(FEN.exf4);
-    // ↑ / ↓: οπτική πλοήγηση ακριβώς στην από πάνω / από κάτω κίνηση της σημειογραφίας (Home / End για αρχή / τέλος)
+    // ↑ / ↓: visual navigation to the move directly above / below in the notation (Home / End for start / end)
     await keys('ArrowUp');
     await waitFen(FEN.nf3);
     await keys('ArrowUp');
@@ -592,181 +387,6 @@ async function main() {
     await waitFen(FEN.end);
   });
 
-  await check('Moves below board: normal and PDF-stacked layouts preserve the game', async () => {
-    const view = () => win().locator('.bw-ptabs').getByRole('button', { name: 'Προβολή', exact: true });
-    const toggle = win().locator('.bw-ptabs button[title="Κινήσεις κάτω από τη σκακιέρα"]');
-    await toggle.click();
-    await win().locator('.bw-below-notes .notation').waitFor();
-    await toggle.click();
-    await win().locator('.layout-full .notation').waitFor();
-    await view().click();
-    await page.locator('.menu-label', { hasText: 'Κινήσεις κάτω από τη σκακιέρα' }).click();
-    await win().locator('.layout-below .bw-below-notes .notation').waitFor();
-    const board1 = await win().locator('.bw-board').boundingBox();
-    const notes1 = await win().locator('.bw-below-notes').boundingBox();
-    assert(board1 && notes1 && notes1.y >= board1.y + board1.height - 2, 'moves are not below board');
-    assert((await ok('GET', '/api/settings')).ui.boardLayout.mode === 'below', 'layout mode not persisted');
-    await win().getByRole('button', { name: 'Βιβλίο PDF δίπλα στη σκακιέρα (ψηφιακό ή σκαναρισμένο)' }).click();
-    await win().locator('.board-window.pdf-stack .bw-stack-board svg.board').waitFor();
-    const objects = [
-      '<< /Type /Catalog /Pages 2 0 R >>',
-      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
-      '<< /Length 44 >>\nstream\nBT /F1 16 Tf 30 350 Td (1. e4 e5) Tj ET\nendstream',
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    ];
-    let pdf = '%PDF-1.4\n'; const offsets = [0];
-    objects.forEach((v, i) => { offsets.push(Buffer.byteLength(pdf)); pdf += `${i + 1} 0 obj\n${v}\nendobj\n`; });
-    const xref = Buffer.byteLength(pdf);
-    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-    for (const n of offsets.slice(1)) pdf += `${String(n).padStart(10, '0')} 00000 n \n`;
-    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-    await win().locator('.pdf-panel input[type=file]').setInputFiles(process.env.RURU_LAYOUT_TEST_PDF || { name: 'layout-test.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
-    await win().locator('.pdf-panel canvas').waitFor();
-    await page.waitForFunction(() => { const c = document.querySelector('section.window.active .pdf-panel canvas'); return c && c.width > 0 && c.height > 0; });
-    const pdfBox = await win().locator('.bw-pdf').boundingBox();
-    const board2 = await win().locator('.bw-stack-board svg.board').boundingBox();
-    const notes2 = await win().locator('.bw-panes .notation').boundingBox();
-    assert(pdfBox && board2 && notes2 && pdfBox.x < board2.x && notes2.y > board2.y, 'PDF, board and moves not arranged as expected');
-    const splitter = await win().locator('.bw-pdf-stack > .splitter.horizontal').boundingBox();
-    assert(splitter, 'board-height splitter missing');
-    await page.mouse.move(splitter.x + splitter.width / 2, splitter.y + splitter.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(splitter.x + splitter.width / 2, splitter.y + splitter.height / 2 + 55, { steps: 4 });
-    const layoutSaved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/api/settings/ui'));
-    await page.mouse.up();
-    await layoutSaved;
-    await page.waitForFunction((initial) => document.querySelector('section.window.active .bw-stack-board svg.board')?.getBoundingClientRect().width > initial + 15, board2.width);
-    assert(Number((await ok('GET', '/api/settings')).ui.boardLayout.boardH) > 0, 'board height not persisted');
-    for (const size of [{ width: 1100, height: 780 }, { width: 850, height: 720 }]) {
-      await page.setViewportSize(size);
-      await win().locator('.bw-stack-board svg.board').waitFor();
-      await win().locator('.bw-panes .notation').waitFor();
-      const b = await win().locator('.bw-stack-board svg.board').boundingBox();
-      assert(b && b.width >= 180 && b.width <= size.width, 'board has invalid size');
-    }
-    await page.setViewportSize({ width: 1400, height: 900 });
-    await win().getByRole('button', { name: 'Κλείσιμο του βιβλίου' }).click();
-    await win().locator('.bw-below-notes .notation').waitFor();
-    await view().click();
-    await page.getByRole('button', { name: 'Κινήσεις και καρτέλες σε μία στήλη' }).click();
-    await win().locator('.layout-full .notation').waitFor();
-    await win().locator('.notation .comment', { hasText: 'σχόλιο' }).waitFor();
-    await waitFen(FEN.end);
-  });
-
-  await check('Board wheel navigation and header visibility preserve training', async () => {
-    await keys('Home'); await waitFen(FEN.start);
-    const area = win().locator('.bw-board'); const box = await area.boundingBox(); assert(box, 'board missing');
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.wheel(0, 100);
-    await waitFen('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
-    await page.mouse.wheel(0, -100); await waitFen(FEN.start);
-    await win().getByRole('button', { name: /Εκπαίδευση: κρύβει/ }).click();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.wheel(0, 100);
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await waitFen(FEN.start);
-    await win().getByRole('button', { name: /Εκπαίδευση: κρύβει/ }).click();
-    await win().getByRole('button', { name: 'Απόκρυψη κεφαλίδας' }).click();
-    await win().locator('.game-head').waitFor({ state: 'detached' });
-    assert((await ok('GET', '/api/settings')).ui.gameHeader === false, 'header preference not saved');
-    await win().getByRole('button', { name: 'Εμφάνιση κεφαλίδας' }).click();
-    await win().locator('.game-head').waitFor();
-    assert((await ok('GET', '/api/settings')).ui.gameHeader === true, 'header restore not saved');
-    await keys('End'); await waitFen(FEN.end);
-  });
-
-  await check('Delete one comment and undo', async () => {
-    const comment = win().locator('.notation .comment', { hasText: 'σχόλιο' });
-    await win().locator('.notation .move.main').nth(3).click({ button: 'right' });
-    await page.locator('.menu-label', { hasText: /^Διαγραφή$/ }).click();
-    await page.locator('.menu-label', { hasText: /^Σχόλιο κίνησης$/ }).click();
-    await comment.waitFor({ state: 'detached' });
-    await win().getByRole('button', { name: 'Αναίρεση (Ctrl+Z)' }).click();
-    await keys('End'); await waitFen(FEN.end);
-    await comment.dblclick();
-    const dialog = win().getByRole('dialog', { name: /Σχόλιο μετά/ });
-    await dialog.getByRole('button', { name: 'Διαγραφή', exact: true }).click();
-    await comment.waitFor({ state: 'detached' });
-    await win().getByRole('button', { name: 'Αναίρεση (Ctrl+Z)' }).click();
-    await win().locator('.notation .comment', { hasText: 'σχόλιο' }).waitFor();
-  });
-
-  await check('Clear analysis removes symbols and Undo restores them', async () => {
-    await win().getByRole('button', { name: 'Πλήρης ανάλυση', exact: true }).click();
-    const panel = win().locator('.review-panel');
-    await panel.getByRole('checkbox', { name: 'Σύμβολα (!, ?, ??) στην παρτιτούρα' }).waitFor();
-    await panel.getByRole('button', { name: 'Καθαρισμός ανάλυσης' }).click();
-    assert(await win().locator('.notation .nag').count() === 0, 'analysis symbol still present');
-    await win().getByRole('button', { name: 'Αναίρεση (Ctrl+Z)' }).click();
-    await win().locator('.notation .nag', { hasText: '!' }).waitFor();
-    await win().locator('.notation .comment', { hasText: 'σχόλιο' }).waitFor();
-  });
-
-  await check('Game data: today uses local date and Cancel preserves the original', async () => {
-    await win().getByRole('button', { name: 'Στοιχεία παρτίδας', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Στοιχεία παρτίδας' });
-    await dialog.getByRole('button', { name: 'Σήμερα' }).click();
-    const actual = await dialog.locator('.date-input-row input').inputValue();
-    const d = new Date();
-    const expected = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
-    assert(actual === expected, `date ${actual} != ${expected}`);
-    await dialog.getByRole('combobox', { name: 'Λευκά' }).fill('Karp');
-    await page.getByRole('option', { name: 'Karpov, Anatoly' }).click();
-    assert(await dialog.getByRole('combobox', { name: 'Λευκά' }).inputValue() === 'Karpov, Anatoly', 'autocomplete selection failed');
-    await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-    assert((await pgnOf()).includes('[Date "1985.10.15"]'), 'cancel changed the game date');
-  });
-
-  await check('Settings reference counts follow app language and credits include Scid 5', async () => {
-    const settings = await ok('GET', '/api/settings');
-    const library = await ok('GET', '/api/library');
-    const mocked = { ...library, databases: library.databases.map((d) => d.id === dbId ? { ...d, games: 1234567 } : d) };
-    for (const [language, locale, settingsName] of [['en', 'en-US', 'Settings'], ['fr', 'fr-FR', 'Paramètres'], ['el', 'el-GR', 'Ρυθμίσεις']]) {
-      const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-      const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-      await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language, ui: { ...settings.ui, windows: 'tabs', guide: { off: true } } } }) : route.continue());
-      await p.route('**/api/library', (route) => route.fulfill({ json: mocked }));
-      try {
-        await p.goto(base + '/');
-        await p.getByRole('button', { name: settingsName, exact: true }).first().click();
-        const option = p.locator('#set-online select').first().locator(`option[value="${dbId}"]`);
-        await option.waitFor({ state: 'attached' });
-        const expected = await p.evaluate((l) => new Intl.NumberFormat(l).format(1234567), locale);
-        assert((await option.textContent()).includes(`(${expected})`), `reference count format wrong for ${language}`);
-        if (language === 'en') await p.locator('#set-about').getByText(/Reading \.si4\/\.si5:/).waitFor();
-        if (language === 'el') await p.locator('#set-about').getByText(/Ανάγνωση \.si4\/\.si5:/).waitFor();
-      } finally { await isolated.close(); }
-    }
-  });
-
-  await check('Game data medals and annotation palette follow the selected language', async () => {
-    const settings = await ok('GET', '/api/settings');
-    for (const [language, header, cancel, medal, symbols, nag] of [
-      ['de', 'Partiedaten', 'Abbrechen', 'Entschied die Platzierung', 'Symbole & Grafiken', 'Guter Zug'],
-      ['fr', 'Données de la partie', 'Annuler', 'Partie remarquable', 'Symboles et graphiques', 'Bon coup'],
-      ['el', 'Στοιχεία παρτίδας', 'Άκυρο', 'Έκρινε την κατάταξη', 'Σύμβολα & γραφικά', 'Καλή κίνηση'],
-    ]) {
-      const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-      const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-      await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language, ui: { ...settings.ui, windows: 'tabs', guide: { off: true } } } }) : route.continue());
-      try {
-        await p.goto(base + '/');
-        await p.locator('.db-card').filter({ hasText: DB_NAME }).dblclick();
-        await p.locator('section.window.active .gl-row').filter({ hasText: 'Kasparov, Garry' }).first().dblclick();
-        const active = p.locator('section.window.active');
-        await active.getByRole('button', { name: header, exact: true }).first().click();
-        const dialog = p.getByRole('dialog', { name: header });
-        await dialog.getByLabel(medal, { exact: true }).waitFor();
-        await dialog.getByRole('button', { name: cancel }).click();
-        await active.getByRole('button', { name: symbols, exact: true }).click();
-        await active.locator('.nag-palette button').filter({ hasText: '!' }).first().waitFor();
-        assert(await active.locator('.nag-palette button').first().getAttribute('title') === nag, `incorrect annotation title for ${language}`);
-      } finally { await isolated.close(); }
-    }
-  });
-
   await check('Κίνηση στη σκακιέρα (σύρσιμο και κλικ) και Ctrl+S', async () => {
     await drag('b5', 'a4');
     await waitFen(FEN.ba4);
@@ -781,6 +401,142 @@ async function main() {
     assert(pgn.includes('4. Ba4 Nf6') && pgn.includes('(2. f4 exf4)') && pgn.includes('{σχόλιο}'), `στο PGN λείπει η κίνηση, η βαριάντα ή το σχόλιο:\n${pgn}`);
   });
 
+  await check('Παίξε από εδώ: η μηχανή απαντά σε δική της παρτίδα, και η αποθηκευμένη μένει όπως είναι', async () => {
+    await keys('Home', 'ArrowRight');
+    await win().getByTitle('Παίξε αυτή τη θέση με τη μηχανή').click();
+    await page.locator('.tab.active', { hasText: 'Παίκτης' }).waitFor();
+    await waitFen(FEN.e4e5);
+    await win().getByTitle('Τέλος παιχνιδιού με μηχανή').click();
+    await tabClose().click();
+    await win().getByRole('dialog', { name: 'Παρτίδα' }).getByRole('button', { name: 'Όχι' }).click();
+    await page.locator('.tab', { hasText: 'Παίκτης' }).waitFor({ state: 'detached' });
+    await page.locator('.tab', { hasText: 'Karpov' }).click();
+    await waitDirty(false);
+    await keys('End');
+    await waitFen(FEN.nf6);
+  });
+
+  await check('Σκακιέρα: Ctrl+V με παρτίδα ή θέση, και συντομεύσεις με ελληνικό πληκτρολόγιο', async () => {
+    const before = page.locator('.tab.active');
+    const was = await before.innerText();
+    const cdp = await context.newCDPSession(page);
+    const greek = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+      for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, modifiers });
+    };
+    const paste = (text) =>
+      page.evaluate((t) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', t);
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, text);
+    await greek('ν', 'KeyN', 78, 2);
+    await page.locator('.tab.active', { hasText: 'Νέα παρτίδα' }).waitFor();
+    await paste('1. e4 e5 2. ♗b5 a6');
+    await keys('End');
+    await waitFen(FEN.pasted);
+    // other text leaves the game as it is
+    await paste('αυτό δεν είναι παρτίδα');
+    await page.locator('.toast', { hasText: 'δεν είναι παρτίδα (PGN)' }).waitFor();
+    await waitFen(FEN.pasted);
+    // with a small window on top, the keys do not move the game behind it
+    await page.getByRole('button', { name: 'Feedback' }).click();
+    await page.locator('.win-title').click();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Escape');
+    await page.locator('.win-dialog').waitFor({ state: 'detached' });
+    await waitFen(FEN.pasted);
+    const files = () => win().locator('svg.board text').allInnerTexts();
+    const white = await files();
+    await greek('φ', 'KeyF', 70);
+    await page.waitForFunction((w) => JSON.stringify([...document.querySelectorAll('section.window.active svg.board text')].map((t) => t.textContent)) !== w, JSON.stringify(white));
+    const place = '8/8/4k3/8/8/4K3/4P3/8 w - - 0 1';
+    await paste(place);
+    await waitFen(place);
+    await tabClose().click();
+    await page.locator('.tab', { hasText: 'Νέα παρτίδα' }).waitFor({ state: 'detached' });
+    await page.locator('.tab', { hasText: was.replace(/\s*×?\s*$/, '') }).click();
+    await waitFen(FEN.nf6);
+  });
+
+  await check('Κινήσεις με το πληκτρολόγιο: από την «Προβολή», βελάκι όσο γράφω, Enter, λάθος κίνηση, εντολές με /', async () => {
+    const viewMenu = async () => {
+      await win().getByTitle('Προβολή: ποια παράθυρα φαίνονται').click();
+      await page.getByText('Κινήσεις με το πληκτρολόγιο', { exact: true }).click();
+    };
+    const box = win().getByLabel('Πληκτρολόγηση κίνησης');
+    const arrows = win().locator('.bw-board svg polygon');
+    await keys('Control+n');
+    await waitFen(FEN.start);
+    assert((await box.count()) === 0, 'το κουτί φαίνεται χωρίς να το ανοίξω');
+    await viewMenu();
+    await box.waitFor();
+    // (the letters go to the box by themselves)
+    await page.keyboard.type('e4');
+    await arrows.first().waitFor({ state: 'attached' });
+    await page.keyboard.press('Enter');
+    await arrows.first().waitFor({ state: 'detached' });
+    await page.keyboard.type('E5');
+    await page.keyboard.press('Enter');
+    await waitFen(FEN.e4e5);
+    await page.keyboard.type('Ke4');
+    await page.keyboard.press('Enter');
+    await win().getByText('Δεν είναι νόμιμη κίνηση εδώ').waitFor();
+    await page.keyboard.press('Escape');
+    await waitFen(FEN.e4e5);
+    await viewMenu();
+    await box.waitFor({ state: 'detached' });
+    // "/" opens the box for one line, also when it is switched off
+    await page.keyboard.press('/');
+    await win().getByRole('option', { name: /Σχόλιο/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await box.waitFor({ state: 'detached' });
+    await page.keyboard.press('/');
+    await box.fill('/v c5! /c Σικελική');
+    await page.keyboard.press('Enter');
+    await win().locator('.notation-wrap').getByText('Σικελική').waitFor();
+    await box.waitFor({ state: 'detached' });
+    await page.keyboard.press('/');
+    await page.keyboard.type('m');
+    await page.keyboard.press('Enter');
+    await waitFen(FEN.e4e5);
+    await tabClose().click();
+    await win().getByRole('dialog', { name: 'Παρτίδα' }).getByRole('button', { name: 'Όχι' }).click();
+  });
+
+  await check('Μηχανή, αναφορά και κινήσεις: μεγαλώνουν με σύρσιμο, και με διπλό κλικ γυρίζουν όπως ήταν', async () => {
+    await keys('Control+n');
+    await waitFen(FEN.start);
+    const tabs = ['Μηχανή', 'Αναφορά'].map((name) => win().locator('.bw-ptabs').getByRole('button', { name, exact: true }));
+    const closed = [];
+    for (const t of tabs) {
+      if ((await t.getAttribute('aria-pressed')) === 'true') continue;
+      closed.push(t);
+      await t.click();
+    }
+    const lines = win().locator('.bw-panes > .splitter.horizontal');
+    const sizes = async () => {
+      await sleep(150);
+      const tall = async (sel) => (await win().locator(sel).boundingBox()).height;
+      return [await tall('.bw-eng'), await tall('.bw-panes > .bw-panel'), await tall('.bw-panes > .notation-wrap')];
+    };
+    const pull = async (n, by) => {
+      const b = await lines.nth(n).boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + by, { steps: 4 });
+      await page.mouse.up();
+      return sizes();
+    };
+    const same = (now, want) => assert(now.every((h, i) => Math.abs(h - want[i]) <= 2), `ύψη ${now.map(Math.round)} αντί για ${want.map(Math.round)}`);
+    const [engine, panel, moves] = await sizes();
+    same(await pull(1, -60), [engine, panel - 60, moves + 60]);
+    same(await pull(0, 50), [engine + 50, panel - 110, moves + 60]);
+    await lines.first().dblclick();
+    same(await sizes(), [engine, panel, moves]);
+    for (const t of closed) await t.click();
+    await tabClose().click();
+  });
+
   await check('Κλείσιμο παρτίδας με αλλαγές: «Αποθήκευση;» Άκυρο / Όχι / Ναι', async () => {
     const prompt = win().getByRole('dialog', { name: 'Παρτίδα' });
     await drag('b1', 'c3');
@@ -788,17 +544,17 @@ async function main() {
     await waitDirty(true);
     await tabClose().click();
     await prompt.filter({ hasText: 'Αποθήκευση;' }).waitFor();
-    // Άκυρο: η παρτίδα μένει ανοιχτή με την αλλαγή της
+    // Cancel: the game stays open with its unsaved change
     await prompt.getByRole('button', { name: 'Άκυρο' }).click();
     await prompt.waitFor({ state: 'detached' });
     await waitFen(FEN.nc3);
     await waitDirty(true);
-    // Όχι: κλείνει χωρίς αποθήκευση
+    // No: closes without saving
     await tabClose().click();
     await prompt.getByRole('button', { name: 'Όχι' }).click();
     await page.locator('.tab', { hasText: 'Kasparov – Karpov' }).waitFor({ state: 'detached' });
     assert(!(await pgnOf()).includes('Nc3'), 'το «Όχι» αποθήκευσε την παρτίδα');
-    // Ναι: αποθηκεύει και κλείνει
+    // Yes: saves and closes
     await page.locator('.tab.active', { hasText: DB_NAME }).waitFor();
     await openGame();
     await keys('End');
@@ -830,10 +586,10 @@ async function main() {
   });
 
   await check('Ρυθμίσεις: Εφαρμογή χωρίς αποθήκευση, Ακύρωση αλλαγών, Αποθήκευση', async () => {
-    // μια νέα παρτίδα σε άλλη καρτέλα, για να φανεί ότι η «Εφαρμογή» φτάνει και εκεί
+    // a new game in another tab, to verify that "Apply" reaches it too
     await page.getByRole('button', { name: 'Νέα παρτίδα (Ctrl+N)' }).click();
     await waitFen(FEN.start);
-    /** οι συντεταγμένες στη σκακιέρα της νέας παρτίδας (16 ή 0)· μετά ξανά στις Ρυθμίσεις */
+    /** coordinates on the new game's board (16 or 0); then return to Settings */
     const waitCoords = async (n) => {
       await page.locator('.tab', { hasText: 'Νέα παρτίδα' }).click();
       try {
@@ -866,9 +622,490 @@ async function main() {
     assert((await ok('GET', '/api/settings')).showCoordinates === false, 'η «Αποθήκευση» δεν κράτησε τη ρύθμιση');
   });
 
+  await check('Στήσε θέση από εικόνα: πρώτα η δωρεάν λήψη, μετά η θέση στη σκακιέρα', async () => {
+    await page.getByRole('button', { name: 'Νέα παρτίδα (Ctrl+N)' }).click();
+    await waitFen(FEN.start);
+    const picture = { name: 'σκακιέρα.jpg', mimeType: 'image/jpeg', buffer: await board().screenshot({ type: 'jpeg' }) };
+    await win().getByRole('button', { name: 'Στήσε θέση', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Θέση' });
+    const fromImage = dialog.getByRole('button', { name: 'Από εικόνα…' });
+    await fromImage.click();
+    await dialog.getByRole('button', { name: /Λήψη αναγνώστη σκαναρισμένων/ }).waitFor();
+    // a Scan Pack that answers with the same position for every picture
+    fs.mkdirSync(path.join(scanPack, 'cdn', 'diagram'), { recursive: true });
+    fs.writeFileSync(path.join(scanPack, 'cdn', 'diagram', 'recognize.js'), "export const recognize = () => ({ ok: true, placement: '4k3/8/8/8/8/8/8/R3K2R', confidence: 1 });");
+    fs.mkdirSync(path.join(scanPack, 'ppocr'));
+    fs.writeFileSync(path.join(scanPack, 'ppocr', 'ppocr.json'), JSON.stringify({ runtime: 'ppocr.json', det: 'ppocr.json', rec: 'ppocr.json', dict: 'ppocr.json' }));
+    const chooser = page.waitForEvent('filechooser');
+    await fromImage.click();
+    await (await chooser).setFiles(picture);
+    await dialog.getByText('Έλεγξε τη θέση και διάλεξε ποιος παίζει.').waitFor();
+    await dialog.getByRole('button', { name: 'OK' }).click();
+    await waitFen('4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1');
+    fs.rmSync(scanPack, { recursive: true, force: true });
+  });
+
+  await check('Άλλα προγράμματα AI (MCP): κλειστά από την αρχή, και αλλαγή μόνο με άδεια στο παράθυρο', async () => {
+    await page.getByRole('button', { name: 'Ρυθμίσεις', exact: true }).click();
+    assert((await fetch(`${base}/api/mcp`, { method: 'POST' })).status === 403, 'η σύνδεση ήταν ήδη ανοιχτή');
+    await win().getByRole('checkbox', { name: /MCP/ }).click();
+    await win().getByRole('button', { name: 'Αντιγραφή κλειδιού' }).waitFor();
+    const { key } = await ok('GET', '/api/assistant/mcp');
+    const create = async (name) => {
+      const res = await fetch(`${base}/api/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'request_change', arguments: { name: 'create_database', arguments: { name } } } }),
+      });
+      return JSON.parse((await res.json()).result.content[0].text);
+    };
+    const names = async () => (await ok('GET', '/api/library')).databases.map((d) => d.name);
+    const ask = page.getByRole('dialog', { name: 'Ένα πρόγραμμα AI ζητάει άδεια' });
+    for (const [name, button, allowed] of [['Ανεπιθύμητη', 'Όχι', false], ['Από το AI', 'Επιτρέπω', true]]) {
+      const reply = create(name);
+      await ask.getByText(name).waitFor();
+      assert(!(await names()).includes(name), 'η βάση φτιάχτηκε πριν από την άδεια');
+      await ask.getByRole('button', { name: button }).click();
+      assert((await reply).allowed === allowed, `«${button}»: άλλη απάντηση στο πρόγραμμα`);
+      await ask.waitFor({ state: 'detached' });
+      assert((await names()).includes(name) === allowed, `«${button}»: λάθος αποτέλεσμα στις βάσεις`);
+    }
+    await win().getByRole('checkbox', { name: /MCP/ }).click();
+    await win().getByRole('button', { name: 'Αντιγραφή κλειδιού' }).waitFor({ state: 'detached' });
+  });
+
+  await check('Ο Βοηθός AI δεν φαίνεται πουθενά ώσπου να τον ανοίξω στις Ρυθμίσεις, και φεύγει με ένα κλικ', async () => {
+    const dock = page.locator('.ra-launcher');
+    // (beside a large board it shows only its icon)
+    const onBoard = () => win().getByTitle('Άνοιγμα Βοηθού AI για αυτή τη θέση');
+    const onOff = async () => {
+      await page.getByRole('button', { name: 'Ρυθμίσεις', exact: true }).click();
+      await win().getByRole('checkbox', { name: /Ruru Assistant/ }).click();
+    };
+    // the import of a book, with a file chosen: does it offer AI?
+    const bookOffersAi = async () => {
+      await page.locator('.tab .tab-title', { hasText: /^Βιβλία$/ }).click();
+      await win().locator('.imp-card, .imp-quick [role=tab]').filter({ hasText: 'Βιβλίο σε βάση' }).first().click();
+      await win().locator('input[type=file]').setInputFiles({ name: 'book.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+      await win().getByRole('button', { name: 'Δημιουργία βάσης' }).waitFor();
+      return (await win().locator('.books-ai-box').count()) > 0;
+    };
+    assert(!(await bookOffersAi()), 'η εισαγωγή βιβλίου δείχνει AI χωρίς να τον ανοίξω');
+    await keys('Control+n');
+    await waitFen(FEN.start);
+    assert((await dock.count()) + (await onBoard().count()) === 0, 'ο Βοηθός φαίνεται χωρίς να τον ανοίξω');
+    await onOff();
+    await dock.waitFor();
+    await win().getByText('Πάροχος AI').waitFor();
+    await page.locator('.tab', { hasText: 'Νέα παρτίδα' }).last().click();
+    await onBoard().waitFor();
+    assert(await bookOffersAi(), 'η εισαγωγή βιβλίου δεν δείχνει AI με τον Βοηθό ανοιχτό');
+    await onOff();
+    await dock.waitFor({ state: 'detached' });
+    await page.locator('.tab', { hasText: 'Νέα παρτίδα' }).last().click();
+    await onBoard().waitFor({ state: 'detached' });
+    await page.locator('.tab.active .tab-close').click();
+  });
+
+  await check('Παρτιδόφυλλο από φωτογραφία: μόνο με AI, αμφίβολη κίνηση, διόρθωση, άνοιγμα της παρτίδας', async () => {
+    const rows = [[1, 'e4', 'e5'], [2, 'Nf3', 'Nc6'], [3, 'Bb5', 'qx'], [4, 'Ba4', 'Nf6']];
+    let pictures = 0;
+    const ai = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (req.url === '/api/chat') pictures = JSON.parse(body).messages.at(-1).images.length;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ message: { role: 'assistant', content: JSON.stringify({ headers: { White: 'Anna', Black: 'Boris' }, moves: rows }) }, models: [] }));
+      });
+    });
+    await new Promise((ok) => ai.listen(0, '127.0.0.1', ok));
+    const setAi = (on) => page.evaluate((b) => fetch('/api/assistant/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }), { enabled: on, provider: 'ollama', model: 'pretend', baseUrl: `http://127.0.0.1:${ai.address().port}` });
+    const more = () => win().getByTitle('Περισσότερα', { exact: true }).click();
+    const item = page.getByText('Παρτίδα από φωτογραφία παρτιδόφυλλου…');
+    try {
+      await keys('Control+n');
+      await waitFen(FEN.start);
+      await more();
+      await page.getByText('Αντιγραφή PGN').waitFor();
+      assert((await item.count()) === 0, 'το παρτιδόφυλλο φαίνεται χωρίς AI');
+      await page.keyboard.press('Escape');
+      await setAi(true);
+      await page.locator('.ra-launcher').waitFor();
+      await more();
+      await item.click();
+      const sheet = page.getByRole('dialog', { name: 'Παρτιδόφυλλο' });
+      const photo = await page.locator('.tab.active').screenshot();
+      await sheet.locator('input[type=file]').setInputFiles({ name: 'sheet.png', mimeType: 'image/png', buffer: photo });
+      await sheet.getByRole('button', { name: 'Διάβασε τις κινήσεις' }).click();
+      // the box "qx" is no move: marked, and chosen to be looked at
+      await sheet.getByText('στο χαρτί: qx').waitFor();
+      assert(pictures === 1, `στο AI πήγαν ${pictures} εικόνες`);
+      await sheet.getByLabel('Πληκτρολόγηση κίνησης').fill('a6');
+      await page.keyboard.press('Enter');
+      await sheet.getByText('Όλες οι κινήσεις ταιριάζουν').waitFor();
+      await sheet.getByRole('button', { name: 'Άνοιξε την παρτίδα' }).click();
+      await page.locator('.tab.active', { hasText: 'Anna' }).waitFor();
+      await keys('End');
+      await waitFen(FEN.nf6);
+    } finally {
+      await setAi(false);
+      ai.close();
+    }
+    await tabClose().click();
+    const ask = win().getByRole('dialog', { name: 'Παρτίδα' }).getByRole('button', { name: 'Όχι' });
+    await Promise.race([ask.click(), page.locator('.tab', { hasText: 'Anna' }).waitFor({ state: 'detached' })]);
+    await page.locator('.tab', { hasText: 'Anna' }).waitFor({ state: 'detached' });
+    await page.locator('.tab.active .tab-close').click();
+  });
+
+  // a choice of «Παίξε» or «Βιβλία»: its card, or its button in the row when another one is open
+  const choose = (name) => win().locator('.imp-card, .imp-quick [role=tab]').filter({ hasText: name }).first().click();
+
+  await check('Καρτέλα «Παίξε»: κάρτες για Φίλο, Bots, Τουρνουά και Minigames, επιστροφή, απόκρυψη', async () => {
+    const playTab = () => page.locator('.tab .tab-title', { hasText: /^Παίξε$/ });
+    const cat = (name) => win().getByRole('tab', { name, exact: true });
+    const friend = () => win().locator('[data-guide="friend"]');
+    const bots = () => win().locator('[data-guide="bots"]');
+    const settled = async (what, fn) => {
+      for (let i = 0; i < 50; i++) {
+        if (fn((await ok('GET', '/api/settings')).ui ?? {})) return;
+        await sleep(100);
+      }
+      throw new Error(`οι ρυθμίσεις δεν έφτασαν: ${what}`);
+    };
+    assert((await page.locator('.tab', { hasText: 'Παίξε με bots' }).count()) === 0, 'η παλιά καρτέλα «Παίξε με bots» φαίνεται ακόμα');
+    // it opens on the cards, and nothing is loaded before it is chosen
+    await playTab().click();
+    await win().getByRole('heading', { name: 'Παίξε', exact: true }).waitFor();
+    const cards = await win().locator('.imp-card-title').allTextContents();
+    assert(cards.join() === 'Φίλος,Bots,Τουρνουά,Minigames', `λάθος κάρτες: ${cards.join()}`);
+    assert((await friend().count()) + (await bots().count()) === 0, 'κατηγορίες φόρτωσαν πριν ανοίξουν');
+    await win().locator('.imp-card').first().click();
+    await friend().waitFor();
+    assert((await cat('Φίλος').getAttribute('aria-selected')) === 'true', 'η γραμμή δεν δείχνει τον Φίλο');
+    // invitation: Friend, Team, Link; without a Friends account it starts on Link
+    const via = (name) => win().getByRole('group', { name: 'Κάλεσε' }).getByRole('button', { name, exact: true });
+    assert((await via('Link').getAttribute('aria-pressed')) === 'true', 'η πρόσκληση δεν ξεκίνησε στο Link χωρίς λογαριασμό');
+    await win().getByRole('button', { name: 'Φτιάξε link' }).waitFor();
+    await via('Ομάδα').click();
+    await win().getByText('καλείς φίλους και ομάδες', { exact: false }).waitFor();
+    assert((await win().getByRole('button', { name: 'Φτιάξε link' }).count()) === 0, 'το «Φτιάξε link» φαίνεται στην Ομάδα');
+    await via('Link').click();
+    // Minigames: a card for each game; without the main collection the race offers the download and cannot start
+    await cat('Minigames').click();
+    for (const name of ['Σοφή κουκουβάγια', 'Τυφλό Σκάκι']) await win().getByRole('button', { name }).waitFor();
+    await win().getByRole('button', { name: 'Νυχτερινή πτήση' }).click();
+    for (const [mode, begin] of [['Με φίλους', 'Φτιάξε αγώνα με link'], ['Σόλο', 'Ξεκίνα']]) {
+      await win().getByRole('group', { name: 'Τρόπος' }).getByRole('button', { name: mode }).click();
+      await win().getByRole('button', { name: 'Λήψη puzzles' }).waitFor();
+      assert(await win().getByRole('button', { name: begin }).isDisabled(), `το «${begin}» πατιέται χωρίς puzzles`);
+    }
+    await win().getByRole('button', { name: 'Minigames', exact: true }).click();
+    // Tournaments: the private tournaments home, without Friend
+    await cat('Τουρνουά').click();
+    await win().getByRole('heading', { name: 'Ιδιωτικά τουρνουά' }).waitFor();
+    assert(!(await friend().isVisible()), 'ο Φίλος φαίνεται μαζί με τα Τουρνουά');
+    await cat('Bots').click();
+    await bots().waitFor();
+    assert(!(await friend().isVisible()), 'ο Φίλος φαίνεται μαζί με τα Bots');
+    assert((await friend().count()) === 1, 'ο Φίλος δεν έμεινε φορτωμένος');
+    // the way back, and again on the cards after a restart
+    await win().locator('.imp-back').click();
+    await win().locator('.imp-card').first().waitFor();
+    assert(!(await bots().isVisible()), 'τα Bots φαίνονται μαζί με τις κάρτες');
+    await page.reload();
+    await page.getByRole('button', { name: 'Νέα βάση' }).waitFor();
+    await playTab().click();
+    await win().locator('.imp-card').first().waitFor();
+    // hiding "Play" in Settings writes both ids and removes the tab; showing it again brings it back
+    await page.getByRole('button', { name: 'Ρυθμίσεις', exact: true }).click();
+    const box = win().getByRole('checkbox', { name: 'Παίξε', exact: true });
+    for (const visible of [false, true]) {
+      await (visible ? box.check() : box.uncheck());
+      await win().getByRole('button', { name: 'Αποθήκευση', exact: true }).click();
+      await settled(visible ? 'hiddenTabs χωρίς Παίξε' : 'hiddenTabs = friend, bots', (ui) =>
+        visible ? !ui.hiddenTabs : JSON.stringify(ui.hiddenTabs) === JSON.stringify(['friend', 'bots']),
+      );
+      await playTab().waitFor({ state: visible ? 'visible' : 'detached' });
+    }
+  });
+
+  await check('Νυχτερινή πτήση: ως το φεγγάρι με ένα λάθος, και το ρεκόρ στα Minigames', async () => {
+    // the main collection is not in the test home: the server's answers get puzzles (mate in one), the record is real
+    const puzzle = (i) => ({ id: `race${i}`, fen: '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1', moves: ['a1a8'], rating: 1200, color: 'white', themes: [] });
+    await page.route('**/api/tactics/sources', async (route) => {
+      const r = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...r, sources: r.sources.map((x) => (x.key === 'lichess' ? { ...x, count: 1000 } : x)) } });
+    });
+    await page.route('**/api/tactics/run/race*', async (route) => {
+      const stats = await ok('GET', '/api/tactics/runs?mode=race:medium');
+      await route.fulfill({ json: { puzzles: Array.from({ length: 12 }, (_, i) => puzzle(i)), spare: [puzzle(12)], stats } });
+    });
+    try {
+      await page.locator('.tab .tab-title', { hasText: /^Παίξε$/ }).click();
+      await choose('Minigames');
+      const card = win().getByRole('button', { name: 'Νυχτερινή πτήση' });
+      await card.click();
+      await win().getByRole('button', { name: 'Σόλο' }).click();
+      await win().getByRole('button', { name: 'Ξεκίνα' }).click();
+      const input = win().getByLabel('Πληκτρολόγηση κίνησης');
+      const play = async (id, san) => {
+        await win().locator(`.tx-board[data-puzzle="${id}"]`).waitFor();
+        await input.fill(san);
+        await input.press('Enter');
+      };
+      await play('race0', 'Ra7');
+      await win().getByText('Σωστό ήταν Ra8#').waitFor();
+      // another puzzle takes the place of the missed one: 12 more to the moon
+      for (const id of [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) await play(`race${id}`, 'Ra8');
+      // the script plays much faster than anyone: the owl comes second
+      await win().getByRole('heading', { name: 'Πρώτη κουκουβάγια στο φεγγάρι!' }).waitFor();
+      await win().getByText('Νέο ρεκόρ!').waitFor();
+      await win().getByRole('button', { name: 'Τα λάθη ξανά (1)' }).waitFor();
+      await win().getByRole('button', { name: 'Minigames', exact: true }).click();
+      const { best } = await ok('GET', '/api/tactics/runs?mode=race:medium');
+      assert(best.score === 12 && best.errors === 1 && JSON.parse(best.info).splits.length === 12 && best.ms > 5000, `λάθος ρεκόρ: ${JSON.stringify(best)}`);
+      await card.getByText(/^Μεσαίο 0:\d\d\.\d$/).waitFor();
+    } finally {
+      await page.unroute('**/api/tactics/sources');
+      await page.unroute('**/api/tactics/run/race*');
+    }
+  });
+
+  await check('Κύκλοι με δικές μου ασκήσεις από PGN, χωρίς λήψη puzzles: μόνο το λάθος, και ξανά όλες', async () => {
+    const start = '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1';
+    const side = () => win().locator('.tx-side');
+    const solve = async (said) => {
+      await waitFen(start);
+      await clickMove('a1', 'a8');
+      await side().getByText(said).waitFor();
+      await side().getByRole('button', { name: /^Επόμενο/ }).click();
+    };
+    await page.locator('.tab .tab-title', { hasText: /^Βελτίωση$/ }).click();
+    await choose('Τακτικά');
+    const modes = win().locator('.imp-bar .imp-modes');
+    const available = await modes.getByRole('button').allInnerTexts();
+    if (available.includes('Λήψη puzzles')) {
+      assert(available.join() === 'Λήψη puzzles,Κύκλοι,Συντεταγμένες', 'λάθος τρόποι χωρίς συλλογή');
+    } else {
+      assert(available.includes('Κύκλοι') && available.includes('Συντεταγμένες'), 'λείπουν οι κύκλοι ή οι συντεταγμένες');
+    }
+    await modes.getByRole('button', { name: 'Κύκλοι' }).click();
+    // only the PGN: there is no collection to choose puzzles from
+    if (!available.includes('Λήψη puzzles')) await win().getByText('Εισαγωγή από PGN', { exact: true }).click();
+    await win().locator('#wp-pgn-name').fill('Οι ασκήσεις μου');
+    await win().locator('#wp-pgn-text').fill(`[SetUp "1"]\n[FEN "${start}"]\n\n1. Ra8# *\n\n`.repeat(2));
+    await win().locator('.tx-wp-form button[type=submit]').click();
+    await side().getByText('Κύκλος 1: 0 / 2').waitFor();
+    await solve('Λύθηκε με την πρώτη');
+    // a mistake in the last one does not end the cycle before the solution is found and seen
+    await waitFen(start);
+    await clickMove('a1', 'a2');
+    await side().getByText('Το Ra2 δεν είναι η λύση', { exact: false }).waitFor();
+    await solve('Λύθηκε μετά από λάθος (Ra2)');
+    // done in a day, and still there to be solved again: first the missed one, then all of them
+    await side().getByText('Ο κύκλος 1 τελείωσε').waitFor();
+    await side().getByRole('checkbox', { name: 'Επανάληψη μόνο όσων έκανα λάθος (1)' }).check();
+    await side().getByRole('button', { name: 'Νέος κύκλος μόνο λαθών (1)' }).click();
+    await side().getByText('Κύκλος 2 (μόνο λάθη): 0 / 1').waitFor();
+    await solve('Λύθηκε με την πρώτη');
+    await side().getByRole('button', { name: 'Νέος κύκλος (στόχος 1 μέρα)' }).click();
+    await side().getByText('Κύκλος 3: 0 / 2').waitFor();
+    await win().locator('.imp-back').click();
+  });
+
+  await check('Βιβλία: το PDF που διάβαζα μένει στο ράφι και ξανανοίγει στη σελίδα του', async () => {
+    const objects = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count 12/Kids[${Array.from({ length: 12 }, (_, i) => `${3 + i} 0 R`).join(' ')}]>>`];
+    for (let i = 0; i < 12; i++) objects.push('<</Type/Page/Parent 2 0 R/MediaBox[0 0 420 595]/Resources<<>>>>');
+    let pdf = '%PDF-1.4\n';
+    const rows = objects.map((o, i) => {
+      const row = `${String(pdf.length).padStart(10, '0')} 00000 n \n`;
+      pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+      return row;
+    });
+    pdf += `xref\n0 ${rows.length + 1}\n0000000000 65535 f \n${rows.join('')}trailer\n<</Size ${rows.length + 1}/Root 1 0 R>>\nstartxref\n${pdf.length}\n%%EOF`;
+    const file = path.join(docs, 'Chess', 'Σημειώσεις για φινάλε.pdf');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, pdf);
+    const books = () => page.locator('.tab .tab-title', { hasText: /^Βιβλία$/ }).click();
+    const onPage = win().locator('.pdf-panel').getByLabel('Σελίδα', { exact: true });
+
+    await books();
+    await choose('Μελέτη με βιβλίο');
+    await win().getByRole('button', { name: 'Άνοιγμα σκακιέρας με βιβλίο' }).click();
+    await win().locator('input[type=file][accept*=pdf]').first().setInputFiles(file);
+    await onPage.fill('9');
+    await onPage.press('Enter');
+    await win().getByLabel('Σελίδα 9 από 12').waitFor();
+    await books();
+    await win().locator('.imp-back').click();
+    await win().locator('.hub-book', { hasText: 'Σημειώσεις για φινάλε' }).getByRole('button').first().click();
+    await win().getByLabel('Σελίδα 9 από 12').waitFor();
+    // (a board that nobody touched: closes without a question)
+    await tabClose().click();
+  });
+
+  // the pages of cards are as tall as the window: a tip that goes below its target would fall out of it
+  await check('Οδηγός: τα παραθυράκια σε Βελτίωση και Βιβλία μένουν μέσα στην οθόνη', async () => {
+    const { ui } = await ok('GET', '/api/settings');
+    const { width, height } = page.viewportSize();
+    await ok('PUT', '/api/settings', { ui: { ...ui, guide: { seen: ['welcome'] } } });
+    try {
+      await page.setViewportSize({ width: 1280, height: 640 });
+      await page.reload();
+      for (const kind of ['tactics', 'books']) {
+        await page.locator(`[data-guide="tab-${kind}"]`).click();
+        const tip = page.locator('.guide-pop');
+        await tip.waitFor();
+        const box = await tip.boundingBox();
+        assert(box.y >= 0 && box.y + box.height <= 640, `έξω από την οθόνη (${kind}): ${JSON.stringify(box)}`);
+        await tip.getByRole('button', { name: 'Κατάλαβα' }).click();
+        await tip.waitFor({ state: 'detached' });
+      }
+    } finally {
+      await page.setViewportSize({ width, height });
+      await ok('PUT', '/api/settings', { ui: { ...ui, guide: { off: true } } });
+      await page.reload();
+    }
+  });
+
+  await check('Φύλλο απαντήσεων στα Minigames: ποιος απάντησε τι, η βαριάντα του στη σκακιέρα, αρχεία και βάση', async () => {
+    const id = 'quiz-abcdefgh-1760000000000';
+    const mate = { fen: '6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1', text: '', options: [], right: ['a1a8'] };
+    // what the app of the host sends while the quiz runs (the room itself: relay/test-share.mjs)
+    await ok('POST', `/api/answers/${id}`, {
+      at: 1760000000000,
+      names: { g1: 'Άννα', g2: 'Βασίλης' },
+      questions: { 0: { ...mate, answers: { g1: { ok: true, ms: 4200, line: ['a1a8'] }, g2: { ok: false, ms: 9000, line: ['a1a7', 'g8f8', 'a7a8'] } }, notes: { g2: 'Κοίταξα μόνο το a7' } } },
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Νέα βάση' }).waitFor();
+    await page.locator('.tab .tab-title', { hasText: /^Παίξε$/ }).click();
+    await choose('Minigames');
+    await win().locator('.ans-list li button').click();
+    const sheet = page.getByRole('dialog', { name: /^Σοφή κουκουβάγια/ });
+    await sheet.getByRole('row', { name: /Βασίλης.*0\/1/ }).getByRole('button', { name: 'Λάθος' }).click();
+    const placed = (white) => sheet.locator(`svg.board[aria-label*="${white}"]`).waitFor();
+    await placed('R4k2/5ppp');
+    await sheet.locator('.ans-note', { hasText: 'Κοίταξα μόνο το a7' }).waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await placed('5k2/R4ppp');
+    await page.route('**/api/open-folder', (route) => route.fulfill({ json: { ok: true } })); // (no window of Explorer in a test)
+    await sheet.getByRole('button', { name: 'Αρχεία στον φάκελο' }).click();
+    await page.getByText('Αποθηκεύτηκαν δύο αρχεία').first().waitFor();
+    await page.unroute('**/api/open-folder');
+    const dir = path.join(docs, 'Ruru', 'Answers');
+    const csv = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.csv'))), 'utf8');
+    assert(/Βασίλης[;,]0[;,]✗ Ra7 Kf8 Ra8\+ \(9\.0 s\): Κοίταξα μόνο το a7/.test(csv), `λάθος πίνακας: ${csv}`);
+    await sheet.getByRole('button', { name: 'Άνοιγμα ως βάση' }).click();
+    await win().getByText('1 σωστοί από 2').first().waitFor();
+    await tabClose().click();
+  });
+
+  await check('Έτοιμο quiz: ασκήσεις από αρχείο και μία δική μου, σειρά, αποθήκευση, άνοιγμα ξανά, διαγραφή', async () => {
+    const owl = async () => {
+      await page.locator('.tab .tab-title', { hasText: /^Παίξε$/ }).click();
+      await choose('Minigames');
+      await win().locator('.game-hero.is-quiz').click();
+    };
+    const press = (box, name) => box.getByRole('button', { name, exact: true }).click();
+    const exercise = (rook, text) => `[White "?"]\n[Black "?"]\n[Result "1-0"]\n[SetUp "1"]\n[FEN "6k1/5ppp/8/8/8/8/5PPP/${rook} w - - 0 1"]\n\n${text} 1-0\n\n`;
+    await page.reload();
+    await page.getByRole('button', { name: 'Νέα βάση' }).waitFor();
+    await owl();
+    await press(win(), 'Νέο quiz');
+    const set = page.getByRole('dialog', { name: 'Νέο quiz' });
+    await set.getByLabel('Όνομα').fill('Ματ στην όγδοη');
+    // two exercises and a whole game, which is no exercise
+    await press(set, 'Πολλές μαζί, από αρχείο ή βάση');
+    const many = page.getByRole('dialog', { name: 'Ασκήσεις από αρχείο ή βάση' });
+    const chooser = page.waitForEvent('filechooser');
+    await press(many, 'Άνοιγμα αρχείου PGN…');
+    const pgn = exercise('R5K1', '1. Ra8#') + exercise('1Q4K1', '{Ματ σε μία} 1. Qb8#') + '[White "A"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *\n';
+    await (await chooser).setFiles({ name: 'mates.pgn', mimeType: 'application/x-chess-pgn', buffer: Buffer.from(pgn) });
+    await many.getByText('«mates.pgn»: βρέθηκαν 2 ασκήσεις.').waitFor();
+    await press(many, 'Πρόσθεσε 2');
+    // and one with answers to choose from
+    await press(set, 'Πρόσθεσε ερώτηση');
+    const ask = page.getByRole('dialog', { name: 'Νέα ερώτηση' });
+    await ask.getByPlaceholder('Επιλογή A').fill('Πύργος');
+    await ask.getByPlaceholder('Επιλογή B').fill('Ίππος');
+    await ask.locator('.quiz-ask-check').first().click();
+    await press(ask, 'Πρόσθεσε στο quiz');
+    const rows = set.locator('.qset-list li');
+    await rows.nth(2).getByText('A: Πύργος').waitFor();
+    await rows.nth(2).getByRole('button', { name: 'Πιο πάνω' }).click();
+    await press(set, 'Αποθήκευση');
+    await set.waitFor({ state: 'detached' });
+    // it is there after a restart, as it was written
+    await page.reload();
+    await page.getByRole('button', { name: 'Νέα βάση' }).waitFor();
+    await owl();
+    await win().getByRole('button', { name: 'Ξεκίνα: Ματ στην όγδοη' }).waitFor();
+    await win().locator('.qsets-open', { hasText: '3 ερωτήσεις' }).click();
+    const again = page.getByRole('dialog', { name: 'Άλλαξε το quiz' });
+    await again.waitFor();
+    const said = await again.locator('.qset-txt').allInnerTexts();
+    assert(said.length === 3 && /a8#/.test(said[0]) && /A: Πύργος/.test(said[1]) && /Ματ σε μία[^]*b8#/.test(said[2]), `λάθος ερωτήσεις: ${JSON.stringify(said)}`);
+    page.once('dialog', (d) => void d.accept());
+    await press(again, 'Διαγραφή');
+    await win().locator('.qsets-open').waitFor({ state: 'detached' });
+    assert(!(await ok('GET', '/api/quizzes')).length, 'το quiz έμεινε');
+  });
+
+  await check('Παρτίδα με bot: η κίνηση που γράφω στον Βοηθό παίζεται εκεί, μία κάθε φορά και στη σειρά μου', async () => {
+    const say = async (text, answer) => {
+      await page.locator('.ra-foot input[type=text]').fill(text);
+      await page.locator('.ra-foot input[type=text]').press('Enter');
+      await page.locator('.ra-msg.assistant').last().getByText(answer, { exact: true }).waitFor();
+    };
+    // the pieces of White: the bot answers whatever it likes (and the other categories have boards of their own)
+    const shows = (white) => win().locator(`.bots-board svg.board[aria-label*="${white} "]`).waitFor();
+    const [start, e4, nf3] = ['8/PPPPPPPP/RNBQKBNR', '4P3/8/PPPP1PPP/RNBQKBNR', '4P3/5N2/PPPP1PPP/RNBQKB1R'];
+    const myTurn = () => win().getByText('Σειρά σου', { exact: true }).waitFor();
+    await ok('POST', '/api/assistant/config', { enabled: true });
+    await page.locator('.tab .tab-title', { hasText: /^Παίξε$/ }).click();
+    await choose('Bots');
+    const tabs = await page.locator('.tab').count();
+    await win().locator('.bots-start').click();
+    await shows(start);
+    await page.locator('.ra-launcher').click();
+    await say('e4 e5 Nf3', 'Στην παρτίδα με το bot παίζεις μία κίνηση τη φορά.');
+    await say('e4', 'Παίχτηκε: e4.');
+    await shows(e4);
+    await say('Nf3', 'Περίμενε: παίζει το bot.');
+    await myTurn();
+    await keys('Home');
+    await shows(start);
+    await say('Nf3', 'Κοιτάς μια παλιότερη θέση. Πήγαινε πρώτα στην τελευταία (πλήκτρο End).');
+    await keys('End');
+    await shows(e4);
+    await say('Nf3', 'Παίχτηκε: Nf3.');
+    await shows(nf3);
+    assert((await page.locator('.tab').count()) === tabs, 'άνοιξε άλλη σκακιέρα');
+    page.once('dialog', (d) => void d.accept());
+    await win().getByRole('button', { name: 'Εγκατάλειψη', exact: true }).click();
+    await win().getByText('Έχασες', { exact: true }).waitFor();
+    await say('d4', 'Αυτή η παρτίδα τελείωσε.');
+    // the game is left: the chat is about boards for analysis again
+    // The private port offers a separate database copy when a bot game ends.
+    await page.getByRole('button', { name: 'Όχι', exact: true }).click();
+    await win().locator('.gl-bar .btn-ghost').click();
+    await win().locator('.bots-start').waitFor();
+    await say('d4', 'Παίχτηκε: d4.');
+    await page.waitForFunction((n) => document.querySelectorAll('.tab').length === n + 1, tabs);
+    await page.locator('.ra-head button').last().click();
+    await ok('POST', '/api/assistant/config', { enabled: false });
+    await page.locator('.ra-launcher').waitFor({ state: 'detached' });
+    await tabClose().click();
+    await page.getByRole('button', { name: 'Όχι', exact: true }).click();
+    await page.waitForFunction((n) => document.querySelectorAll('.tab').length === n, tabs);
+  });
+
   await check('8 παράθυρα μαζί: όλα ανοίγουν και παίρνουν τα γεγονότα', async () => {
-    // ως τις 28/11 κάθε παράθυρο κρατούσε μία σύνδεση SSE, και ο browser ανοίγει ως 6 ανά server: από το 6ο παράθυρο
-    // και μετά κάθε αίτημα περίμενε για πάντα (το παράθυρο έμενε στο «Ruru…»)
+    // until 28/11 each window held one SSE connection, and browsers allow up to 6 per origin: from the 6th window
+    // onward every request hung forever (the window stayed stuck on "Ruru...")
     const extra = [];
     try {
       for (let i = 0; i < 7; i++) {
@@ -890,1117 +1127,69 @@ async function main() {
     }
   });
 
-  await check('History import dialog: period selection, progress and stop with simulated accounts', async () => {
-    const p = await context.newPage();
-    const payloads = [];
-    await p.route('**/api/settings', async (route) => {
-      if (route.request().method() !== 'GET') return route.continue();
-      const response = await route.fetch();
-      const body = await response.json();
-      body.myGames = { lichess: 'testuser' };
-      await route.fulfill({ response, json: body });
-    });
-    await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: true, at: null, added: 0, total: 0, error: null, running: false } }));
-    await p.route('**/api/mygames/history', async (route) => {
-      payloads.push(route.request().postDataJSON());
-      await route.fulfill({ json: { on: true, at: null, added: 2, total: 2, error: null, running: true, importingHistory: true } });
-    });
-    await p.route('**/api/mygames/stop', async (route) => {
-      payloads.push('stop');
-      await route.fulfill({ json: { on: true, at: null, added: 2, total: 2, error: null, running: false, importingHistory: false } });
-    });
-    try {
-      await p.goto(base + '/');
-      await p.getByRole('button', { name: 'Ρυθμίσεις', exact: true }).click();
-      await p.getByRole('button', { name: 'Εισαγωγή ιστορικού…' }).click();
-      const dialog = p.getByRole('dialog', { name: 'Εισαγωγή παλιών παρτίδων' });
-      await dialog.getByRole('button', { name: '6 μήνες' }).click();
-      await dialog.getByRole('button', { name: 'Έναρξη εισαγωγής' }).click();
-      await dialog.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      const status = p.locator('.mygames-status');
-      await status.getByRole('button', { name: 'Εισαγωγή… 2' }).waitFor();
-      await status.getByRole('button', { name: 'Διακοπή', exact: true }).click();
-      await status.getByRole('button', { name: 'Εισαγωγή ιστορικού…' }).waitFor();
-      assert(payloads[0]?.months === 6 && payloads[1] === 'stop', 'wrong history or stop request');
-    } finally { await p.close(); }
-  });
-
-  await check('Missing My Games shows a restore hint and hides unavailable history controls', async () => {
-    const settings = await ok('GET', '/api/settings');
-    const library = await ok('GET', '/api/library');
-    for (const [language, settingsName, hint] of [
-      ['el', 'Ρυθμίσεις', 'Με την αποθήκευση θα ξαναδημιουργηθεί η βάση «Οι παρτίδες μου» στη Βιβλιοθήκη.'],
-      ['de', 'Einstellungen', 'Beim Speichern wird die Datenbank „Meine Partien“ in der Bibliothek wiederhergestellt.'],
-    ]) {
-      const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-      const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-      await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language, myGames: { lichess: 'testuser' }, ui: { ...settings.ui, windows: 'tabs', guide: { off: true } } } }) : route.continue());
-      await p.route('**/api/library', (route) => route.fulfill({ json: { ...library, databases: library.databases.filter((d) => d.kind !== 'mygames') } }));
-      await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: true, at: null, added: 0, total: 0, error: null, running: false } }));
-      try {
-        await p.goto(base + '/');
-        await p.getByRole('button', { name: settingsName, exact: true }).first().click();
-        await p.locator('.mygames-set').getByText(hint, { exact: true }).waitFor();
-        assert(await p.locator('.mygames-status').count() === 0, 'missing database exposed history controls');
-      } finally { await isolated.close(); }
-    }
-  });
-
-  await check('My Games status translates dynamic values in Greek and German', async () => {
-    const settings = await ok('GET', '/api/settings');
-    for (const language of ['el', 'de']) {
-      const p = await context.newPage(); p.setDefaultTimeout(7000);
-      await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language, myGames: { lichess: 'testuser' } } }) : route.continue());
-      await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: true, at: 1760000000000, added: 2, total: 12, error: 'test-rate', running: false } }));
-      try {
-        await p.goto(base + '/');
-        await p.getByRole('button', { name: language === 'el' ? 'Ρυθμίσεις' : 'Einstellungen', exact: true }).click();
-        const status = p.locator('.mygames-status');
-        await status.getByText(language === 'el' ? /Τελευταίος έλεγχος/ : /Zuletzt geprüft um/).waitFor();
-        const text = await status.innerText();
-        assert(text.includes(language === 'el' ? '2 νέες (σύνολο 12)' : '2 neu (insgesamt 12)'), 'dynamic game counts were not translated');
-        assert(text.includes(language === 'el' ? 'Σφάλμα (test-rate)' : 'Fehler (test-rate)'), 'error text was not translated');
-      } finally { await p.close(); }
-    }
-  });
-
-  await check('Opponent preparation: retain, navigate and branch a repertoire line', async () => {
-    const prep = { id: 'test-prep', name: 'Test opponent', dbId: 'test-db', at: PREP_FIXTURE_AT, counts: { lichess: 0, chesscom: 0, local: 4 }, opts: { speeds: ['rapid'], months: 6, max: 250, rated: false, color: 'both' } };
-    const node = (m, c = []) => ({ m, n: 4, w: 2, d: 1, l: 1, last: 20250101, c });
-    const report = { games: 4, first: 20250101, last: 20250101, score: { white: [2, 1, 1], black: [0, 0, 0] }, speeds: [], ratings: [], opponents: [], recent: [], tree: { white: node('', [node('e4', [node('e5', [node('Nf3')]), node('c5')])]), black: { ...node(''), n: 0 } } };
-    const handler = (route) => route.fulfill({ json: route.request().url().endsWith('/report') ? report : { preps: [prep], running: [] } });
-    prepFixtureHandler = handler;
-    await page.route('**/api/prep**', handler);
-    {
-      await page.locator('[data-guide="tab-prep"]').click();
-      const explorer = page.locator('.prep-explorer');
-      const board = explorer.locator('svg.board');
-      await explorer.locator('.prep-tree tbody tr', { hasText: 'e4' }).click();
-      await explorer.locator('.prep-tree tbody tr', { hasText: 'e5' }).click();
-      await explorer.locator('.prep-tree tbody tr', { hasText: '♘f3' }).click();
-      await board.waitFor();
-      assert((await board.getAttribute('aria-label')).includes(FEN.nf3), 'wrong position at end of line');
-      await explorer.getByRole('button', { name: 'Προηγούμενη κίνηση' }).click();
-      assert((await board.getAttribute('aria-label')).includes(FEN.e4e5), 'previous move did not update position');
-      assert(await explorer.locator('.prep-crumb.is-future').count() === 1, 'continuation was lost');
-      await explorer.getByRole('button', { name: 'Επόμενη κίνηση' }).click();
-      assert((await board.getAttribute('aria-label')).includes(FEN.nf3), 'forward move did not restore position');
-      await board.dispatchEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
-      await board.waitFor({ state: 'visible' });
-      await page.waitForFunction((fen) => document.querySelector('.prep-explorer svg.board')?.getAttribute('aria-label')?.includes(fen), FEN.e4e5);
-      await explorer.getByRole('button', { name: 'Αρχή γραμμής' }).click();
-      await explorer.getByRole('button', { name: 'Επόμενη κίνηση' }).click();
-      await explorer.locator('.prep-tree tbody tr', { hasText: 'c5' }).click();
-      assert(await explorer.locator('.prep-crumb.is-future').count() === 0, 'old continuation survived branching');
-      assert(await explorer.locator('.prep-crumb').count() === 3, 'wrong branched line');
-      const flip = explorer.getByRole('button', { name: 'Αναστροφή σκακιέρας' });
-      await flip.click();
-      assert(await flip.getAttribute('aria-pressed') === 'true', 'board flip not applied');
-    }
-  });
-
-  await check('Language: switch Greek to German and back, preserving strategy lessons', async () => {
-    if (!(await page.locator('.tab.active', { hasText: 'Ρυθμίσεις' }).count())) await page.locator('.tab', { hasText: 'Ρυθμίσεις' }).click();
-    await win().locator('#set-appearance select').first().selectOption('de');
-    await page.locator('[data-guide="tab-library"]', { hasText: 'Datenbanken' }).waitFor();
-    assert(await page.locator('[data-guide="tab-library"]').getAttribute('title') === 'Datenbanken', 'German tab tooltip did not follow language');
+  await check('Καρτέλα Ανοίγματα: κινήσεις, βελάκια, ταξινόμηση στηλών, Πίσω/Μπροστά/Αρχή', async () => {
+    // from the library, not from its tab: the reload in the «Παίξε» check closes the tabs of databases
     await page.locator('[data-guide="tab-library"]').click();
-    const dbSearch = page.getByRole('textbox', { name: 'Datenbanken suchen' });
-    await dbSearch.fill('Unbekannt {count}');
-    await page.getByText('Keine Datenbank mit „Unbekannt {count}“.').waitFor();
-    await dbSearch.fill('');
-    assert((await ok('GET', '/api/settings')).language === 'de', 'German setting not persisted');
-    await page.locator('[data-guide="tab-prep"]').click();
-    await page.getByRole('toolbar', { name: 'Brettsteuerung' }).waitFor();
-    await page.getByText('letzte 6 Monate · bis zu 250 Partien · Rapid', { exact: true }).waitFor();
-    await page.getByText('Was Test opponent hier spielt', { exact: false }).waitFor();
-    const dePrepDate = await page.evaluate((at) => new Date(at).toLocaleString('de-DE'), PREP_FIXTURE_AT);
-    await page.getByText(`Aktualisiert ${dePrepDate}`, { exact: false }).waitFor();
-    await page.getByRole('button', { name: 'Anfang der Variante' }).waitFor();
-    await page.getByRole('button', { name: 'Neuer Gegner' }).click();
-    await page.getByText('Spielerprofile').waitFor();
-    await page.getByText('Umfang der Vorbereitung').waitFor();
-    await page.getByRole('option', { name: 'Die 250 neuesten' }).waitFor({ state: 'attached' });
-    await page.getByRole('option', { name: 'Letzte 6 Monate' }).waitFor({ state: 'attached' });
-    if (prepFixtureHandler) await page.unroute('**/api/prep**', prepFixtureHandler);
-    await page.locator('[data-guide="tab-tactics"]').click();
-    await page.locator('[data-guide="nav-strategy"]').click();
-    await page.locator('[data-guide="page-strategy"] .sl').waitFor();
-    await page.getByText('Capablanca – Teichmann, Berlin 1913: the isolated pawn', { exact: true }).waitFor();
-    await page.locator('[data-guide="nav-endgame"]').click();
-    await page.locator('.eg-course .bots-progress').getByText(/0 von \d+ angesehen/).waitFor();
-    await page.locator('.eg-group h2').first().getByText(/Stufe 1/).waitFor();
-    await page.locator('.eg-card').first().click();
-    await page.getByText(/Lektion 1 von \d+ ·/).waitFor();
-    const germanBoardLabel = await page.locator('[data-guide="page-endgame"] svg.board').first().getAttribute('aria-label');
-    assert(germanBoardLabel?.startsWith('Brett: ') && germanBoardLabel.includes('/'), 'German board label or FEN missing');
-    await page.getByRole('button', { name: 'Einstellungen', exact: true }).click();
-    await win().locator('#set-appearance select').first().selectOption('el');
-    await page.locator('[data-guide="tab-library"]', { hasText: 'Βάσεις' }).waitFor();
-    assert(await page.locator('[data-guide="tab-library"]').getAttribute('title') === 'Βάσεις', 'Greek tab tooltip did not follow language');
-    assert((await ok('GET', '/api/settings')).language === 'el', 'Greek setting not persisted');
-    await page.locator('[data-guide="tab-tactics"]').click();
-    await page.locator('[data-guide="nav-strategy"]').click();
-    await page.getByText('Capablanca – Teichmann, Βερολίνο 1913: το απομονωμένο πιόνι', { exact: true }).waitFor();
-    await page.locator('[data-guide="nav-endgame"]').click();
-    await page.locator('.eg-card').first().click();
-    const greekBoard = page.locator('[data-guide="page-endgame"] svg.board').first();
-    await greekBoard.waitFor();
-    const greekBoardLabel = await greekBoard.getAttribute('aria-label');
-    assert(greekBoardLabel?.startsWith('Σκακιέρα: ') && greekBoardLabel.includes('/'), 'Greek board label or FEN missing');
+    await win().locator('.db-card').filter({ hasText: DB_NAME }).getByRole('button', { name: 'Άνοιγμα' }).click();
+    await win().locator('.db-side button', { hasText: 'Ανοίγματα' }).click();
+    await win().locator('.openings-pane').waitFor();
+    // wait for starting tree to load (e4 and d4)
+    await win().locator('.op-tree .tree-move', { hasText: 'e4' }).waitFor();
+    // sort Opening Moves table by Move ascending (d4 before e4)
+    const moveTh = win().locator('.op-tree .tree-table:not(.ref-table) thead th').first();
+    await moveTh.click();
+    assert((await moveTh.getAttribute('aria-sort')) === 'ascending', 'η στήλη Κίνηση δεν ταξινομήθηκε αύξουσα');
+    const firstMoveText = await win().locator('.op-tree .tree-table:not(.ref-table) tbody .tree-move').first().textContent();
+    assert(firstMoveText?.trim() === 'd4', `περίμενα d4 πρώτο, βρέθηκε ${firstMoveText}`);
+    // click e4 in the tree, then play e5 on the board via drag
+    await win().locator('.op-tree .tree-move', { hasText: 'e4' }).click();
+    await win().locator('.op-tree .tree-move', { hasText: 'e5' }).waitFor();
+    await drag('e7', 'e5');
+    await waitFen(FEN.e4e5);
+    // reference games for 1.e4 e5 should appear (Kasparov 1-0 1985 / Anand 1/2-1/2 2021)
+    await win().locator('.op-tree .ref-table tbody tr').first().waitFor();
+    const refCount = await win().locator('.op-tree .ref-table tbody tr').count();
+    assert(refCount === 2, `περίμενα 2 παρτίδες στη 1.e4 e5, βρέθηκαν ${refCount}`);
+    // sort Reference Games table by White (ascending -> Anand before Kasparov, descending -> Kasparov before Anand, 3rd click -> reset)
+    const refWhiteTh = win().locator('.op-tree .ref-table thead th').first();
+    await refWhiteTh.click();
+    assert((await refWhiteTh.getAttribute('aria-sort')) === 'ascending', 'Λευκά δεν ταξινομήθηκε αύξουσα');
+    assert((await win().locator('.op-tree .ref-table tbody tr td').first().textContent())?.trim() === 'Anand', 'περίμενα Anand πρώτο');
+    await refWhiteTh.click();
+    assert((await refWhiteTh.getAttribute('aria-sort')) === 'descending', 'Λευκά δεν ταξινομήθηκε φθίνουσα');
+    assert((await win().locator('.op-tree .ref-table tbody tr td').first().textContent())?.trim() === 'Kasparov', 'περίμενα Kasparov πρώτο');
+    await refWhiteTh.click();
+    assert((await refWhiteTh.getAttribute('aria-sort')) === 'none', '3ο κλικ δεν επανέφερε την ταξινόμηση');
+    // sort by server-backed Result column (descending = 1-0 first -> Kasparov, ascending = 0-1/draw first -> Anand)
+    const refResTh = win().locator('.op-tree .ref-table thead th').nth(4);
+    await refResTh.click();
+    assert((await refResTh.getAttribute('aria-sort')) === 'descending', 'Αποτ. δεν ταξινομήθηκε φθίνουσα');
+    await page.waitForFunction(() => document.querySelector('.window.active .op-tree .ref-table tbody tr td')?.textContent?.trim() === 'Kasparov');
+    await refResTh.click();
+    assert((await refResTh.getAttribute('aria-sort')) === 'ascending', 'Αποτ. δεν ταξινομήθηκε αύξουσα');
+    await page.waitForFunction(() => document.querySelector('.window.active .op-tree .ref-table tbody tr td')?.textContent?.trim() === 'Anand');
+    // keyboard navigation: ArrowLeft steps back non-destructively, ArrowRight steps forward, Home -> start, End -> end
+    await keys('ArrowLeft');
+    await win().locator('.op-tree .tree-move', { hasText: 'e5' }).waitFor();
+    assert((await win().locator('.op-moves .pv-move.future').count()) === 1, 'η κίνηση e5 χάθηκε με ArrowLeft');
+    await keys('ArrowRight');
+    await waitFen(FEN.e4e5);
+    await keys('Home');
+    await waitFen(FEN.start);
+    await keys('End');
+    await waitFen(FEN.e4e5);
+    // switch back to Games tab cleanly
+    await win().locator('.db-side button', { hasText: 'Παρτίδες' }).click();
+    await win().locator('.gl-row').first().waitFor();
   });
 
-  await check('Live event notification translates while preserving event names', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', watchLive: true, ui: { ...settings.ui, guide: { off: true } } } }) : route.continue());
-    await p.route('**/api/watch/broadcasts', (route) => route.fulfill({ json: { active: [{ tour: { id: 'test-live', name: 'Turnier {events}', tier: 5 }, round: { ongoing: true } }] } }));
-    try {
-      await p.bringToFront();
-      await p.goto(base + '/');
-      const dot = p.locator('[data-guide="tab-watch"] .tab-dot');
-      await dot.waitFor();
-      assert(await dot.getAttribute('title') === 'Jetzt live: Turnier {events}', 'event tooltip not translated or event name changed');
-      assert(await dot.getAttribute('aria-label') === 'Jetzt live: Turnier {events}', 'event accessible label not translated');
-    } finally { await isolated.close(); await page.bringToFront(); }
-  });
-
-  if (process.env.RURU_RELAY_TEST_URL) await check('Friend game: save and shared-analysis handoff with local relay', async () => {
-    const relay = process.env.RURU_RELAY_TEST_URL;
-    assert(/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(relay), 'relay must be local');
-    const created = await fetch(`${relay}/api/new`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Host', color: 'white' }) });
-    assert(created.ok, 'cannot create local friend game');
-    const room = await created.json();
-    await page.evaluate((r) => localStorage.setItem('kb.friend.room', JSON.stringify(r)), { server: relay, id: room.id, token: room.token, name: 'Host' });
-    await page.locator('[data-guide="tab-friend"]').click();
-    const guestContext = await browser.newContext({ locale: 'en-US', viewport: { width: 1200, height: 900 } });
-    const guest = await guestContext.newPage(); guest.setDefaultTimeout(7000);
-    try {
-      await guest.addInitScript(() => localStorage.setItem('kb.online.lang', 'en'));
-      await guest.goto(`${relay}/g/${room.id}`);
-      await guest.getByRole('textbox', { name: 'Your name' }).fill('Guest');
-      await guest.getByRole('button', { name: 'Join the game' }).click();
-      const hostBoard = win().locator('svg.board'); await hostBoard.waitFor();
-      await win().getByText('Σειρά σου', { exact: true }).waitFor();
-      const doMove = async (p, board, from, to, black = false) => {
-        const box = await board.boundingBox(); assert(box, 'friend board missing');
-        for (const sq of [from, to]) {
-          const x = 'abcdefgh'.indexOf(sq[0]); const y = Number(sq[1]) - 1;
-          await p.mouse.click(box.x + (black ? 7.5 - x : x + 0.5) * box.width / 8, box.y + (black ? y + 0.5 : 7.5 - y) * box.height / 8);
-        }
-      };
-      await doMove(page, hostBoard, 'e2', 'e4');
-      await guest.locator('.bots-moves').getByText('e4').waitFor();
-      await doMove(guest, guest.locator('svg.board'), 'e7', 'e5', true);
-      await win().locator('.bots-moves').getByText('e5').waitFor();
-      guest.once('dialog', d => d.accept());
-      await guest.getByRole('button', { name: 'Resign', exact: true }).click();
-      await win().getByRole('button', { name: 'Αποθήκευση σε βάση' }).waitFor();
-      const before = (await ok('GET', '/api/library')).databases.find((d) => d.id === dbId).games;
-      await win().getByRole('button', { name: 'Αποθήκευση σε βάση' }).click();
-      const saveDialog = page.getByRole('dialog', { name: 'Αποθήκευση σε βάση' });
-      await saveDialog.locator('select').selectOption(dbId);
-      const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/api/db/${dbId}/games`));
-      await saveDialog.getByRole('button', { name: 'Αποθήκευση', exact: true }).click();
-      const savedResponse = await saved;
-      assert(savedResponse.ok(), 'game save failed');
-      const savedGame = await savedResponse.json();
-      assert(savedGame.ids?.length === 1, 'game save did not return one game');
-      const stored = await ok('GET', `/api/db/${dbId}/game/${savedGame.ids[0]}`);
-      assert(stored.pgn.includes('e4 e5'), 'saved game moves missing');
-      await saveDialog.waitFor({ state: 'detached' });
-      assert((await ok('GET', '/api/library')).databases.find((d) => d.id === dbId).games === before + 1, 'saved game count did not increase');
-      await win().locator('.play-over-actions').getByRole('button', { name: 'Κοινή ανάλυση', exact: true }).click();
-      await page.locator('.window.active .sa-head').waitFor();
-      await guest.getByText('Shared analysis ready').waitFor();
-      await guest.getByRole('button', { name: 'Join together' }).click();
-      await guest.waitForURL(/\/a\/[a-z2-9]{8}$/);
-      await guest.locator('.sa-notes .notation').waitFor();
-      await guest.locator('.sa-notes .notation').getByText('e4', { exact: true }).waitFor();
-      await page.locator('.window.active .sa-head').getByRole('button', { name: 'Απόκρυψη παρτιτούρας' }).click();
-      const hidden = guest.getByText('The host has hidden the notation (board only).');
-      await hidden.waitFor();
-      assert((await hidden.boundingBox())?.height >= 140, 'hidden-notation message has no layout space');
-      await page.locator('.window.active .sa-head').getByRole('button', { name: 'Εμφάνιση παρτιτούρας' }).click();
-      await guest.locator('.sa-notes .notation').getByText('e4', { exact: true }).waitFor();
-    } finally { await guestContext.close(); }
-  });
-
-  await check('Library removal synchronizes open windows', async () => {
-    const testName = 'Temporary synchronization fixture';
-    const created = await ok('POST', '/api/library/new', { name: testName });
-    const first = await context.newPage();
-    const second = await context.newPage();
-    first.setDefaultTimeout(7000); second.setDefaultTimeout(7000);
-    let removed = false;
-    try {
-      const connected = second.waitForEvent('websocket', { predicate: (ws) => ws.url().includes('/api/events') });
-      await first.goto(base + '/');
-      await second.goto(base + '/');
-      const socket = await connected;
-      const firstCard = first.locator('.db-card').filter({ hasText: testName });
-      const secondCard = second.locator('.db-card').filter({ hasText: testName });
-      await firstCard.waitFor(); await secondCard.waitFor();
-      await firstCard.dblclick();
-      const dbTab = first.locator('.tab').filter({ hasText: testName });
-      await dbTab.waitFor();
-      const event = socket.waitForEvent('framereceived', { predicate: ({ payload }) => {
-        try { const msg = JSON.parse(String(payload)); return msg.type === 'library' && Array.isArray(msg.data) && !msg.data.some((d) => d.id === created.entry.id); } catch { return false; }
-      } });
-      await ok('POST', `/api/library/${created.entry.id}/remove`, { deleteFiles: false });
-      removed = true;
-      await event;
-      await dbTab.waitFor({ state: 'detached' });
-      await firstCard.waitFor({ state: 'detached' });
-      await secondCard.waitFor({ state: 'detached' });
-    } finally {
-      if (!removed) await ok('POST', `/api/library/${created.entry.id}/remove`, { deleteFiles: false }).catch(() => {});
-      await first.close(); await second.close();
-    }
-  });
-
-  await check('Update progress display uses simulated state without downloading', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1100, height: 700 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const version = await ok('GET', '/api/version');
-    let downloads = 0;
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        constructor(...args) { super(...args); if (String(args[0]).includes('/api/events')) window.__updateTestSocket = this; }
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', updateCheck: true, autoUpdate: false } }) : route.continue());
-    await p.route('**/api/version', (route) => route.fulfill({ json: { ...version, links: { ...version.links, releases: 'https://example.invalid/releases' } } }));
-    await p.route('**/api/update', (route) => route.fulfill({ json: { current: '4.1.0', latest: '4.2.0', newer: true, url: 'https://example.invalid/releases', checkedAt: 0, setup: { url: 'https://example.invalid/setup', bytes: 1048576, sha256: '0'.repeat(64) }, installed: true } }));
-    await p.route('**/api/update/state', (route) => route.fulfill({ json: { status: 'downloading', version: '4.2.0', got: 524288, total: 1048576 } }));
-    await p.route('**/api/update/download', (route) => { downloads++; return route.fulfill({ json: {} }); });
-    try {
-      await p.goto(base + '/');
-      const progress = p.getByRole('progressbar', { name: 'Update wird heruntergeladen' });
-      await progress.waitFor();
-      assert(await progress.getAttribute('aria-valuenow') === '50', 'update percentage wrong');
-      await p.locator('.upd-prog').getByText(/512 KB \/ 1\.0 MB/).waitFor();
-      await p.locator('.update-banner').getByText('Ruru 4.2.0 ist verfügbar (installiert: 4.1.0).').waitFor();
-      await p.evaluate(() => window.__updateTestSocket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'update', data: null }) })));
-      const updateButton = p.getByRole('button', { name: 'Aktualisieren', exact: true });
-      await updateButton.waitFor();
-      assert(await updateButton.getAttribute('title') === '1.0 MB herunterladen und installieren', 'update tooltip was not translated');
-      assert(downloads === 0, 'test initiated a download');
-    } finally { await isolated.close(); }
-  });
-
-  await check('Settings expose automatic installation only when supported', async () => {
-    const settings = await ok('GET', '/api/settings');
-    const version = await ok('GET', '/api/version');
-    for (const available of [false, true]) {
-      const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-      const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-      const info = { ...version, autoUpdateAvailable: available, links: { ...version.links, releases: 'https://example.invalid/releases' } };
-      await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'en', updateCheck: false, ui: { ...settings.ui, windows: 'tabs', guide: { off: true } } } }) : route.continue());
-      await p.route('**/api/version', (route) => route.fulfill({ json: info }));
-      try {
-        await p.goto(base + '/');
-        await p.getByRole('button', { name: 'Settings', exact: true }).first().click();
-        const section = p.locator('#set-system');
-        await section.getByRole('checkbox', { name: 'Check for a new version at startup (asks GitHub only)' }).waitFor();
-        const install = section.getByRole('checkbox', { name: 'New versions download by themselves (~130 MB); install with one click whenever you like' });
-        assert((await install.count()) === (available ? 1 : 0), `automatic installer availability shown incorrectly: ${available}`);
-      } finally { await isolated.close(); }
-    }
-  });
-
-  await check('Saving My Games settings refreshes library even without a server event', async () => {
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const initial = { ...settings, myGames: null };
-    await p.route('**/api/settings', async (route) => {
-      if (route.request().method() === 'GET') return route.fulfill({ json: initial });
-      return route.fulfill({ json: { ...initial, ...route.request().postDataJSON() } });
-    });
-    await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: false, at: null, added: 0, total: 0, error: null, running: false } }));
-    try {
-      await p.goto(base + '/');
-      await p.getByRole('button', { name: 'Ρυθμίσεις', exact: true }).click();
-      const option = p.locator('#setting-mygames');
-      await option.locator('input[type="checkbox"]').check();
-      await p.locator('.mygames-set').getByLabel('Lichess').fill('testplayer');
-      const refreshed = p.waitForResponse((response) => response.request().method() === 'GET' && response.url().endsWith('/api/library'));
-      await p.locator('section.window.active').getByRole('button', { name: 'Αποθήκευση', exact: true }).click();
-      assert((await refreshed).ok(), 'library was not refreshed');
-    } finally { await p.close(); }
-  });
-
-  await check('My Games account setup from library uses the chosen accounts', async () => {
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    let payload = null; let syncRequests = 0; let releaseStatus; let rejectSave = false;
-    const statusGate = new Promise((resolve) => { releaseStatus = resolve; });
-    await p.route('**/api/mygames', async (route) => {
-      await statusGate;
-      await route.fulfill({ json: { on: false, at: null, added: 0, total: 0, error: null, running: false } }).catch(() => {});
-    });
-    await p.route('**/api/settings', async (route) => {
-      if (route.request().method() !== 'PUT') return route.continue();
-      payload = route.request().postDataJSON();
-      if (rejectSave) return route.fulfill({ status: 500, json: { error: 'fixture save failure' } });
-      await route.fulfill({ json: { ...settings, ...payload } });
-    });
-    await p.route('**/api/mygames/sync', (route) => { syncRequests++; return route.fulfill({ json: { on: false, at: null, added: 0, total: 0, error: null } }); });
-    try {
-      await p.goto(base + '/');
-      const card = p.locator('.db-card.mygames').first();
-      await card.getByRole('button', { name: 'Σύνδεση λογαριασμών' }).click();
-      const dialog = p.getByRole('dialog', { name: 'Λογαριασμοί Lichess / Chess.com' });
-      await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-      assert(syncRequests === 0, 'unconfigured sync sent a request');
-      releaseStatus();
-      await card.locator('.mg-accounts').click();
-      await dialog.getByLabel('Lichess').fill('bad username');
-      assert(await dialog.getByRole('button', { name: 'Αποθήκευση & Συγχρονισμός' }).isDisabled(), 'invalid account accepted');
-      await dialog.getByLabel('Lichess').fill('testplayer');
-      await dialog.getByLabel('Chess.com').fill('secondplayer');
-      rejectSave = true;
-      const failedSave = p.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'));
-      await dialog.getByRole('button', { name: 'Αποθήκευση & Συγχρονισμός' }).click();
-      assert((await failedSave).status() === 500, 'save failure was not simulated');
-      await dialog.waitFor({ state: 'visible' });
-      assert(syncRequests === 0, 'sync started despite failed save');
-      rejectSave = false;
-      const syncResponse = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/mygames/sync'));
-      await dialog.getByLabel('Chess.com').press('Enter');
-      assert((await syncResponse).ok(), 'configured sync was not started');
-      assert(syncRequests === 1, 'expected exactly one sync request');
-      await dialog.waitFor({ state: 'detached' });
-      assert(payload?.myGames?.lichess === 'testplayer' && payload?.myGames?.chesscom === 'secondplayer', 'wrong account settings');
-      await card.locator('.mg-accounts').getByText('Lichess: testplayer').waitFor();
-      await card.locator('.mg-accounts').getByText('Chess.com: secondplayer').waitFor();
-      await card.locator('.mg-accounts').click();
-      await dialog.getByLabel('Lichess').fill('');
-      await dialog.getByLabel('Chess.com').fill('');
-      const cleared = p.waitForResponse((response) => response.request().method() === 'PUT' && response.url().endsWith('/api/settings'));
-      await dialog.getByRole('button', { name: 'Αποθήκευση', exact: true }).click();
-      assert((await cleared).ok(), 'clearing accounts failed');
-      await dialog.waitFor({ state: 'detached' });
-      assert(payload?.myGames === null && syncRequests === 1, 'clearing accounts started a sync or kept configuration');
-    } finally { releaseStatus(); await p.close(); }
-  });
-
-  await check('Unconfigured My Games opens inline accounts while status loads', async () => {
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    let releaseStatus; let syncRequests = 0;
-    const gate = new Promise((resolve) => { releaseStatus = resolve; });
-    await p.route('**/api/mygames', async (route) => { await gate; await route.fulfill({ json: { on: false, at: null, added: 0, total: 0, error: null } }).catch(() => {}); });
-    await p.route('**/api/mygames/sync', (route) => { syncRequests++; return route.fulfill({ json: { on: false, added: 0 } }); });
-    try {
-      await p.goto(base + '/');
-      await p.locator('.db-card.mygames').first().dblclick();
-      assert(await p.locator('section.window.active').getByRole('button', { name: 'Εισαγωγή ιστορικού…' }).count() === 0, 'unconfigured database exposed history import');
-      await p.locator('section.window.active .mg-sync').click();
-      const dialog = p.getByRole('dialog', { name: 'Λογαριασμοί Lichess / Chess.com' });
-      await dialog.waitFor();
-      await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-      assert(syncRequests === 0, 'unconfigured database sent a sync request');
-      const active = p.locator('section.window.active');
-      assert(await active.locator('.mg-connect-strip').count() === 0, 'setup banner appeared before status loaded');
-      releaseStatus();
-      const strip = active.locator('.mg-connect-strip');
-      await strip.getByText('Σύνδεσε τον λογαριασμό σου στο Lichess ή Chess.com για να έρχονται οι παρτίδες σου εδώ με 1 κλικ.').waitFor();
-      await strip.getByRole('button', { name: 'Σύνδεση λογαριασμών' }).click();
-      await dialog.waitFor();
-      await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-      await strip.getByRole('button', { name: 'Κλείσιμο' }).click();
-      await strip.waitFor({ state: 'detached' });
-      await active.getByRole('button', { name: 'Παίκτες', exact: true }).click();
-      await active.getByRole('button', { name: 'Παρτίδες', exact: true }).click();
-      assert(await strip.count() === 0 && syncRequests === 0, 'dismissed banner returned or sent a sync request');
-    } finally { releaseStatus(); await p.close(); }
-  });
-
-  await check('Configured My Games sync respects cooldown', async () => {
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const configured = { ...settings, myGames: { lichess: 'testplayer' } };
-    let requests = 0; let historyMonths = null; let stopRequests = 0;
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: configured }) : route.continue());
-    await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: true, at: 1765987200000, added: 2, total: 12, error: 'test-rate', running: false } }));
-    await p.route('**/api/mygames/history', (route) => {
-      historyMonths = route.request().postDataJSON().months;
-      return route.fulfill({ json: { on: true, at: null, added: 3, total: 15, error: null, running: true, importingHistory: true } });
-    });
-    await p.route('**/api/mygames/stop', (route) => {
-      stopRequests++;
-      return route.fulfill({ json: { on: true, at: null, added: 3, total: 15, error: null, running: false, importingHistory: false } });
-    });
-    await p.route('**/api/mygames/sync', (route) => {
-      requests++;
-      return route.fulfill({ json: { on: true, at: Date.now(), added: 0, total: 0, error: null, running: false, nextAllowedAt: Date.now() + 60000 } });
-    });
-    try {
-      await p.goto(base + '/');
-      const button = p.locator('.db-card.mygames .mg-sync');
-      await button.getByText('Συγχρονισμός', { exact: true }).waitFor();
-      assert(await p.locator('.library-window .toolbar').getByRole('button', { name: 'Lichess / Chess.com', exact: true }).count() === 0, 'restore shortcut shown while My Games exists');
-      await button.click();
-      await button.locator('.mg-left').waitFor();
-      assert(await button.isDisabled(), 'cooldown did not disable sync');
-      assert(requests === 1, 'unexpected number of sync requests');
-      await p.locator('.db-card.mygames').first().dblclick();
-      const accounts = p.locator('section.window.active .mg-accounts');
-      await accounts.getByText('Lichess: testplayer').waitFor();
-      assert(await p.locator('section.window.active .mg-connect-strip').count() === 0, 'configured account showed setup banner');
-      await p.locator('section.window.active').getByRole('button', { name: 'Εισαγωγή ιστορικού…' }).click();
-      const history = p.getByRole('dialog', { name: 'Εισαγωγή παλιών παρτίδων' });
-      await history.getByRole('button', { name: '6 μήνες' }).click();
-      await history.getByRole('button', { name: 'Έναρξη εισαγωγής' }).click();
-      await history.getByRole('button', { name: 'Διακοπή' }).click();
-      assert(historyMonths === 6 && stopRequests === 1, 'direct history sent wrong start or stop request');
-      await history.getByRole('button', { name: 'Κλείσιμο' }).last().click();
-      await accounts.click();
-      const dialog = p.getByRole('dialog', { name: 'Λογαριασμοί Lichess / Chess.com' });
-      await dialog.getByText(/Τελευταίος έλεγχος.*2 νέες.*12/).waitFor();
-      await dialog.getByText(/Σφάλμα \(test-rate\)/).waitFor();
-      await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-      assert(requests === 1, 'opening accounts sent an extra sync');
-    } finally { await p.close(); }
-  });
-
-  await check('My Games setup banner uses German and opens the account dialog', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', myGames: null } }) : route.continue());
-    await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: false, at: null, added: 0, total: 0, error: null } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('.db-card.mygames').first().dblclick();
-      const strip = p.locator('section.window.active .mg-connect-strip');
-      await strip.getByText('Verbinde dein Lichess- oder Chess.com-Konto, um deine Partien mit einem Klick zu importieren.').waitFor();
-      await strip.getByRole('button', { name: 'Konten verbinden' }).click();
-      await p.getByRole('dialog', { name: /Lichess.*Chess.com/ }).waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('Missing My Games can be reconnected regardless of filter or dismissed flag', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const library = await ok('GET', '/api/library');
-    const missing = { ...library, databases: library.databases.filter((d) => d.kind !== 'mygames') };
-    const initial = { ...settings, language: 'el', myGames: { lichess: 'existinguser' }, myGamesDismissed: false, ui: { ...settings.ui, library: { filter: 'fav' }, guide: { off: true } } };
-    let releaseLibrary; const gate = new Promise((resolve) => { releaseLibrary = resolve; });
-    let saved = null, syncRequests = 0;
-    await p.route('**/api/library', async (route) => { await gate; await route.fulfill({ json: missing }).catch(() => {}); });
-    await p.route('**/api/settings', (route) => {
-      if (route.request().method() === 'GET') return route.fulfill({ json: initial });
-      saved = route.request().postDataJSON();
-      return route.fulfill({ json: { ...initial, ...saved } });
-    });
-    await p.route('**/api/mygames/sync', (route) => { syncRequests++; return route.fulfill({ json: { on: true, at: null, added: 0, total: 0, error: null } }); });
-    try {
-      await p.goto(base + '/');
-      const shortcut = p.getByRole('button', { name: 'Lichess / Chess.com', exact: true });
-      assert(await shortcut.count() === 0, 'shortcut appeared before library loaded');
-      releaseLibrary();
-      await shortcut.waitFor();
-      assert(await p.locator('.mg-restore').count() === 0, 'test did not exercise non-all filter');
-      await shortcut.click();
-      const dialog = p.getByRole('dialog', { name: 'Λογαριασμοί Lichess / Chess.com' });
-      assert(await dialog.getByLabel('Lichess').inputValue() === 'existinguser', 'existing account was not prefilled');
-      await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-      assert(saved === null && syncRequests === 0, 'cancelling reconnect changed settings or synced');
-      await shortcut.click();
-      const syncResponse = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/mygames/sync'));
-      await dialog.getByRole('button', { name: 'Αποθήκευση & Συγχρονισμός' }).click();
-      assert((await syncResponse).ok() && saved?.myGames?.lichess === 'existinguser' && syncRequests === 1, 'reconnect did not save and sync the existing account once');
-    } finally { releaseLibrary(); await isolated.close(); }
-  });
-
-  await check('Invalid optional account does not expose history for another saved account', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    let writes = 0;
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'el', myGames: { chesscom: 'savedplayer' }, ui: { ...settings.ui, windows: 'tabs', guide: { off: true } } } }) : (writes++, route.fulfill({ status: 500, json: { error: 'unexpected write' } })));
-    await p.route('**/api/mygames', (route) => route.fulfill({ json: { on: true, at: null, added: 0, total: 0, error: null, running: false } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('.db-card.mygames .mg-accounts').click();
-      const dialog = p.getByRole('dialog', { name: 'Λογαριασμοί Lichess / Chess.com' });
-      await dialog.getByRole('button', { name: 'Εισαγωγή ιστορικού…' }).waitFor();
-      await dialog.getByLabel('Lichess').fill('bad username');
-      assert(await dialog.getByRole('button', { name: 'Εισαγωγή ιστορικού…' }).count() === 0, 'invalid account left history enabled');
-      assert(await dialog.getByRole('button', { name: 'Αποθήκευση & Συγχρονισμός' }).isDisabled(), 'invalid account could be saved');
-      await dialog.getByRole('button', { name: 'Άκυρο' }).click();
-      assert(writes === 0, 'invalid account changed settings');
-    } finally { await isolated.close(); }
-  });
-
-  await check('My Games restore action accepts accounts after unlinking', async () => {
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const library = await ok('GET', '/api/library');
-    const dismissed = { ...settings, myGames: null, myGamesDismissed: true };
-    let payload = null;
-    let syncRequests = 0;
-    await p.route('**/api/mygames/sync', (route) => { syncRequests++; return route.fulfill({ json: { on: true, at: null, added: 0, total: 0, error: null } }); });
-    await p.route('**/api/settings', async (route) => {
-      if (route.request().method() === 'GET') return route.fulfill({ json: dismissed });
-      payload = route.request().postDataJSON();
-      return route.fulfill({ json: { ...dismissed, ...payload, myGamesDismissed: false } });
-    });
-    await p.route('**/api/library', (route) => route.fulfill({ json: { ...library, databases: library.databases.filter((d) => d.kind !== 'mygames') } }));
-    try {
-      await p.goto(base + '/');
-      await p.getByRole('button', { name: /Σύνδεση λογαριασμών για επαναφορά/ }).click();
-      const dialog = p.getByRole('dialog', { name: 'Λογαριασμοί Lichess / Chess.com' });
-      await dialog.getByText('Με την αποθήκευση θα ξαναδημιουργηθεί η βάση «Οι παρτίδες μου» στη Βιβλιοθήκη.', { exact: true }).waitFor();
-      assert(await dialog.getByRole('button', { name: 'Αποθήκευση' }).isDisabled(), 'empty account can restore');
-      await dialog.getByLabel('Lichess').press('Enter');
-      assert(payload === null && syncRequests === 0, 'Enter bypassed the empty-account safeguard');
-      await dialog.getByLabel('Lichess').fill('restoreuser');
-      const syncResponse = p.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/api/mygames/sync'));
-      await dialog.getByRole('button', { name: 'Αποθήκευση & Συγχρονισμός' }).click();
-      assert((await syncResponse).ok(), 'restore did not start synchronization');
-      assert(syncRequests === 1, 'restore sent an unexpected number of sync requests');
-      await dialog.waitFor({ state: 'detached' });
-      assert(payload?.myGames?.lichess === 'restoreuser', 'restoration did not send the selected account');
-    } finally { await p.close(); }
-  });
-
-  await check('Guide shows openings and OTB topics without replacing Greek text', async () => {
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const seen = ['welcome', 'improve', 'puzzles', 'tactics', 'endgame', 'strategy', 'bots', 'friend', 'watch', 'prep', 'books', 'board'];
-    const mocked = { ...settings, ui: { ...settings.ui, guide: { off: false, seen } } };
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: mocked }) : route.continue());
-    await p.route('**/api/settings/ui', (route) => route.fulfill({ json: mocked }));
-    await p.route('**/api/otb/tournaments**', (route) => route.fulfill({ json: { source: 'local', sourceLabel: 'test', stale: false, tournaments: [] } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.locator('[data-guide="nav-openings"]').click();
-      const openings = p.getByRole('dialog', { name: 'Ανοίγματα' });
-      await openings.getByText(/Εκπαίδευση ρεπερτορίου/).waitFor();
-      await openings.getByRole('button', { name: 'Κατάλαβα' }).click();
-      await p.locator('[data-guide="tab-otb"]').click();
-      const otb = p.getByRole('dialog', { name: 'Τουρνουά OTB' });
-      await otb.getByText(/Βρες τουρνουά OTB/).waitFor();
-      await otb.getByRole('button', { name: 'Κατάλαβα' }).click();
-      await p.locator('[data-guide="tab-share"]').click();
-      const share = p.getByRole('dialog', { name: 'Κοινή ανάλυση' });
-      await share.getByText(/Υπάρχουν και αντιδράσεις Owl/).waitFor();
-      await share.getByRole('button', { name: 'Κατάλαβα' }).click();
-    } finally { await p.close(); }
-  });
-
-  await check('German Ruru comment in full analysis with simulated engine evaluations', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const testEngine = { id: 'fixture-engine', name: 'Test engine', path: '/test/engine', options: {} };
-    const mockSettings = { ...settings, language: 'de', engines: [testEngine], defaultEngine: testEngine.id, ui: { ...settings.ui, guide: { off: true }, ruruCard: true } };
-    const startFen = '6k1/5ppp/8/n7/8/8/8/R5K1 b - - 0 1';
-    const endFen = '6k1/5ppp/8/8/2n5/8/8/R5K1 w - - 1 2';
-    const evals = [
-      { ply: 0, fen: startFen, cp: 0, mate: null, depth: 20, best: ['h6'], bestUci: ['h7h6'] },
-      { ply: 1, fen: endFen, cp: null, mate: 1, depth: 20, best: ['Ra8#'], bestUci: ['a1a8'] },
-    ];
-    await ok('POST', `/api/db/${dbId}/games`, { pgn: `[Event "Coach fixture"]\n[White "Coach Test"]\n[Black "Opponent Test"]\n[Result "*"]\n[SetUp "1"]\n[FEN "${startFen}"]\n\n1... Nc4 *` });
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        constructor(...args) { super(...args); if (String(args[0]).includes('/api/events')) window.__reviewTestSocket = this; }
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: mockSettings }) : route.continue());
-    await p.route('**/api/analysis/game', (route) => route.fulfill({ json: { id: 'fixture-review', total: 2 } }));
-    await p.route('**/api/analysis/game/fixture-review', (route) => route.fulfill({ json: { evals } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('.db-card').filter({ hasText: DB_NAME }).dblclick();
-      await p.locator('section.window.active .gl-row').filter({ hasText: 'Coach Test' }).dblclick();
-      const activeWindow = p.locator('section.window.active');
-      await activeWindow.getByRole('button', { name: 'Vollständige Analyse', exact: true }).click();
-      const panel = activeWindow.locator('.review-panel');
-      await panel.getByRole('button', { name: 'Start', exact: true }).click();
-      await panel.locator('button.danger').waitFor();
-      await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      await p.evaluate(() => window.__reviewTestSocket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'gameAnalysis', data: { id: 'fixture-review', status: 'done', done: 2, total: 2, pass: 1 } }) })));
-      const summary = activeWindow.getByRole('dialog', { name: 'Ruru über die Partie' });
-      await summary.waitFor();
-      await p.setViewportSize({ width: 820, height: 900 });
-      const footerFits = await summary.locator('.rc-foot').evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
-      assert(footerFits, 'Ruru dialog actions overflowed at the narrower viewport');
-      await p.setViewportSize({ width: 1400, height: 900 });
-      const summaryText = await summary.locator('.rc-text').innerText();
-      assert(summaryText.includes('Die Partie entschied sich bei 1... Nc4??') && summaryText.includes('erlaubt Matt in 1'), `summary was not translated: ${summaryText}`);
-      await summary.getByRole('button', { name: 'Details anzeigen' }).click();
-      await summary.waitFor({ state: 'detached' });
-      await panel.getByRole('tab', { name: 'Zusammenfassung' }).click();
-      const blunder = panel.locator('.rv-cnt.q-blunder:not([disabled])');
-      await blunder.waitFor();
-      assert(await blunder.getAttribute('title') === 'Patzer: 1 — klicken für den nächsten Zug', 'review counter tooltip was not translated');
-      await blunder.click();
-      await panel.getByRole('tab', { name: 'Coach' }).waitFor();
-      await panel.getByRole('tab', { name: 'Coach' }).click();
-      await panel.locator('.rv-coach-text').getByText(/Erlaubt Matt in 1: Die Grundreihe ist schwach/).waitFor();
-      await panel.locator('.rv-coach-text .rv-san').getByText('h6', { exact: true }).waitFor();
-      await panel.locator('.rv-coach-text').getByText(/war besser/).waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('Reference index dialog translates values and rebuilds the selected temporary database', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const indexName = 'Index fixture e2e';
-    const indexFile = path.join(docs, `${indexName}.pgn`);
-    fs.writeFileSync(indexFile, PGN, 'utf8');
-    const indexDbId = (await ok('POST', '/api/library/open', { path: indexFile })).opened[0].entry.id;
-    await waitJobs(indexDbId);
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, referenceDb: indexDbId } } }) : route.continue());
-    try {
-      await p.goto(base + '/');
-      await p.getByRole('button', { name: 'Referenzdatenbank', exact: true }).click();
-      const refDialog = p.getByRole('dialog', { name: 'Referenzdatenbank' });
-      await refDialog.getByText('Jede Datenbank mit vielen Partien, z. B. GreekBase (PGN, ChessBase .cbh/.cbv, Scid .si4/.si5).', { exact: true }).waitFor();
-      await refDialog.getByRole('button', { name: 'Schließen' }).click();
-      await p.locator('.db-card').filter({ hasText: indexName }).dblclick();
-      await p.locator('section.window.active .gl-row').filter({ hasText: 'Kasparov, Garry' }).first().dblclick();
-      await p.waitForFunction(async (id) => {
-        const response = await fetch(`/api/db/${id}/info`);
-        if (!response.ok) return false;
-        const info = await response.json();
-        return Boolean(info.index && !info.index.stale);
-      }, indexDbId, { timeout: 30000 });
-      const active = p.locator('section.window.active');
-      await active.getByRole('button', { name: 'Referenz', exact: true }).click();
-      await active.locator('button[title="Indextiefe ändern / Stellungsindex neu erstellen…"]').click();
-      const dialog = p.getByRole('dialog', { name: `Stellungsindex (${indexName})` });
-      await dialog.waitFor();
-      await dialog.getByText(/Geschätzter Speicherbedarf \(\d+ Partien\)/).waitFor();
-      await dialog.getByText(/Aktueller Index:/).waitFor();
-      await dialog.locator('select').selectOption('40');
-      await dialog.locator('select option[value="40"]').getByText(/20 Züge \(40 Halbzüge\)/).waitFor({ state: 'attached' });
-      const response = p.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(`/api/library/${indexDbId}/reindex`));
-      await dialog.getByRole('button', { name: 'Neu erstellen' }).click();
-      const rebuilt = await response;
-      assert(rebuilt.ok() && rebuilt.request().postDataJSON().maxPly === 40, 'wrong database or index depth');
-      await waitJobs(indexDbId);
-      assert((await ok('GET', `/api/db/${indexDbId}/info`)).index?.maxPly === 40, 'index was not rebuilt to the selected depth');
-    } finally { await isolated.close(); await ok('POST', `/api/library/${indexDbId}/remove`, { deleteFiles: true }).catch(() => {}); }
-  });
-
-  await check('German rating chart localizes accessible summary, values and dates', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const dashboard = await ok('GET', '/api/tactics/dashboard?days=30');
-    const fixture = { ...dashboard, global: { ...dashboard.global, nb: 2, firstWins: 1 }, totals: { ...dashboard.totals, attempts: 2, puzzles: 2 }, solveTime: { median: 3000, count: 2, buckets: [{ from: 0, to: 10, n: 2 }] }, ratingHistory: [{ day: '2026-01-03', standard: 1200, blitz: 1100, n: 2 }, { day: '2026-01-05', standard: 1250, blitz: 1150, n: 3 }] };
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, improvePage: 'tactics', guide: { off: true } } } }) : route.continue());
-    await p.route('**/api/tactics/dashboard?*', (route) => route.fulfill({ json: fixture }));
-    await p.route('**/api/tactics/history?*', (route) => route.fulfill({ json: { total: 0, items: [] } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.getByRole('button', { name: 'Statistiken', exact: true }).click();
-      const chart = p.locator('.tx-chart');
-      const svg = chart.locator('svg.tx-chart-svg');
-      await svg.waitFor();
-      assert(await svg.getAttribute('aria-label') === 'Wertung pro Tag: von 1.200 (3/1) auf 1.250 (5/1)', 'rating chart accessible summary was not localized');
-      await chart.getByText('Veränderung im Zeitraum: +50', { exact: true }).waitFor();
-      await svg.focus(); await svg.press('Home');
-      const day = await p.evaluate(() => new Date('2026-01-03T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' }));
-      await chart.locator('.vbars-readout').getByText(day, { exact: false }).waitFor();
-      await chart.locator('.vbars-readout').getByText('2 Aufgaben', { exact: false }).waitFor();
-      await chart.getByRole('button', { name: 'Tabelle' }).click();
-      await chart.getByRole('columnheader', { name: 'Tag', exact: true }).waitFor();
-      await chart.getByRole('cell', { name: day, exact: true }).waitFor();
-      const bars = p.locator('.chart-vertical');
-      await bars.getByRole('listitem', { name: /2 Aufgaben/ }).waitFor();
-      await bars.getByRole('button', { name: 'Tabelle' }).click();
-      await bars.getByRole('columnheader', { name: 'Anzahl', exact: true }).waitFor();
-      await bars.getByRole('cell', { name: '2 Aufgaben', exact: true }).waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('German engine practice displays localized guidance and feedback', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const sources = await ok('GET', '/api/tactics/sources');
-    const fen = '6k1/5ppp/8/8/8/8/P7/6K1 w - - 0 1';
-    const name = { el: 'Δοκιμή', en: 'Practice fixture' };
-    const fixture = { key: 'practice-fixture', kind: 'collection', group: 'fixture', section: 'tactics', cat: 'combos', name, about: name, solution: 'none', mode: 'practice', count: 1, state: 'imported', job: null };
-    const puzzle = { id: 'practice-fixture-1', source: fixture.key, sourceName: name, fen, moves: [], pre: false, color: 'white', solverMoves: 0, rating: 1500, rd: null, popularity: null, plays: null, approximate: false, themes: [], opening: null, gameUrl: null, ply: null, mate: false, kind: 'practice', goal: { kind: 'play', result: 'win' }, meta: null };
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, improvePage: 'tactics' } } }) : route.continue());
-    await p.route('**/api/tactics/sources', (route) => route.fulfill({ json: { ...sources, sources: [fixture] } }));
-    await p.route('**/api/tactics/collection/practice-fixture?*', (route) => route.fulfill({ json: { key: fixture.key, name, about: name, section: 'tactics', mode: 'practice', solution: 'none', parts: [{ name: '', n: 1 }], file: '', total: 1, offset: 0, progress: { tried: 0, solved: 0 }, items: [{ index: 0, id: puzzle.id, seq: 1, title: 'Fixture', rating: 1500, status: null }] } }));
-    await p.route('**/api/tactics/collection/practice-fixture/at?*', (route) => route.fulfill({ json: { total: 1, index: 0, puzzle } }));
-    await p.route('**/api/tactics/engine', (route) => {
-      const start = route.request().postDataJSON().fen === fen;
-      return route.fulfill({ json: { engine: true, lines: [{ cp: start ? 300 : 0, mate: null, depth: 12, uci: start ? ['a2a3'] : ['g7g6'], san: start ? ['a3'] : ['g6'] }] } });
-    });
-    await p.route('**/api/tactics/attempt', (route) => route.fulfill({ json: { firstTry: true, attemptId: 1, median: null } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.getByRole('button', { name: 'Sammlungen', exact: true }).click();
-      await p.getByRole('button', { name: 'Der Reihe nach lösen' }).click();
-      await p.getByText('Die Quelle enthält keine Lösung für diese Stellung.', { exact: false }).waitFor();
-      await p.getByText(/Ziel: die Stellung gewinnen \(Bewertung \+3,0\)\. Zug 1 von 10/).waitFor();
-      const hints = p.getByRole('list', { name: 'Hinweise' });
-      await hints.getByRole('button', { name: /Anzeigen/ }).click();
-      await hints.getByText('Der Bauer auf a2').waitFor();
-      await hints.getByRole('button', { name: /Anzeigen/ }).click();
-      await hints.getByText('Zieht nach a3').waitFor();
-      const box = await p.locator('.tx-board svg.board').first().boundingBox();
-      assert(box, 'practice board missing');
-      for (const sq of ['a2', 'a3']) await p.mouse.click(box.x + ('abcdefgh'.indexOf(sq[0]) + 0.5) * box.width / 8, box.y + (8.5 - Number(sq[1])) * box.height / 8);
-      await p.getByText('a3 verschlechtert die Stellung: +3,0 → 0,0. Versuche einen anderen Zug.').waitFor();
-      await p.getByRole('button', { name: 'Warum war der Zug falsch?' }).click();
-      const refutation = p.getByRole('region', { name: 'Widerlegung' });
-      await refutation.getByText(/Nach 1\.a3 antwortet Schwarz mit/).waitFor();
-      await refutation.getByText('1…g6', { exact: true }).waitFor();
-      await refutation.getByText('Engine, Tiefe 12. Der rote Pfeil zeigt die Antwort.').waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('German lesson solves the main line and opponent sub-variation', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const sources = await ok('GET', '/api/tactics/sources');
-    const fen = FEN.start;
-    const name = { el: 'Δοκιμή', en: 'Lesson fixture' };
-    const fixture = { key: 'lesson-fixture', kind: 'collection', group: 'fixture', section: 'tactics', cat: 'combos', name, about: name, solution: 'lines', mode: 'solve', count: 1, state: 'imported', job: null };
-    const solution = '1. e4 e5 (1... c5 2. Nf3) 2. Nf3 *';
-    const puzzle = { id: 'lesson-fixture-1', source: fixture.key, sourceName: name, fen, moves: ['e2e4', 'e7e5', 'g1f3'], pre: false, color: 'white', solverMoves: 2, rating: 1500, rd: null, popularity: null, plays: 1234, approximate: false, themes: [], opening: null, gameUrl: null, ply: null, mate: false, kind: 'solve', goal: null, meta: { lesson: true, goal: 'win', title: { el: 'Μάθημα', en: 'Lesson' }, solution, solutionEn: solution, book: 'Buch {year}', author: 'Autor {book}', year: 1901, page: 42, diagram: 3, annotations: 'Ruru' } };
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, improvePage: 'tactics' } } }) : route.continue());
-    await p.route('**/api/tactics/sources', (route) => route.fulfill({ json: { ...sources, sources: [fixture] } }));
-    await p.route('**/api/tactics/collection/lesson-fixture?*', (route) => route.fulfill({ json: { key: fixture.key, name, about: name, section: 'tactics', mode: 'solve', solution: 'lines', parts: [{ name: '', n: 1 }], file: '', total: 1, offset: 0, progress: { tried: 0, solved: 0 }, items: [{ index: 0, id: puzzle.id, seq: 1, title: 'Fixture', rating: 1500, status: null }] } }));
-    await p.route('**/api/tactics/collection/lesson-fixture/at?*', (route) => route.fulfill({ json: { total: 1, index: 0, puzzle } }));
-    await p.route('**/api/tactics/attempt', (route) => route.fulfill({ json: { firstTry: true, attemptId: 1, median: null, card: { deck: 1, due: Date.now() + 5 * 60_000, scheduledDays: 0 } } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.getByRole('button', { name: 'Sammlungen', exact: true }).click();
-      await p.getByRole('button', { name: 'Der Reihe nach lösen' }).click();
-      await p.getByText('Ziel: Weiß gewinnt.').waitFor();
-      const board = p.locator('.tx-board svg.board').first();
-      const play = async (from, to) => {
-        const box = await board.boundingBox(); assert(box, 'lesson board missing');
-        for (const sq of [from, to]) await p.mouse.click(box.x + ('abcdefgh'.indexOf(sq[0]) + 0.5) * box.width / 8, box.y + (8.5 - Number(sq[1])) * box.height / 8);
-      };
-      await play('e2', 'e4');
-      await p.waitForFunction(() => document.querySelector('.tx-board svg.board')?.getAttribute('aria-label')?.includes('rnbqkbnr/pppp1ppp/8/4p3/4P3'));
-      await play('g1', 'f3');
-      await p.getByText('Nebenvariante 1 von 1 der Lösung').waitFor();
-      await p.getByText('Richtig! Zurück zur Lösung: Was geschieht, wenn Schwarz 1…c5 spielt?').waitFor();
-      await p.getByText('Schwarz spielte 1…c5 statt der Hauptvariante. Finde die Fortsetzung.').waitFor();
-      await play('g1', 'f3');
-      await p.getByText('Richtig! Beim ersten Versuch gelöst').waitFor();
-      await p.getByText('Nächste Wiederholung in 5 Minuten.', { exact: true }).waitFor();
-      await p.getByText(/1\.234 Lösungsversuche$/).waitFor();
-      await p.getByText('Stellung: Autor {book}, „Buch {year}“ (1901), S. 42, Diagramm 3. Erläuterungen: Ruru.', { exact: true }).waitFor();
-      await p.getByText('Einschließlich der Nebenvariante der Lösung.').waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('German tournament country search and source licence text', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const raw = ['GR', 'DE', 'US'].map((country) => ({
-      id: `language-test-${country}`, title: `Fixture ${country}`, is_tournament_announcement: true,
-      eligibility: { open_to_public: true, registration_deadline: '2098-12-01', max_participants: 128 }, location: { country_code: country },
-      dates: { start_date: '2099-01-01', rounds: 9, max_rounds_per_day: 2 }, links: { official_source_url: 'https://example.invalid/event' },
-    }));
-    raw.push({ ...raw[0], id: 'ongoing-fixture', title: 'Ongoing fixture', dates: { start_date: '2000-01-01', end_date: '2099-12-31', rounds: 9, max_rounds_per_day: 2 } });
-    raw.push({ ...raw[0], id: 'closed-fixture', title: 'Closed fixture', eligibility: { ...raw[0].eligibility, open_to_public: false } });
-    const tournaments = parseOtbCatalog(raw).tournaments;
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, improvePage: 'tactics', guide: { off: true } } } }) : route.continue());
-    await p.route('**/api/otb/tournaments**', (route) => route.fulfill({ json: { tournaments, source: 'local', sourceLabel: 'fixture', stale: false, error: null, skippedInvalid: 0 } }));
-    let scoutRequests = 0;
-    await p.route('**/api/otb/scout-xlsx', (route) => {
-      scoutRequests++;
-      if (route.request().postDataJSON().fileName === 'broken.xlsx') return route.continue();
-      return route.fulfill({ json: { fileName: 'fixture.xlsx', warnings: ['Δεν βρέθηκαν γραμμές παικτών κάτω από την επικεφαλίδα.', 'Source note {literal}'], players: [{ rank: 1, title: 'GM', name: 'Spieler {count}', fideId: '123', rating: 2500, fed: 'GER' }], stats: { totalPlayers: 1, ratedPlayers: 1, avgElo: 2500, top10AvgElo: 2500, federations: 1, titles: { GM: 1, IM: 0, FM: 0, WGM: 0, WIM: 0, CM: 0, WFM: 0, WCM: 0 } } } });
-    });
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-otb"]').click();
-      await p.locator('.otb-card').filter({ hasText: 'Fixture GR' }).waitFor();
-      await p.getByRole('button', { name: 'Laufende Turniere ausgeblendet: 1' }).waitFor();
-      await p.getByRole('button', { name: 'Geschlossene oder beschränkte Turniere ausgeblendet: 1' }).waitFor();
-      await p.locator('.otb-card').filter({ hasText: 'Fixture GR' }).click();
-      await p.getByText('Wichtiger Hinweis:', { exact: true }).waitFor();
-      await p.getByText('Turnierdaten werden automatisch ausgelesen', { exact: false }).waitFor();
-      const scout = p.locator('.otb-scout').first();
-      const fileInput = scout.locator('input[type=file]');
-      await fileInput.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('not an xlsx') });
-      await scout.getByText('Wähle eine von Chess-Results exportierte Excel-Datei (.xlsx).', { exact: true }).waitFor();
-      assert(scoutRequests === 0, 'invalid file reached the server');
-      await fileInput.setInputFiles({ name: 'broken.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('not a zip') });
-      await scout.getByText('Ungültige .xlsx-Datei: Es wurde keine gültige ZIP-Struktur gefunden.', { exact: true }).waitFor();
-      assert(scoutRequests === 1, 'real invalid XLSX request was not sent');
-      await fileInput.setInputFiles({ name: 'fixture.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('mock') });
-      await scout.getByText('Elo-Durchschnitt', { exact: true }).waitFor();
-      await scout.getByText('Unter der Kopfzeile wurden keine Spielerzeilen gefunden. · Source note {literal}', { exact: true }).waitFor();
-      await scout.getByRole('button', { name: 'Vorbereitung' }).waitFor();
-      assert(await scout.getByRole('button', { name: 'Vorbereitung' }).getAttribute('title') === 'Vorbereitung gegen Spieler {count}', 'scout name tooltip or literal placeholder changed');
-      assert(scoutRequests === 2, 'scout fixture request missing');
-      await p.getByText('9 Runden · höchstens 2/Tag', { exact: true }).waitFor();
-      await p.getByText('Höchstzahl: 128', { exact: false }).waitFor();
-      const registrationDate = await p.evaluate(() => new Date(Date.UTC(2098, 11, 1)).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }));
-      await p.getByText(`Anmeldung bis ${registrationDate}`, { exact: true }).waitFor();
-      await p.locator('.otb-region-btn').click();
-      const countries = p.getByRole('dialog', { name: 'Länder / Regionen' });
-      const countryRows = await countries.locator('.otb-region-row').allTextContents();
-      const germanIndex = countryRows.findIndex((row) => row.includes('Deutschland'));
-      const greekIndex = countryRows.findIndex((row) => row.includes('Griechenland'));
-      assert(germanIndex >= 0 && greekIndex > germanIndex, 'German country ordering is incorrect');
-      await countries.getByRole('textbox', { name: 'Land suchen' }).fill('Griechenland');
-      await countries.locator('.otb-region-row').filter({ hasText: 'Griechenland' }).waitFor();
-      assert(await countries.locator('.otb-region-row').count() === 1, 'localized country search matched the wrong rows');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.getByRole('button', { name: 'Aufgabenquellen' }).click();
-      await p.getByText('GPL-3.0 (Lucas Chess R2; die Autoren der Sammlungen stehen im Namen)', { exact: false }).first().waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('German training sources translate dynamic counts and preserve error details', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const sources = await ok('GET', '/api/tactics/sources');
-    const job = { id: 'fixture-import', source: 'lichess', title: 'Lichess', status: 'running', phase: 'import', done: 42, total: 100, bytes: 0, totalBytes: 0, imported: 42, filtered: 3, rejected: 2, started: Date.now() };
-    const failure = { ...job, id: 'fixture-error', source: 'fixture', title: 'Quelle {count}', status: 'error', error: 'Detail {title}', finished: Date.now() };
-    const data = { ...sources, jobs: [job, { ...job, source: 'extras', id: 'batch', status: 'done', report: { sources: { skippedSource: { error: 'Detail {batch}' }, successful: { imported: 7 } } } }, failure], sources: sources.sources.map((s) => s.key === 'lichess' ? { ...s, count: 77, job } : s) };
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'de', ui: { ...settings.ui, improvePage: 'tactics', guide: { off: true } } } }) : route.continue());
-    await p.route('**/api/tactics/sources', (route) => route.fulfill({ json: data }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-tactics"]').click();
-      await p.getByRole('button', { name: 'Aufgabenquellen' }).click();
-      await p.getByText('Import: 42 Aufgaben', { exact: true }).waitFor();
-      await p.getByText('42 importiert · 3 außerhalb des Qualitätsfilters · 2 ungültig', { exact: true }).waitFor();
-      await p.getByText('„Quelle {count}“: Detail {title}', { exact: true }).waitFor();
-      await p.getByText('„skippedSource“: Detail {batch}', { exact: true }).waitFor();
-      await p.getByText('Zusätzliche Taktiksammlungen', { exact: true }).waitFor();
-      await p.locator('.tx-col-t').filter({ hasText: 'Taktik von Uwe Auerswald' }).waitFor();
-      await p.getByText('Kombinationen aus Meisterpartien zu Hinlenkung', { exact: false }).first().waitFor();
-      await p.getByText('In der Datenbank: 77 Aufgaben aus echten Partien', { exact: false }).waitFor();
-      await p.getByRole('button', { name: 'Aufgabenquellen' }).click();
-      await p.getByRole('button', { name: 'Themen und Schwierigkeit', exact: true }).click();
-      const find = p.locator('input[name="tx-theme-search"]');
-      for (const word of ['Fesselung', 'Pin', 'Κάρφωμα']) {
-        await find.fill(word);
-        const pin = p.locator('.tx-theme').filter({ hasText: 'Fesselung' }).first();
-        await pin.waitFor();
-        assert((await pin.getAttribute('title')).includes('gefesselte Figur'), 'missing German explanation');
-      }
-    } finally { await isolated.close(); }
-  });
-
-  await check('French OTB scout displays the real local XLSX error', async () => {
-    const isolated = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-    const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-    const settings = await ok('GET', '/api/settings');
-    const tournaments = parseOtbCatalog([{ id: 'fr-fixture', title: 'French fixture', is_tournament_announcement: true, eligibility: { open_to_public: true }, location: { country_code: 'FR' }, dates: { start_date: '2099-01-01' } }]).tournaments;
-    await p.addInitScript(() => {
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        addEventListener(type, listener, options) {
-          if (type !== 'message' || typeof listener !== 'function') return super.addEventListener(type, listener, options);
-          return super.addEventListener(type, (event) => {
-            try { if (JSON.parse(event.data).type === 'settings') return; } catch {}
-            listener.call(this, event);
-          }, options);
-        }
-      };
-    });
-    await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: { ...settings, language: 'fr', ui: { ...settings.ui, guide: { off: true } } } }) : route.continue());
-    await p.route('**/api/otb/tournaments**', (route) => route.fulfill({ json: { tournaments, source: 'local', sourceLabel: 'fixture', stale: false, error: null, skippedInvalid: 0 } }));
-    try {
-      await p.goto(base + '/');
-      await p.locator('[data-guide="tab-otb"]').click();
-      await p.locator('.otb-card').filter({ hasText: 'French fixture' }).waitFor();
-      const scout = p.locator('.otb-scout').first();
-      await scout.locator('input[type=file]').setInputFiles({ name: 'broken.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('not a zip') });
-      await scout.getByText('Fichier .xlsx invalide : aucune structure ZIP valide n’a été trouvée.', { exact: true }).waitFor();
-    } finally { await isolated.close(); }
-  });
-
-  await check('Guide retains Greek text and shows updated German hints', async () => {
-    const settings = await ok('GET', '/api/settings');
-    const seen = ['openings', 'puzzles', 'tactics', 'endgame', 'strategy', 'bots', 'watch', 'prep', 'otb', 'books', 'board'];
-    for (const language of ['el', 'de']) {
-      const isolated = await browser.newContext({ viewport: { width: 1100, height: 700 } });
-      const p = await isolated.newPage(); p.setDefaultTimeout(7000);
-      const mocked = { ...settings, language, ui: { ...settings.ui, guide: { off: false, seen } } };
-      await p.route('**/api/settings', (route) => route.request().method() === 'GET' ? route.fulfill({ json: mocked }) : route.continue());
-      await p.route('**/api/settings/ui', (route) => route.fulfill({ json: mocked }));
-      try {
-        await p.goto(base + '/');
-        const welcome = p.locator('.guide-pop');
-        await welcome.getByText(language === 'el' ? /Ξεκίνα από εδώ/ : /Hier beginnst du/).waitFor();
-        await welcome.getByText(/Scid[- ]4/).waitFor();
-        const box = await welcome.boundingBox();
-        assert(box && box.y >= 0 && box.y + box.height <= 700, 'welcome guide is outside the viewport');
-        await welcome.locator('.guide-x').click();
-        await p.locator('[data-guide="tab-tactics"]').click();
-        const improve = p.locator('.guide-pop');
-        await improve.getByText(language === 'el' ? /Τακτικά για να ακονίσεις/ : /Taktik schärft deinen Blick/).waitFor();
-        await improve.getByText(language === 'el' ? /Στα Ανοίγματα προπονείς/ : /Unter Eröffnungen trainierst/).waitFor();
-        await improve.locator('.guide-x').click();
-        await p.locator('[data-guide="tab-friend"]').click();
-        const friend = p.locator('.guide-pop');
-        await friend.getByText(language === 'el' ? /Υποστηρίζονται προ-κίνηση/ : /Vorzüge, Rücknahmeanfragen/).waitFor();
-        await friend.locator('.guide-x').click();
-        await p.locator('[data-guide="tab-share"]').click();
-        const share = p.locator('.guide-pop');
-        await share.getByText(language === 'el' ? /Υποστηρίζονται πολλές κάμερες/ : /Mehrere Kameras, eine Warteliste/).waitFor();
-      } finally { await isolated.close(); }
-    }
-  });
-
-  await check('My Games unlink requires confirmation and keeps the database file', async () => {
-    const library = await ok('GET', '/api/library');
-    const entry = library.databases.find((db) => db.kind === 'mygames');
-    assert(entry, 'temporary My Games database is missing');
-    await ok('POST', `/api/db/${entry.id}/games`, { pgn: '[White "Test"]\n[Black "Opponent"]\n\n1. e4 e5 *' });
-    const p = await context.newPage(); p.setDefaultTimeout(7000);
-    try {
-      await p.goto(base + '/');
-      const card = p.locator('.db-card.mygames').first();
-      await card.waitFor();
-      await card.getByRole('button', { name: 'Περισσότερα' }).click();
-      p.once('dialog', (d) => d.dismiss());
-      await p.locator('.context-menu').getByRole('button', { name: 'Αφαίρεση από τη λίστα' }).click();
-      await card.waitFor();
-      assert(fs.existsSync(entry.file), 'cancelling removed the database file');
-      await card.getByRole('button', { name: 'Περισσότερα' }).click();
-      p.once('dialog', (d) => d.accept());
-      await p.locator('.context-menu').getByRole('button', { name: 'Αφαίρεση από τη λίστα' }).click();
-      await p.getByRole('button', { name: /Σύνδεση λογαριασμών για επαναφορά/ }).waitFor();
-      const settings = await ok('GET', '/api/settings');
-      assert(settings.myGamesDismissed === true && settings.myGames === null, 'sync was not disabled');
-      assert(fs.existsSync(entry.file), 'unlink removed the database file');
-      const list = await ok('GET', '/api/library');
-      assert(!list.databases.some((db) => db.id === entry.id), 'database remains listed');
-    } finally { await p.close(); }
-  });
-
-  if (process.env.RURU_REAL_ENGINE) await check('Real engine produces a German Ruru mate explanation', async () => {
-    const enginePath = fs.realpathSync(process.env.RURU_REAL_ENGINE);
-    assert(path.isAbsolute(enginePath) && fs.existsSync(enginePath), 'engine fixture not found');
-    const savedSettings = await ok('GET', '/api/settings');
-    let engine = savedSettings.engines.find((e) => { try { return fs.realpathSync(e.path) === enginePath; } catch { return false; } });
-    if (!engine) engine = (await ok('POST', '/api/engines', { path: enginePath })).engine;
-    const startFen = '6k1/5ppp/8/n7/8/8/8/R5K1 b - - 0 1';
-    const p = await context.newPage(); p.setDefaultTimeout(45000);
-    try {
-      await ok('PUT', '/api/settings', { language: 'de', defaultEngine: engine.id });
-      await ok('POST', `/api/db/${dbId}/games`, { pgn: `[Event "Real engine fixture"]\n[White "Engine Test"]\n[Black "Opponent Test"]\n[Result "*"]\n[SetUp "1"]\n[FEN "${startFen}"]\n\n1... Nc4 *` });
-      await p.goto(base + '/');
-      await p.locator('.db-card').filter({ hasText: DB_NAME }).dblclick();
-      await p.locator('section.window.active .gl-row').filter({ hasText: 'Engine Test' }).dblclick();
-      const activeWindow = p.locator('section.window.active');
-      await activeWindow.getByRole('button', { name: 'Vollständige Analyse', exact: true }).click();
-      const panel = activeWindow.locator('.review-panel');
-      await panel.getByRole('button', { name: 'Start', exact: true }).click();
-      await panel.getByRole('tab', { name: 'Coach' }).waitFor({ timeout: 15000 }).catch(async (err) => {
-        console.error('Real analysis panel:', await panel.innerText().catch(() => 'unavailable'));
-        console.error('Real analysis server:', serverLog.slice(-1600));
-        throw err;
-      });
-      const summary = activeWindow.getByRole('dialog', { name: 'Ruru über die Partie' });
-      await summary.waitFor();
-      const summaryText = await summary.locator('.rc-text').innerText();
-      assert(summaryText.includes('Die Partie entschied sich bei 1... Nc4') && summaryText.includes('erlaubt Matt in 1'), `real summary was not translated: ${summaryText}`);
-      await summary.getByRole('button', { name: 'Details anzeigen' }).click();
-      await panel.getByRole('tab', { name: 'Coach' }).click();
-      await activeWindow.locator('.notation .san').first().click();
-      await panel.locator('.rv-coach-text').getByText(/Erlaubt Matt in 1/).waitFor();
-      const text = await panel.locator('.rv-coach-text').innerText();
-      assert(!text.includes('Allows mate'), `coach was not translated: ${text}`);
-    } finally {
-      await p.close();
-      await ok('PUT', '/api/settings', { language: savedSettings.language, defaultEngine: savedSettings.defaultEngine });
-    }
-  });
+  const expected = await voiceChecks({ page, home, ok, check, assert, win, waitFen, keys, clickMove, openGame, fen: FEN, dbName: DB_NAME });
 
   await check('Κανένα σφάλμα στην κονσόλα, στη σελίδα ή στον server', async () => {
     const serverErrors = serverErr
       .split(/\r?\n/)
       .filter((l) => l.trim() && !/ExperimentalWarning|--trace-warnings/.test(l));
-    const all = [...errors, ...serverErrors.map((l) => `server: ${l}`)];
+    const all = [...errors.filter((e) => !expected.includes(e)), ...serverErrors.map((l) => `server: ${l}`)];
     assert(!all.length, all.slice(0, 10).join('\n'));
   });
 }
@@ -2016,7 +1205,7 @@ async function stop() {
       fs.rmSync(home, { recursive: true, force: true });
       return;
     } catch {
-      await sleep(250); // τα αρχεία της βάσης κλείνουν λίγο μετά τον server
+      await sleep(250); // database files close shortly after the server exits
     }
   }
   console.log(`  (ο προσωρινός φάκελος δεν σβήστηκε: ${home})`);

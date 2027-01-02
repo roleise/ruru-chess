@@ -14,7 +14,7 @@ const bands: Record<string, string> = {
 };
 
 /** Μόνο γνωστές μορφές: άγνωστο κείμενο μένει αγγλικό αντί για αβέβαιη ερμηνεία. */
-export function reviewReason(reason: Text): string {
+export function reviewReason(reason: Pick<Text, "el" | "en">): string {
   if (language() === 'el') return reason.el;
   if (language() !== 'de') return reason.en;
   const original = reason.en;
@@ -55,7 +55,7 @@ export function reviewReason(reason: Text): string {
 }
 
 /** Γνωστές φράσεις Ruru· οι υπόλοιπες μένουν στο πρωτότυπο. */
-export function reviewCoach(text: Text): string {
+export function reviewCoach(text: Pick<Text, "el" | "en">): string {
   if (language() === 'el') return text.el;
   if (language() !== 'de') return text.en;
   return translateCoachGerman(text.en) ?? text.en;

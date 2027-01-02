@@ -1,28 +1,33 @@
 /**
- * Φινάλε → «Παίξε τη θέση»: θέσεις φινάλε με στόχο (κέρδισε ή κράτα ισοπαλία) που τις παίζεις ως το τέλος
- * απέναντι στη μηχανή (στο φουλ ή σε χαμηλότερο επίπεδο) ή σε φίλο στην ίδια σκακιέρα· η ιδέα της εξάσκησης
- * είναι να ξαναπαίζεις τις ίδιες θέσεις μέχρι να βγαίνουν. Κάθε θέση κρατά προσπάθειες και επιτυχίες.
+ * Endgames → "Play position": endgame positions with a goal (win or hold a draw) played out to the end
+ * against the engine (at full or lower strength) or a friend on the same board; the training idea
+ * is to replay the same positions until you master them. Each position tracks attempts and wins.
  */
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowRight, CircleCheck, LayoutList, ListChecks, RotateCcw, Route, Target } from 'lucide-react';
 import { Position } from '../../core/chess.ts';
+import type { PersonalizedEndgamesReport } from '../../core/repertoire/endgames.ts';
 import { Game } from '../../core/game.ts';
 import { writeGame } from '../../core/pgn.ts';
+import { api } from '../api.ts';
+import { useAssistantStore } from '../assistant/store.ts';
 import { BOARD_THEMES, DEFAULT_BOARD_THEME, pieceUrl } from '../components/Board.tsx';
 import { Segmented } from '../components/ui/Segmented.tsx';
-import { LT, L } from '../i18n.ts';
-import { newTabId, useApp } from '../store.ts';
+import { L, Lt } from '../i18n.ts';
+import { newTabId, reportError, useApp } from '../store.ts';
 import { setUiLater } from '../tactics/store.ts';
-import { ENGINE_BOTS, LEELA_BOT, maiaBot, type BotSpec } from './bots.ts';
+import type { BotSpec } from '../../core/play/bots.ts';
+import { LEELA_BOT, maiaBot, owl } from '../../core/play/owls.ts';
 import { useLc0 } from './lc0.ts';
 import { Lc0Install } from '../components/Lc0Install.tsx';
+import { StockfishInstall } from '../components/StockfishInstall.tsx';
 import { NO_HINTS, type PlaySettings } from './session.ts';
-import { PlayGame, t2 } from './PlayGame.tsx';
+import { PlayGame, eloTag, t2 } from './PlayGame.tsx';
 import { CAT_ORDER, MIXED, PLAYOUTS, catName, catTip, goalLine, materialLine, sideOf, sourceLine, type Playout, type PlayoutCat, type PlayoutRecord } from './playouts.ts';
 import '../tactics/tactics.css';
 import './play.css';
 
-/** Αντίπαλοι για τις θέσεις: η μηχανή στο φουλ (προεπιλογή), μερικά bots, ή φίλος. */
+/** Opponents for the positions: engine at full strength (default), select bots, or a friend. */
 type Opp = 'full' | 'leela' | 'maia' | 'master' | 'solid' | 'student' | 'friend';
 const OPPS: Opp[] = ['full', 'leela', 'maia', 'master', 'solid', 'student', 'friend'];
 
@@ -30,7 +35,7 @@ interface Remembered {
   opp?: Opp;
   cat?: PlayoutCat | 'all';
   goal?: 'all' | 'win' | 'draw';
-  /** οι θέσεις χωρισμένες ανά είδος (κουμπί «Κατηγορίες»)· αλλιώς όλες μαζί */
+  /** positions grouped by type ("Categories" button); otherwise all together */
   cats?: boolean;
   stats?: Record<string, PlayoutRecord>;
 }
@@ -40,11 +45,11 @@ function remembered(): Remembered {
 }
 
 const botOf = (o: Opp): BotSpec =>
-  o === 'leela' ? LEELA_BOT : o === 'maia' ? maiaBot(1900) : (ENGINE_BOTS.find((b) => b.id === (o === 'friend' ? 'full' : o)) ?? ENGINE_BOTS[ENGINE_BOTS.length - 1]);
+  o === 'leela' ? LEELA_BOT : o === 'maia' ? maiaBot(1900) : owl(o);
 
 const EMPTY_REMEMBERED: Remembered = {};
 
-/** Μικρή σκακιέρα χωρίς κινήσεις, για τις κάρτες (memo + scalar selectors: 0 re-renders στις αλλαγές καρτέλας). */
+/** Small static board for cards (memo + scalar selectors: 0 re-renders on tab switches). */
 export const MiniBoard = memo(function MiniBoard({ fen, orientation }: { fen: string; orientation: 'white' | 'black' }) {
   const boardTheme = useApp((s) => s.settings?.boardTheme);
   const pieceSet = useApp((s) => s.settings?.pieceSet);
@@ -80,6 +85,14 @@ export function EndgamePlay({ active, onExercises }: { active: boolean; onExerci
   const [game, setGame] = useState<{ p: Playout; opp: Opp; list: Playout[]; seq: number } | null>(null);
   const seq = useRef(0);
   const start = (p: Playout, opp: Opp, list: Playout[]) => setGame({ p, opp, list, seq: ++seq.current });
+  const pendingDrill = useAssistantStore((s) => s.pendingDrill);
+  const setPendingDrill = useAssistantStore((s) => s.setPendingDrill);
+  const memOpp = useApp((s) => (((s.settings?.ui as Record<string, unknown> | undefined)?.playouts as Remembered | undefined)?.opp)) ?? 'full';
+  useEffect(() => {
+    if (!pendingDrill) return;
+    setPendingDrill(null);
+    start(pendingDrill, OPPS.includes(memOpp as Opp) ? (memOpp as Opp) : 'full', [pendingDrill]);
+  }, [pendingDrill, setPendingDrill, memOpp]);
   return (
     <div className="tx bots eg-play">
       {game ? <PlayoutGame key={game.seq} p={game.p} opp={game.opp} list={game.list} active={active} onList={() => setGame(null)} onStart={start} /> : <PlayoutList onStart={start} onExercises={onExercises} />}
@@ -91,15 +104,31 @@ function PlayoutList({ onStart, onExercises }: { onStart: (p: Playout, opp: Opp,
   const mem = useApp((s) => ((s.settings?.ui as Record<string, unknown> | undefined)?.playouts as Remembered | undefined)) ?? EMPTY_REMEMBERED;
   const stats = mem.stats ?? {};
   const lc0 = useLc0();
-  // η Leela και η Maia μόνο όταν έχουν κατέβει
+  // Leela and Maia only when downloaded
   const avail = OPPS.filter((o) => (o === 'leela' ? Boolean(lc0?.leela) : o === 'maia' ? (lc0?.maia ?? []).some((m) => m.elo === 1900) : true));
   const opp: Opp = avail.includes(mem.opp as Opp) ? (mem.opp as Opp) : 'full';
   const cats = mem.cats === true;
-  // χωρίς τις κατηγορίες: όλες μαζί, από τις πιο εύκολες, με τα είδη ανακατεμένα
+  // without categories: all together, easiest first, with types mixed
   const cat = cats ? (mem.cat ?? 'all') : 'all';
   const goal = mem.goal ?? 'all';
   const save = (patch: Partial<Remembered>) => setUiLater({ playouts: { ...remembered(), ...patch } });
   const noEngine = useApp((s) => !(s.settings?.engines ?? []).length);
+  const [myReport, setMyReport] = useState<PersonalizedEndgamesReport | null>(null);
+  const [loadingMine, setLoadingMine] = useState(false);
+  const [mineOpen, setMineOpen] = useState(false);
+
+  const loadMyEndgames = async () => {
+    setMineOpen(true);
+    setLoadingMine(true);
+    try {
+      const r = await api.post<PersonalizedEndgamesReport>('/api/assistant/endgames', {});
+      setMyReport(r);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setLoadingMine(false);
+    }
+  };
 
   const shown = (cats ? PLAYOUTS : MIXED).filter((p) => (cat === 'all' || p.cat === cat) && (goal === 'all' || p.goal === goal));
   const done = PLAYOUTS.filter((p) => (stats[p.id]?.ok ?? 0) > 0).length;
@@ -117,7 +146,7 @@ function PlayoutList({ onStart, onExercises }: { onStart: (p: Playout, opp: Opp,
           ? L('Leela (παίζει για νίκη)', 'Leela (plays to win)')
           : o === 'maia'
             ? L('Maia 1900 (σαν άνθρωπος)', 'Maia 1900 (human-like)')
-            : `${t2(botOf(o).name).split(' ')[0]} ~${botOf(o).elo}`;
+            : `${t2(botOf(o).name)} · ${eloTag(botOf(o))}`;
 
   return (
     <div className="eg-list">
@@ -132,9 +161,19 @@ function PlayoutList({ onStart, onExercises }: { onStart: (p: Playout, opp: Opp,
         <div className="eg-course-actions">
           <span className="bots-progress tnum">
             <CircleCheck className="ic ic-sm" aria-hidden />
-            {LT("Πέτυχες τον στόχο σε {done} από {total} θέσεις", "Goal reached in {done} of {total} positions", { done, total: PLAYOUTS.length })}
+            {L(`Πέτυχες τον στόχο σε ${done} από ${PLAYOUTS.length} θέσεις`, `Goal reached in ${done} of ${PLAYOUTS.length} positions`)}
           </span>
           <span style={{ flex: 1 }} />
+          <button
+            type="button"
+            className={`btn btn-sm ${mineOpen ? 'btn-secondary' : 'btn-ghost'}`}
+            disabled={loadingMine}
+            onClick={() => (mineOpen && myReport ? setMineOpen(false) : void loadMyEndgames())}
+            title={L('Βρες φινάλε από τις δικές σου παρτίδες όπου μπήκες ίσα ή καλύτερα και έχασες το αποτέλεσμα', 'Find endgames from your own games where you entered equal or better and dropped the result')}
+          >
+            <Activity className="ic ic-sm" aria-hidden />
+            {loadingMine ? L('Ανάλυση παρτίδων…', 'Analysing games…') : L('Από τις παρτίδες μου', 'From my games')}
+          </button>
           {onExercises && (
             <button type="button" className="btn btn-ghost btn-sm" onClick={onExercises} title={L('Θέσεις από τις συλλογές φινάλε (κύρια συλλογή, Lucas Chess): λύνεις ή παίζεις απέναντι στη μηχανή', 'Positions from the endgame collections (main collection, Lucas Chess): solve them or play them out against the engine')}>
               <ListChecks className="ic ic-sm" aria-hidden />
@@ -143,6 +182,87 @@ function PlayoutList({ onStart, onExercises }: { onStart: (p: Playout, opp: Opp,
           )}
         </div>
       </header>
+
+      {mineOpen && (
+        <section className="ra-myeg-box">
+          <div className="ras-row" style={{ justifyContent: 'space-between' }}>
+            <strong>{L('Εξατομικευμένα φινάλε από τις παρτίδες σου', 'Personalized endgames from your games')}</strong>
+            <div className="ras-row">
+              <button type="button" className="btn btn-ghost btn-sm" disabled={loadingMine} onClick={() => void loadMyEndgames()}>
+                <RotateCcw className="ic ic-sm" aria-hidden />
+                {L('Ανανέωση', 'Refresh')}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMineOpen(false)}>
+                {L('Κλείσιμο', 'Close')}
+              </button>
+            </div>
+          </div>
+
+          {loadingMine && (
+            <p className="muted small">
+              {L('Σάρωση «Οι παρτίδες μου» και επαλήθευση θέσεων φινάλε με Stockfish…', 'Scanning "My Games" and verifying endgame entries with Stockfish…')}
+            </p>
+          )}
+
+          {!loadingMine && myReport && (
+            <>
+              <div className="muted small tnum">
+                {myReport.scannedGames} {L('παρτίδες', 'games')} · {myReport.verifiedEndgames} {L('επαληθευμένα φινάλε', 'verified endgames')}
+                {myReport.excludedMiddlegameLosses > 0
+                  ? ` · ${myReport.excludedMiddlegameLosses} ${L('χαμένα από το μέσον εξαιρέθηκαν', 'already lost in middlegame excluded')}`
+                  : ''}
+              </div>
+
+              {myReport.categories.length > 0 && (
+                <div className="ra-myeg-cats">
+                  {myReport.categories.slice(0, 6).map((c) => (
+                    <span key={c.category} className="ra-myeg-cat tnum">
+                      {L(c.labelEl, c.labelEn)}: <b>{c.scorePct}%</b> ({c.games})
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {myReport.drills.length > 0 ? (
+                <div className="eg-grid">
+                  {myReport.drills.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className="eg-card"
+                      disabled={noEngine && opp !== 'friend'}
+                      onClick={() => onStart(d, opp, myReport.drills)}
+                    >
+                      <MiniBoard fen={d.fen} orientation={sideOf(d)} />
+                      <span className="eg-txt">
+                        <span className={`eg-goal is-${d.goal}`}>
+                          <Target className="ic ic-sm" aria-hidden />
+                          {goalLine(d)}
+                        </span>
+                        <span className="eg-title">{L(d.title.el, d.title.en)}</span>
+                        <span className="eg-mat">{materialLine(d.fen)}</span>
+                        <span className="eg-src faint">{sourceLine(d)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted small">
+                  {myReport.scannedGames === 0
+                    ? L(
+                        'Δεν βρέθηκαν παρτίδες στη βάση «Οι παρτίδες μου». Κάνε πρώτα συγχρονισμό Lichess ή Chess.com.',
+                        'No games found in "My Games". Sync your Lichess or Chess.com games first.',
+                      )
+                    : L(
+                        'Δεν βρέθηκαν χαμένα ισόπαλα ή χαμένα κερδισμένα φινάλε στις πρόσφατες παρτίδες σου.',
+                        'No missed wins or lost drawn endgames were found in your recent games.',
+                      )}
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
 
       <div className="eg-filters">
         <div className="play-opt">
@@ -195,7 +315,12 @@ function PlayoutList({ onStart, onExercises }: { onStart: (p: Playout, opp: Opp,
         ))}
       </div>
       )}
-      {noEngine && opp !== 'friend' && <div className="play-note">{L('Για να παίξεις με τη μηχανή χρειάζεται μια μηχανή (Ρυθμίσεις → Μηχανές). Με φίλο παίζεις και χωρίς.', 'To play the engine you need one (Settings → Engines). With a friend you can play without.')}</div>}
+      {noEngine && opp !== 'friend' && (
+        <div className="play-note">
+          <span>{L('Για να παίξεις με τη μηχανή χρειάζεται μια μηχανή (Ρυθμίσεις → Μηχανές). Με φίλο παίζεις και χωρίς.', 'To play the engine you need one (Settings → Engines). With a friend you can play without.')}</span>
+          <StockfishInstall />
+        </div>
+      )}
 
       {groups.map((g) => (
         <section key={g.c ?? 'all'} className="eg-group">
@@ -213,12 +338,12 @@ function PlayoutList({ onStart, onExercises }: { onStart: (p: Playout, opp: Opp,
                       <Target className="ic ic-sm" aria-hidden />
                       {goalLine(p)}
                     </span>
-                    {p.title && <span className="eg-title">{L(p.title.el, p.title.en)}</span>}
+                    {p.title && <span className="eg-title">{Lt(p.title)}</span>}
                     <span className="eg-mat">{materialLine(p.fen)}</span>
                     <span className="eg-src faint">{sourceLine(p)}</span>
                     <span className="eg-meta faint tnum">
                       <span title={L('Δυσκολία', 'Difficulty')}>{'●'.repeat(p.level) + '○'.repeat(3 - p.level)}</span>
-                      {r && <span>{LT("{wins}/{total} επιτυχίες", "{wins}/{total} successes", { wins: r.ok, total: r.t })}</span>}
+                      {r && <span>{L(`${r.ok}/${r.t} επιτυχίες`, `${r.ok}/${r.t} successes`)}</span>}
                       {(r?.ok ?? 0) > 0 && <CircleCheck className="ic ic-sm eg-ok" aria-label={L('Πέτυχες τον στόχο', 'Goal reached')} />}
                     </span>
                   </span>
@@ -242,15 +367,15 @@ function PlayoutGame({ p, opp, list, active, onList, onStart }: { p: Playout; op
   const openTab = useApp((st) => st.openTab);
   const friend = opp === 'friend';
   const lc0 = useLc0();
-  // με κίνητρο: η μηχανή στριμώχνει και δεν απλουστεύει άσκοπα (και τα bots δεν δίνουν υλικό για νεκρή ισοπαλία)
+  // with contempt: the engine presses and avoids unnecessary simplifications (and bots don't trade into dead draws)
   const s: PlaySettings = useMemo(() => ({ color: sideOf(p), bot: botOf(opp), engineId: opp === 'leela' ? (lc0?.leela ?? 'leela') : '', clock: null, hints: NO_HINTS, pressure: true }), [p, opp, lc0?.leela]);
-  // η επόμενη θέση της λίστας που φαινόταν (με τα φίλτρα και τη σειρά της)
+  // next position from the visible list (with its active filters and order)
   const i = list.findIndex((x) => x.id === p.id);
   const next = list.length ? list[(i + 1) % list.length] : null;
   const title = `${goalLine(p)} · ${materialLine(p.fen)}`;
   const [showPv, setShowPv] = useState(false);
 
-  // η γραμμή της μηχανής από τη θέση, σε καρτέλα σκακιέρας
+  // engine line from the position, opened in a board tab
   const pvPgn = () => {
     const g = new Game(p.fen);
     const pos = Position.fromFen(p.fen);
@@ -274,7 +399,7 @@ function PlayoutGame({ p, opp, list, active, onList, onStart }: { p: Playout; op
       startFen={p.fen}
       friend={friend}
       goal={p.goal}
-      event={LT("Παίξε τη θέση: {goal}", "Play it out: {goal}", { goal: goalLine(p) })}
+      event={L(`Παίξε τη θέση: ${goalLine(p)}`, `Play it out: ${goalLine(p)}`)}
       backLabel={L('Όλες οι θέσεις', 'All positions')}
       onBack={onList}
       head={
@@ -283,16 +408,16 @@ function PlayoutGame({ p, opp, list, active, onList, onStart }: { p: Playout; op
             <Target className="ic" aria-hidden />
             {goalLine(p)}
           </div>
-          {p.title && <div className="eg-title">{L(p.title.el, p.title.en)}</div>}
+          {p.title && <div className="eg-title">{Lt(p.title)}</div>}
           <div className="muted small">
             {materialLine(p.fen)} · {catName(p.cat)}
             {p.source.kind === 'game' ? ` · ${sourceLine(p)}` : ''}
           </div>
-          {p.idea && <p className="small">{L(p.idea.el, p.idea.en)}</p>}
+          {p.idea && <p className="small">{Lt(p.idea)}</p>}
           <div className="faint small">
             {friend
               ? L('Ο φίλος σου παίζει την άλλη πλευρά στην ίδια σκακιέρα.', 'Your friend plays the other side on the same board.')
-              : LT("Αντίπαλος: {name}.", "Opponent: {name}.", { name: t2(s.bot.name) })}{' '}
+              : L(`Αντίπαλος: ${t2(s.bot.name)}.`, `Opponent: ${t2(s.bot.name)}.`)}{' '}
             {p.goal === 'win'
               ? L('Νίκη μετρά μόνο με ματ.', 'Only checkmate counts as a win.')
               : friend
@@ -343,7 +468,7 @@ function PlayoutGame({ p, opp, list, active, onList, onStart }: { p: Playout; op
   );
 }
 
-/** «45.Rb7 Kf6 46.a5 …» από τη γραμμή της μηχανής. */
+/** "45.Rb7 Kf6 46.a5 …" from the engine line. */
 function pvText(p: Playout): string {
   const parts = p.fen.split(' ');
   let num = Number(parts[5]) || 1;

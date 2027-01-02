@@ -1,24 +1,24 @@
-/** Watch Live: ο λογαριασμός Lichess του χρήστη (το token μένει στον server· εδώ μόνο αν υπάρχει και το όνομα). */
+/** Watch Live: the user's Lichess account (the token stays on the server; here only existence and username). */
 import { create } from 'zustand';
 import { api, onServerEvent } from '../api.ts';
 import { reportError, useApp } from '../store.ts';
-import { LT } from '../i18n.ts';
+import { L } from '../i18n.ts';
 
 interface LichessAccount {
   loaded: boolean;
   enabled: boolean;
   connected: boolean;
   username: string | null;
-  /** πότε λήγει το token (ms· null: άγνωστο) */
+  /** when the token expires (ms; null: unknown) */
   expires?: number | null;
-  /** περιμένει την έγκριση στη σελίδα του Lichess */
+  /** waiting for authorization on the Lichess page */
   waiting: boolean;
 }
 
 export const useLichess = create<LichessAccount>(() => ({ loaded: false, enabled: true, connected: false, username: null, waiting: false }));
 
 let started = false;
-/** Φόρτωση μία φορά, μετά ενημερώσεις από τον server (γεγονός «lichess», π.χ. όταν ολοκληρωθεί η σύνδεση στον browser). */
+/** Load once, then receive server updates ("lichess" event, e.g. when browser login completes). */
 export function loadLichess(): void {
   if (started) return;
   started = true;
@@ -29,11 +29,11 @@ export function loadLichess(): void {
   onServerEvent('lichess', (a: Omit<LichessAccount, 'loaded' | 'waiting'>) => {
     const was = useLichess.getState().connected;
     useLichess.setState({ ...a, loaded: true, waiting: false });
-    if (a.connected && !was) useApp.getState().toast(LT("Συνδέθηκες με το Lichess ως {name}.", "Connected to Lichess as {name}.", { name: a.username ?? '?' }), 'ok');
+    if (a.connected && !was) useApp.getState().toast(L(`Συνδέθηκες με το Lichess ως ${a.username}.`, `Connected to Lichess as ${a.username}.`), 'ok');
   });
 }
 
-/** Ανοίγει τη σελίδα έγκρισης του Lichess στον browser του χρήστη (OAuth, μόνο ανάγνωση). */
+/** Opens the Lichess authorization page in the user's browser (OAuth, read-only). */
 export function lichessLogin(): void {
   loadLichess();
   useLichess.setState({ waiting: true });

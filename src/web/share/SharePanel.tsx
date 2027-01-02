@@ -1,13 +1,11 @@
 /**
- * Κοινή ανάλυση: ποιος είναι μέσα, «ίδια θέση», chat και (στη σελίδα του φίλου) οι γραμμές της μηχανής του
- * οικοδεσπότη. Τα ίδια κομμάτια τα χρησιμοποιεί το παράθυρο της παρτίδας στο Ruru και η σελίδα /a/<id>.
+ * Shared analysis: participants, "sync position", chat, and (on the guest page) the host's
+ * engine lines. Same components are used by the game window in Ruru and the /a/<id> page.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Crosshair, Hand, Send, Users, X } from 'lucide-react';
+import { Check, Copy, Crosshair, Feather, Send, Users, X } from 'lucide-react';
 import { Position } from '../../core/chess.ts';
 import { L } from '../i18n.ts';
-import { playSound } from '../sounds.ts';
-import { OwlEmoteBubble, OwlEmoteDock } from '../components/OwlEmotes.tsx';
 import { CONTACT_EMAIL } from '../../core/features.ts';
 import type { EngineInfo } from '../../core/share.ts';
 import type { ShareConn } from './useShare.ts';
@@ -17,7 +15,7 @@ import '../online/online.css';
 const FIG: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
 export const figSan = (san: string) => san.replace(/[KQRBN]/g, (c) => FIG[c] ?? c);
 
-/** Αξιολόγηση από τη μεριά των λευκών: «+0.35», «−1.20», «#3». */
+/** Evaluation from White's perspective: "+0.35", "-1.20", "#3". */
 export function evalText(cp: number | null, mate: number | null): string {
   if (mate !== null && mate !== undefined) return mate > 0 ? `#${mate}` : `−#${-mate}`;
   if (cp === null || cp === undefined) return '–';
@@ -37,20 +35,38 @@ function statusText(c: ShareConn): string | null {
   return null;
 }
 
-/** Κεφαλίδα: link, ποιοι είναι μέσα, «ίδια θέση». */
-export function ShareHead({ conn, link, video, onStop }: { conn: ShareConn; link?: string; video?: ShareVideoControl; onStop?: () => void }) {
+/** One of the things that the host can keep from the others. */
+function Hide({ on, title, set, children }: { on: boolean; title: string; set: (on: boolean) => void; children: string }) {
+  return (
+    <button type="button" className={on ? 'on' : ''} aria-pressed={on} title={title} onClick={() => set(!on)}>
+      {children}
+    </button>
+  );
+}
+
+/** Header: link, participant list, "sync position". */
+export function ShareHead({
+  conn,
+  link,
+  video,
+  onStop,
+  engineHidden = false,
+  onHideEngine,
+  onHideNames,
+  onAskQuiz,
+}: {
+  conn: ShareConn;
+  link?: string;
+  video?: ShareVideoControl;
+  onStop?: () => void;
+  /** the host keeps their engine to themselves (only in Ruru: the friend page has no engine) */
+  engineHidden?: boolean;
+  onHideEngine?: (hidden: boolean) => void;
+  /** the host hid the names of the guests from each other, or shows them again */
+  onHideNames?: (hidden: boolean) => void;
+  onAskQuiz?: () => void;
+}) {
   const [copied, setCopied] = useState(false);
-  const seenHands = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (conn.status !== 'open' || !conn.hands) {
-      seenHands.current = null;
-      return;
-    }
-    if (!conn.pid || !conn.presence.online.length) return;
-    const previous = seenHands.current;
-    seenHands.current = new Set(conn.hands);
-    if (previous && conn.hands.some((pid) => pid !== conn.pid && !previous.has(pid))) playSound('notify');
-  }, [conn.status, conn.hands, conn.pid, conn.presence.online.length]);
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(false), 2000);
@@ -59,12 +75,10 @@ export function ShareHead({ conn, link, video, onStop }: { conn: ShareConn; link
   const others = conn.presence.online.filter((p) => p !== conn.pid);
   const st = statusText(conn);
   return (
-    <div className="sa-head" style={{ position: 'relative' }}>
-      {conn.emotes && <OwlEmoteBubble emote={conn.lastEmote} side="corner" showName />}
+    <div className="sa-head">
       <div className="sa-row">
         <Users size={15} className="sa-ic" aria-hidden />
         <b>{L('Κοινή ανάλυση', 'Shared analysis')}</b>
-        {conn.emotes && <OwlEmoteDock onSend={(id) => conn.send({ t: 'emote', id })} disabled={conn.status !== 'open'} />}
         <span className="sa-spacer" />
         {onStop && (
           <button type="button" className="sa-icon-btn" title={L('Τέλος κοινής ανάλυσης (η παρτίδα μένει εδώ)', 'Stop sharing (the game stays here)')} onClick={onStop}>
@@ -94,33 +108,58 @@ export function ShareHead({ conn, link, video, onStop }: { conn: ShareConn; link
         </div>
       )}
       {!others.length && conn.status === 'open' && <div className="sa-status muted">{L('Στείλε το link σε όποιον θέλεις να αναλύσετε μαζί.', 'Send the link to whoever you want to analyse with.')}</div>}
-      {conn.role === 'host' && conn.rules && conn.hands && (
-        <button type="button" className="sa-btn" disabled={conn.status !== 'open'} aria-pressed={Boolean(conn.rules.hideMoves)}
-          onClick={() => conn.send({ t: 'hideMoves', on: !conn.rules?.hideMoves })}>
-          {conn.rules.hideMoves ? L('Εμφάνιση παρτιτούρας', 'Show notation') : L('Απόκρυψη παρτιτούρας', 'Hide notation')}
-        </button>
-      )}
-      {conn.hands && conn.status === 'open' && (
-        <div className="sa-row" aria-label={L('Σηκωμένα χέρια', 'Raised hands')}>
-          <button type="button" className="sa-btn" aria-pressed={Boolean(conn.pid && conn.hands.includes(conn.pid))} onClick={conn.toggleHand}>
-            <Hand size={14} aria-hidden /> {conn.pid && conn.hands.includes(conn.pid) ? L('Κατέβασε το χέρι', 'Lower hand') : L('Σήκωσε το χέρι', 'Raise hand')}
-          </button>
-          {conn.hands.map((p) => <span key={p}>{conn.presence.names[p] ?? p}{conn.role === 'host' && <button type="button" className="sa-icon-btn" aria-label={L('Κατέβασε το χέρι', 'Lower hand')} title={L('Κατέβασε το χέρι', 'Lower hand')} onClick={() => conn.lowerHand(p)}>×</button>}</span>)}
-          {conn.role === 'host' && conn.hands.length >= 2 && <button type="button" className="sa-btn" onClick={() => conn.lowerHand('*')}>{L('Κατέβασμα όλων', 'Lower all')}</button>}
-        </div>
-      )}
       <label className="sa-row sa-follow" title={L('Όταν κάποιος αλλάζει θέση ή παίζει κίνηση, πας κι εσύ εκεί', 'When someone moves or changes position, you go there too')}>
         <input type="checkbox" checked={conn.follow} onChange={(e) => conn.setFollow(e.target.checked)} />
         <Crosshair size={14} aria-hidden />
         {L('Ίδια θέση με τους άλλους', 'Same position as the others')}
       </label>
+      {conn.isHost && conn.rules && (
+        <div className="sa-row sa-host-bar">
+          <span className="sm-all sa-hide" role="group" aria-labelledby="sa-hide">
+            <span className="faint" id="sa-hide">
+              {L('Απόκρυψη από θεατές:', 'Hide from viewers:')}
+            </span>
+            <Hide on={Boolean(conn.rules.hideMoves)} title={L('Απόκρυψη παρτιτούρας από θεατές', 'Hide notation from viewers')} set={conn.setHideMoves}>
+              {L('Παρτιτούρα', 'Notation')}
+            </Hide>
+            {onHideEngine && (
+              <Hide on={engineHidden} title={L('Απόκρυψη μηχανής από θεατές', 'Hide engine from viewers')} set={onHideEngine}>
+                {L('Μηχανή', 'Engine')}
+              </Hide>
+            )}
+            {conn.v >= 5 && (
+              <Hide
+                on={Boolean(conn.rules.hideNames)}
+                title={L('Κάθε θεατής βλέπει μόνο εσένα, τον εαυτό του και πόσοι είστε', 'Each viewer sees only you, themselves and how many you are')}
+                set={(on) => {
+                  conn.send({ t: 'hideNames', on });
+                  onHideNames?.(on);
+                }}
+              >
+                {L('Ονόματα', 'Names')}
+              </Hide>
+            )}
+          </span>
+          {onAskQuiz && conn.v >= 4 && (
+            <button
+              type="button"
+              className={`sa-btn sa-hide-btn${conn.quiz ? ' on' : ''}`}
+              title={L('Σοφή κουκουβάγια: ερώτηση ή άσκηση για όλους', 'Wise Owl: a question or exercise for everyone')}
+              onClick={onAskQuiz}
+            >
+              <Feather size={14} aria-hidden />
+              {L('Σοφή κουκουβάγια', 'Wise Owl')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-/** Οι γραμμές της μηχανής του οικοδεσπότη (στη σελίδα του φίλου). */
+/** Host engine lines (shown on the guest page), when the host sends any. */
 export function ShareEngine({ info, fen }: { info: EngineInfo | null; fen: string }) {
-  if (!info || !info.lines.length) return <div className="sa-engine muted small">{L('Η μηχανή του οικοδεσπότη δεν τρέχει.', 'The host’s engine is not running.')}</div>;
+  if (!info?.lines.length) return null;
   const same = info.fen.split(' ').slice(0, 4).join(' ') === fen.split(' ').slice(0, 4).join(' ');
   if (!same) return <div className="sa-engine muted small">{L('Η μηχανή του οικοδεσπότη αναλύει άλλη θέση.', 'The host’s engine is analysing another position.')}</div>;
   const p = Position.fromFen(info.fen);
@@ -153,10 +192,10 @@ export function ShareEngine({ info, fen }: { info: EngineInfo | null; fen: strin
   );
 }
 
-/** Τα emojis του chat (και σκακιστικά σύμβολα). */
+/** Chat emojis (plus chess symbols). */
 export const EMOJIS = ['👍', '👏', '😂', '😅', '😮', '🤔', '😎', '🙏', '❤️', '🔥', '🎉', '👋', '💡', '⚡', '🤝', '😬', '😢', '😡', '✅', '❌', '‼️', '⁉️', '♟️', '👑'];
 
-/** Τα emojis για διάλεγμα (και στα chat των Φίλων). */
+/** Emoji picker options (also used in Friends chat). */
 export function EmojiPicker({ onPick }: { onPick: (em: string) => void }) {
   return (
     <div className="sa-emojis" role="listbox" aria-label="Emoji">
@@ -169,13 +208,13 @@ export function EmojiPicker({ onPick }: { onPick: (em: string) => void }) {
   );
 }
 
-/** Μικρό chat. */
+/** Compact chat. */
 export function ShareChat({ conn }: { conn: ShareConn }) {
   const [text, setText] = useState('');
-  const [emojis, setEmojis] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  // emoji στη θέση του δρομέα
+  // insert emoji at cursor position
   const addEmoji = (em: string) => {
     const el = inputRef.current;
     const at = el?.selectionStart ?? text.length;
@@ -204,7 +243,7 @@ export function ShareChat({ conn }: { conn: ShareConn }) {
         {conn.chat.length === 0 && <div className="faint small">{L('Γράψτε εδώ ό,τι θέλετε να πείτε.', 'Write here whatever you want to say.')}</div>}
         {conn.chat.map((m, i) => (
           <div key={i} className={`sa-msg${m.by === conn.pid ? ' me' : ''}`}>
-            <b>{m.name}:</b> {m.text}
+            <b>{conn.nameOf(m.by)}:</b> {m.text}
           </div>
         ))}
       </div>
@@ -215,21 +254,21 @@ export function ShareChat({ conn }: { conn: ShareConn }) {
         )}
         <a href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Ruru Chess report')}`}>{CONTACT_EMAIL}</a>
       </p>
-      {emojis && <EmojiPicker onPick={addEmoji} />}
+      {emojiOpen && <EmojiPicker onPick={addEmoji} />}
       <form
         className="sa-row"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
-          setEmojis(false);
+          setEmojiOpen(false);
         }}
       >
-        <button type="button" className={`sa-icon-btn sa-emoji-btn${emojis ? ' on' : ''}`} title="Emoji" aria-label="Emoji" aria-pressed={emojis} onClick={() => setEmojis((o) => !o)}>
+        <button type="button" className={`sa-icon-btn sa-emoji-btn${emojiOpen ? ' on' : ''}`} title="Emoji" aria-label="Emoji" aria-pressed={emojiOpen} onClick={() => setEmojiOpen((o) => !o)}>
           😊
         </button>
         <input ref={inputRef} className="sa-input" value={text} maxLength={500} placeholder={L('Μήνυμα…', 'Message…')} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === 'Escape') setEmojis(false);
+          if (e.key === 'Escape') setEmojiOpen(false);
         }} />
         <button type="submit" className="sa-btn" disabled={!text.trim() || conn.status !== 'open'} title={L('Αποστολή', 'Send')}>
           <Send size={14} />

@@ -9,7 +9,7 @@ import { newTabId, useApp } from '../store.ts';
 
 export interface PhysicalBoardContext { owner: string; fen: string; key: string; blocked?: boolean }
 
-export function BoardConnect({ context }: { context?: PhysicalBoardContext }) {
+export function BoardConnect({ context, showGuidance = true }: { context?: PhysicalBoardContext; showGuidance?: boolean }) {
   const state = useEBoard();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -17,7 +17,7 @@ export function BoardConnect({ context }: { context?: PhysicalBoardContext }) {
     <button ref={trigger} type="button" className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>
       <Cable size={16} aria-hidden /> {state?.phase === 'connected' ? L('Συνδεδεμένη σκακιέρα', 'Board connected') : L('Σύνδεση σκακιέρας', 'Connect board')}
     </button>
-    {state?.phase === 'connected' && state.guidance && <p className="muted small" role="status">{state.guidance}</p>}
+    {showGuidance && state?.phase === 'connected' && state.guidance && <p className="muted small" role="status">{state.guidance}</p>}
     {open && <BoardConnectDialog context={context} onClose={() => { setOpen(false); trigger.current?.focus(); }} />}
   </>;
 }

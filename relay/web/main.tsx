@@ -1,24 +1,28 @@
 /**
- * Η σελίδα του φίλου: ανοίγει από το link /g/<id> που έστειλε ο οικοδεσπότης από το Ruru. Δεν χρειάζεται
- * εγκατάσταση ούτε λογαριασμό· το κλειδί του φίλου μένει στον browser του, ώστε να ξαναμπαίνει στην ίδια παρτίδα.
+ * Guest page: opened via the /g/<id> link sent by the host from Ruru. Requires no
+ * installation or account; the guest token stays in their browser so they can rejoin the same game.
  */
-import { StrictMode, Suspense, lazy, useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import { Copy, Download, Radio, Swords } from 'lucide-react';
-import { CONTACT_EMAIL } from '../../src/core/features.ts';
-import { APP_LANGS, isAppLang, normalizeLang, type AppLang } from '../../src/core/lang.ts';
-import { L, language, loadLanguage, setLanguage } from '../../src/web/i18n.ts';
-import { OnlineGame } from '../../src/web/online/OnlineGame.tsx';
-import { useOnlineRoom } from '../../src/web/online/useRoom.ts';
-import { AnalysisPage } from './analysis.tsx';
-import { LegalText, legalTitle, type LegalDoc } from '../../src/web/components/LegalText.tsx';
+// before the components, which bring their own styles: online.css has the last word on this page
 import '../../src/web/styles.css';
 import '../../src/web/tactics/tactics.css';
 import '../../src/web/play/play.css';
 import '../../src/web/online/online.css';
 import '../../src/web/watch/watch.css';
+import { StrictMode, Suspense, lazy, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Copy, Download, Moon, Radio, Swords } from 'lucide-react';
+import { CONTACT_EMAIL } from '../../src/core/features.ts';
+import { APP_LANGS, isAppLang, normalizeLang, type AppLang } from '../../src/core/lang.ts';
+import { L, language, loadLanguage, setLanguage } from '../../src/web/i18n.ts';
+import { parseRoomCode } from '../../src/core/online.ts';
+import { OnlineGame } from '../../src/web/online/OnlineGame.tsx';
+import { useOnlineRoom } from '../../src/web/online/useRoom.ts';
+import type { BlindfoldMode } from '../../src/web/play/session.ts';
+import { FriendsRace } from '../../src/web/race/FriendsRace.tsx';
+import { AnalysisPage } from './analysis.tsx';
+import { LegalText, legalTitle, type LegalDoc } from '../../src/web/components/LegalText.tsx';
 
-// χωριστό κομμάτι: τα κείμενα των αδειών δεν κατεβαίνουν σε όποιον έρχεται να παίξει
+// separate chunk: license texts are not downloaded by users joining a game
 const Licenses = lazy(() => import('./licenses.tsx'));
 
 const read = (k: string): string | null => {
@@ -32,11 +36,13 @@ const write = (k: string, v: string) => {
   try {
     localStorage.setItem(k, v);
   } catch {
-    // ιδιωτική περιήγηση: η παρτίδα συνεχίζει όσο μένει ανοιχτή η σελίδα
+    // private browsing: the game session continues while the page stays open
   }
 };
 
 const LANG_KEY = 'kb.online.lang';
+/** one or two columns beside the board of a shared analysis */
+const COLS_KEY = 'kb.online.cols';
 const saved = read(LANG_KEY);
 const detectBrowserLang = (): AppLang => {
   for (const tag of navigator.languages ?? [navigator.language]) {
@@ -50,19 +56,13 @@ setLanguage(initialLang);
 
 const ROOM = /^\/g\/([a-z2-9]{8})\/?$/.exec(location.pathname)?.[1] ?? null;
 const SHARED = /^\/a\/([a-z2-9]{8})\/?$/.exec(location.pathname)?.[1] ?? null;
+const RACE = /^\/r\/([a-z2-9]{8})\/?$/.exec(location.pathname)?.[1] ?? null;
 
 const LEGAL = (/^\/(terms|privacy)\/?$/.exec(location.pathname)?.[1] ?? null) as LegalDoc | null;
 const LICENSES = /^\/licenses\/?$/.test(location.pathname);
 
 function Page() {
   const [lang, setLang] = useState<AppLang>(language());
-  const [ready, setReady] = useState(initialLang === 'en' || initialLang === 'el');
-  useEffect(() => {
-    if (ready) return;
-    let alive = true;
-    void loadLanguage(initialLang).finally(() => { if (alive) { setLang(language()); setReady(true); } });
-    return () => { alive = false; };
-  }, [ready]);
   const changeLang = async (next: AppLang) => {
     await loadLanguage(next);
     write(LANG_KEY, next);
@@ -70,23 +70,40 @@ function Page() {
   };
   const licensesTitle = L('Κώδικας και άδειες', 'Code and licences');
   const docTitle = LICENSES ? licensesTitle : LEGAL ? legalTitle(LEGAL) : null;
-  document.title = docTitle ? `${docTitle} — Ruru Chess` : SHARED ? L('Κοινή ανάλυση — Ruru', 'Shared analysis — Ruru') : L('Παρτίδα σκάκι — Ruru', 'Chess game — Ruru');
+  document.title = docTitle
+    ? `${docTitle} - Ruru Chess`
+    : SHARED
+      ? L('Κοινή ανάλυση - Ruru', 'Shared analysis - Ruru')
+      : RACE
+        ? L('Νυχτερινή πτήση - Ruru', 'Night Flight - Ruru')
+        : L('Παρτίδα σκάκι - Ruru', 'Chess game - Ruru');
   return (
-    <div className="ol-page" key={`${lang}-${ready ? 1 : 0}`}>
+    <div className="ol-page" key={lang}>
       <header className="ol-top">
         <img src="/icon.png" alt="" />
         <span>Ruru</span>
-        <span className="faint small">· {docTitle ?? (SHARED ? L('Κοινή ανάλυση', 'Shared analysis') : L('Παρτίδα με φίλο', 'Game with a friend'))}</span>
+        <span className="faint small">· {docTitle ?? (SHARED ? L('Κοινή ανάλυση', 'Shared analysis') : RACE ? L('Νυχτερινή πτήση', 'Night Flight') : L('Παρτίδα με φίλο', 'Game with a friend'))}</span>
         <span className="ol-spacer" />
-        <select className="btn btn-ghost btn-sm" value={lang} aria-label={L('Γλώσσα', 'Language')} title={L('Γλώσσα', 'Language')}
-          onChange={(e) => void changeLang(e.target.value as AppLang)}>
-          {APP_LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+        <select
+          className="btn btn-ghost btn-sm"
+          value={lang}
+          aria-label={L('Γλώσσα', 'Language')}
+          title={L('Γλώσσα', 'Language')}
+          onChange={(e) => void changeLang(e.target.value as AppLang)}
+        >
+          {APP_LANGS.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.name}
+            </option>
+          ))}
         </select>
       </header>
       {ROOM ? (
         <Join id={ROOM} kind="game" />
       ) : SHARED ? (
         <Join id={SHARED} kind="analysis" />
+      ) : RACE ? (
+        <Join id={RACE} kind="race" />
       ) : LICENSES ? (
         <main className="ol-legal">
           <Suspense fallback={null}>
@@ -125,29 +142,68 @@ function Page() {
   );
 }
 
+// the code under the QR code (e.g. on a projector) is the game id: "abcd efgh" opens /g/abcdefgh
 function NoRoom() {
+  const [code, setCode] = useState('');
+  const [wrong, setWrong] = useState(false);
   return (
-    <div className="ol-join">
+    <form
+      className="ol-join"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const id = parseRoomCode(code);
+        if (id) location.assign(`/g/${id}`);
+        else setWrong(true);
+      }}
+    >
       <h1>{L('Παρτίδα με φίλο', 'Game with a friend')}</h1>
       <p className="muted">{L('Άνοιξε το link της παρτίδας που σου έστειλαν από το Ruru.', 'Open the game link you were sent from Ruru.')}</p>
-    </div>
+      <label className="field">
+        <span className="field-label">{L('Έχεις κωδικό;', 'Have a code?')}</span>
+        <input
+          className="input"
+          autoFocus
+          value={code}
+          maxLength={20}
+          placeholder="abcd efgh"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          aria-invalid={wrong}
+          onChange={(e) => {
+            setCode(e.target.value);
+            setWrong(false);
+          }}
+        />
+      </label>
+      {wrong && (
+        <span className="ol-code-err" role="alert">
+          {L('Λάθος κωδικός. Έχει 8 γράμματα και ψηφία.', 'Wrong code. It has 8 letters and digits.')}
+        </span>
+      )}
+      <button type="submit" className="btn btn-primary bots-start" disabled={!code.trim()}>
+        <Swords className="ic" aria-hidden />
+        {L('Μπες στην παρτίδα', 'Join the game')}
+      </button>
+    </form>
   );
 }
 
-function Join({ id, kind }: { id: string; kind: 'game' | 'analysis' }) {
-  const tokenKey = `kb.${kind === 'game' ? 'online' : 'share'}.${id}`;
+function Join({ id, kind }: { id: string; kind: 'game' | 'analysis' | 'race' }) {
+  const tokenKey = `kb.${kind === 'game' ? 'online' : kind === 'analysis' ? 'share' : 'race'}.${id}`;
   const [token] = useState(() => read(tokenKey));
   const [name, setName] = useState(() => read('kb.online.name') ?? '');
-  const handoffKey = `kb.share.autojoin.${id}`;
-  const [joined, setJoined] = useState(() => {
-    try { return Boolean(token) || (kind === 'analysis' && sessionStorage.getItem(handoffKey) === '1'); }
-    catch { return Boolean(token); }
-  });
-  useEffect(() => { if (kind === 'analysis') { try { sessionStorage.removeItem(handoffKey); } catch { /* no storage */ } } }, [handoffKey, kind]);
+  const [joined, setJoined] = useState(Boolean(token));
+  const [cols, setCols] = useState<1 | 2>(() => (read(COLS_KEY) === '1' ? 1 : 2));
 
   if (!joined) {
+    // (kept as it is typed: another language starts the page over)
+    const rename = (v: string) => {
+      setName(v);
+      write('kb.online.name', v);
+    };
     const go = () => {
-      write('kb.online.name', name.trim());
+      rename(name.trim());
       setJoined(true);
     };
     return (
@@ -159,14 +215,20 @@ function Join({ id, kind }: { id: string; kind: 'game' | 'analysis' }) {
           go();
         }}
       >
-        <h1>{kind === 'game' ? L('Σε προσκάλεσαν σε μια παρτίδα σκάκι', 'You are invited to a chess game') : L('Σε προσκάλεσαν σε κοινή ανάλυση', 'You are invited to a shared analysis')}</h1>
+        <h1>
+          {kind === 'game'
+            ? L('Σε προσκάλεσαν σε μια παρτίδα σκάκι', 'You are invited to a chess game')
+            : kind === 'analysis'
+              ? L('Σε προσκάλεσαν σε κοινή ανάλυση', 'You are invited to a shared analysis')
+              : L('Σε προσκάλεσαν σε Νυχτερινή πτήση', 'You are invited to a Night Flight race')}
+        </h1>
         <label className="field">
           <span className="field-label">{L('Το όνομά σου', 'Your name')}</span>
-          <input className="input" autoFocus maxLength={24} value={name} placeholder={L('Φίλος', 'Friend')} onChange={(e) => setName(e.target.value)} />
+          <input className="input" autoFocus maxLength={24} value={name} placeholder={L('Φίλος', 'Friend')} onChange={(e) => rename(e.target.value)} />
         </label>
         <button type="submit" className="btn btn-primary bots-start">
-          <Swords className="ic" aria-hidden />
-          {kind === 'game' ? L('Μπες στην παρτίδα', 'Join the game') : L('Μπες στην ανάλυση', 'Join the analysis')}
+          {kind === 'race' ? <Moon className="ic" aria-hidden /> : <Swords className="ic" aria-hidden />}
+          {kind === 'game' ? L('Μπες στην παρτίδα', 'Join the game') : kind === 'analysis' ? L('Μπες στην ανάλυση', 'Join the analysis') : L('Μπες στον αγώνα', 'Join the race')}
         </button>
         <span className="faint small">{L('Δεν χρειάζεται λογαριασμός ούτε εγκατάσταση.', 'No account or installation needed.')}</span>
       </form>
@@ -174,43 +236,27 @@ function Join({ id, kind }: { id: string; kind: 'game' | 'analysis' }) {
     );
   }
   const who = name.trim() || L('Φίλος', 'Friend');
-  if (kind === 'analysis') return <AnalysisPage id={id} token={token} name={who} onToken={(t) => write(tokenKey, t)} />;
+  if (kind === 'analysis') {
+    const pickCols = (n: 1 | 2) => {
+      setCols(n);
+      write(COLS_KEY, String(n));
+    };
+    return <AnalysisPage id={id} token={token} name={who} cols={cols} onCols={pickCols} onToken={(t) => write(tokenKey, t)} />;
+  }
+  if (kind === 'race')
+    return (
+      <div className="tx">
+        <FriendsRace server={location.origin} id={id} token={token} name={who} onToken={(t) => write(tokenKey, t)} />
+      </div>
+    );
   return <Game id={id} token={token} name={who} onToken={(t) => write(tokenKey, t)} />;
 }
 
 function Game({ id, token, name, onToken }: { id: string; token: string | null; name: string; onToken: (t: string) => void }) {
   const conn = useOnlineRoom(location.origin, id, token, { name, onToken });
+  const [blind, setBlind] = useState<BlindfoldMode>('off');
   const [copied, setCopied] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [pendingShare, setPendingShare] = useState<string | null>(null);
-  const [shareError, setShareError] = useState('');
-  useEffect(() => {
-    if (pendingShare && conn.state?.analysisId === pendingShare) location.href = `/a/${pendingShare}`;
-  }, [pendingShare, conn.state?.analysisId]);
-  useEffect(() => {
-    if (!pendingShare) return;
-    const timer = setTimeout(() => { setPendingShare(null); setSharing(false); setShareError(L('Η κοινή ανάλυση δεν επιβεβαιώθηκε από τον server.', 'The server did not confirm the shared analysis.')); }, 8000);
-    return () => clearTimeout(timer);
-  }, [pendingShare]);
-  const openShared = async (pgn: string, existingId?: string | null) => {
-    const aid = existingId || conn.state?.analysisId;
-    if (aid && /^[a-z2-9]{8}$/.test(aid)) {
-      try { sessionStorage.setItem(`kb.share.autojoin.${aid}`, '1'); } catch { /* use join form */ }
-      location.href = `/a/${aid}`;
-      return;
-    }
-    if (sharing || conn.status !== 'open') return;
-    setSharing(true); setShareError('');
-    try {
-      const res = await fetch('/api/analysis/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pgn, rules: true }) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const created = (await res.json()) as { id: string; token: string };
-      if (!/^[a-z2-9]{8}$/.test(created.id)) throw new Error('invalid room');
-      write(`kb.share.${created.id}`, created.token);
-      setPendingShare(created.id);
-      conn.send({ t: 'share', analysisId: created.id });
-    } catch { setSharing(false); setShareError(L('Η κοινή ανάλυση δεν μπόρεσε να ξεκινήσει.', 'Could not start shared analysis.')); }
-  };
   const download = (pgn: string) => {
     const url = URL.createObjectURL(new Blob([pgn], { type: 'application/x-chess-pgn' }));
     const a = document.createElement('a');
@@ -219,6 +265,31 @@ function Game({ id, token, name, onToken }: { id: string; token: string | null; 
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  const openShared = async (pgn: string, existingId?: string) => {
+    const aid = existingId || conn.state?.analysisId || undefined;
+    if (aid) {
+      location.href = `/a/${aid}`;
+      return;
+    }
+    if (sharing) return;
+    setSharing(true);
+    try {
+      const res = await fetch('/api/analysis/new', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, pgn, rules: true }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const r = (await res.json()) as { id: string; token: string };
+      write(`kb.share.${r.id}`, r.token);
+      conn.send({ t: 'share', analysisId: r.id });
+      setTimeout(() => {
+        location.href = `/a/${r.id}`;
+      }, 80);
+    } catch {
+      setSharing(false);
+    }
+  };
   return (
     <div className="tx bots">
       <OnlineGame
@@ -226,11 +297,22 @@ function Game({ id, token, name, onToken }: { id: string; token: string | null; 
         active
         event={L('Παρτίδα με φίλο', 'Game with a friend')}
         look={{ sounds: true, figurines: true }}
-        onJoinAnalysis={(aid, pgn) => void openShared(pgn, aid)}
+        blind={blind}
+        onBlind={setBlind}
+        onJoinAnalysis={(aid) => {
+          location.href = `/a/${aid}`;
+        }}
         endActions={(pgn) => (
           <>
-            {conn.state?.analysisId !== undefined && conn.role !== 'spectator' && <button type="button" className="btn btn-primary btn-sm" disabled={sharing || conn.status !== 'open'} onClick={() => void openShared(pgn)}><Radio className="ic ic-sm" aria-hidden />{sharing ? L('Άνοιγμα…', 'Opening…') : L('Κοινή ανάλυση', 'Shared analysis')}</button>}
-            {shareError && <span role="alert">{shareError}</span>}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={sharing}
+              onClick={() => void openShared(pgn, conn.state?.analysisId ?? undefined)}
+            >
+              <Radio className="ic ic-sm" aria-hidden />
+              {sharing ? L('Άνοιγμα…', 'Opening…') : L('Κοινή ανάλυση', 'Shared analysis')}
+            </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -255,8 +337,21 @@ function Game({ id, token, name, onToken }: { id: string; token: string | null; 
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Page />
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById('root')!);
+const start = () =>
+  root.render(
+    <StrictMode>
+      <Page />
+    </StrictMode>,
+  );
+// The page opens once, in its language: a name that is being typed or a game that was joined does not start over when the
+// words come. Where they are late, it opens in English and they take their place.
+if (initialLang === 'en' || initialLang === 'el') start();
+else {
+  const late = setTimeout(start, 4000);
+  const ready = () => {
+    clearTimeout(late);
+    start();
+  };
+  loadLanguage(initialLang).then(ready, ready);
+}

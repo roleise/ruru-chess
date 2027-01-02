@@ -1,11 +1,11 @@
 /**
- * Κουμπί Feedback (πάνω δεξιά): πρόβλημα, ιδέα ή άλλο, με προαιρετικό email για απάντηση. Στέλνεται στον relay
- * (`POST /api/feedback`, src/core/feedback.ts) μόνο με την «Αποστολή». Το πρόχειρο μένει αν κλείσει το παράθυρο.
+ * Feedback button (top right): bug report, idea, or other, with optional reply email. Sent to the relay
+ * (`POST /api/feedback`, src/core/feedback.ts) only on "Send". Draft persists if the dialog is closed.
  */
 import { useState } from 'react';
 import { MessageSquareText } from 'lucide-react';
 import { FEEDBACK_MAX, FEEDBACK_MIN, cleanFeedback, validEmail, type FeedbackKind } from '../../core/feedback.ts';
-import { LT, L, language } from '../i18n.ts';
+import { L, language } from '../i18n.ts';
 import { playServer, serverDown } from '../online/server.ts';
 import { useApp } from '../store.ts';
 import { useAppInfo } from './About.tsx';
@@ -92,13 +92,22 @@ export function FeedbackButton() {
               <textarea rows={7} maxLength={FEEDBACK_MAX} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
             </label>
             <label className="field">
-              {L('Email (προαιρετικό, μόνο αν θέλεις απάντηση)', 'Email (optional, only if you want a reply)')}
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={badEmail} />
+              {L('Email (προαιρετικό)', 'Email (optional)')}
+              <input
+                type="email"
+                value={email}
+                placeholder={L('Βάλε email μόνο αν θέλεις απάντηση', 'Add your email only if you want a reply')}
+                onChange={(e) => setEmail(e.target.value)}
+                aria-invalid={badEmail}
+              />
             </label>
             {badEmail && <p className="small error-text">{L('Το email δεν φαίνεται σωστό.', 'The email does not look right.')}</p>}
             {error && <p className="small error-text">{error}</p>}
             <p className="muted small">
-              {LT("Στέλνονται το είδος, το κείμενο, η έκδοση{version} και η γλώσσα. Το email μόνο αν το γράψεις. Κρατιέται το πολύ 12 μήνες.", "Sent: the type, your text, the app version{version} and language. Your email only if you write it. Kept for at most 12 months.", { version: version ? ` (${version})` : '' })}{' '}
+              {L(
+                `Στέλνονται το είδος, το κείμενο, η έκδοση${version ? ` (${version})` : ''} και η γλώσσα. Το email μόνο αν το γράψεις. Κρατιέται το πολύ 12 μήνες.`,
+                `Sent: the type, your text, the app version${version ? ` (${version})` : ''} and language. Your email only if you write it. Kept for at most 12 months.`,
+              )}{' '}
               <button type="button" className="link-btn small" onClick={() => setPrivacy(true)}>
                 {legalTitle('privacy')}
               </button>

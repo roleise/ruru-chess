@@ -1,8 +1,34 @@
+// All style sheets, in this order. Pages are read when they are needed (App.tsx), but the order of the rules is always the same.
+import './components/releaseNotes.css';
+import './components/typed-moves.css';
+import './components/scoresheet.css';
+import './tactics/tactics.css';
+import './play/play.css';
+import './online/online.css';
+import './social/social.css';
+import './share/members.css';
+import './components/owl-emotes.css';
+import './share/answers.css';
+import './share/stage.css';
+import './books/pdf-panel.css';
+import './books/books.css';
+import './components/review.css';
+import './assistant/assistant.css';
+import './tactics/improve.css';
+import './tactics/strategy.css';
+import './tactics/openings.css';
+import './race/race.css';
+import './online/friend.css';
+import './tournament/tournament.css';
+import './share/share.css';
+import './watch/watch.css';
+import './prep/prep.css';
+import './styles.css';
+import './otb/otb.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { ClosePrompt } from './windows/ClosePrompt.tsx';
 import { CLOSE_KEY } from './store.ts';
-import './styles.css';
 
 createRoot(document.getElementById('root')!).render(<StrictMode>{CLOSE_KEY ? <ClosePrompt pk={CLOSE_KEY} /> : <App />}</StrictMode>);

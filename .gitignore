@@ -30,3 +30,25 @@ src/server/books/macos-ocr
 
 # Local scan benchmark input; copyrighted source pages are not repository assets.
 /Silman Complete Book of Chess Strategy.pdf
+
+# Local-only data and credentials
+.env
+.env.*
+*.key
+*.pem
+*.kbdb*
+*.sqlite*
+*.db*
+*.pgn
+*.cbh
+*.cbv
+*.epub
+*.pdf
+!docs/RuruChess-5-macOs-DE.pdf
+!docs/RuruChess-5-macOs-EN.pdf
+assistant-secrets.json
+/Dokumentation/
+/Schachassistent/
+/UEBERNAHME.md
+/AGENTS.md
+/private-mcp/src/server/books/macos-ocr

@@ -1,30 +1,36 @@
 /**
- * Καρτέλα «Παίξε με φίλο»: φτιάχνεις ένα link, το στέλνεις στον φίλο σου και παίζετε. Ο φίλος ανοίγει το link
- * στον browser του (δεν χρειάζεται Ruru). Οι κινήσεις περνούν από τον μικρό server του relay/ (Cloudflare).
+ * "Match" in the "Play" tab: create a link, send it to your friend, and play. Your friend opens the link
+ * in their browser (no Ruru needed). Moves go through the lightweight relay/ server (Cloudflare).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Check, Copy, Dices, Eye, Link2, LogOut, Radio, RotateCcw, Save, Send, SlidersHorizontal, Users, X, type LucideIcon } from 'lucide-react';
 import { START_FEN } from '../../core/chess.ts';
 import { Board } from '../components/Board.tsx';
-import { api } from '../api.ts';
 import { Dialog } from '../components/ui.tsx';
-import { lastShare, rememberShare } from '../share/ShareHost.tsx';
 import { Segmented } from '../components/ui/Segmented.tsx';
-import { L, LT, fmtNum } from '../i18n.ts';
-import { newTabId, reportError, useApp } from '../store.ts';
+import { L } from '../i18n.ts';
+import { newTabId, useApp } from '../store.ts';
 import { setUiLater } from '../tactics/store.ts';
 import { useBoardSettings } from '../tactics/common.tsx';
 import { OnlineGame } from '../online/OnlineGame.tsx';
+import { useOnlineVoice } from '../online/onlineVoice.tsx';
 import { useOnlineRoom } from '../online/useRoom.ts';
 import '../tactics/tactics.css';
 import '../play/play.css';
 import '../online/online.css';
 import '../online/friend.css';
 import { accountOf, activityOf, setActivity, useSocial } from '../social/social.ts';
-import { GameFriendList } from '../social/FriendPick.tsx';
-import { randomId } from '../../core/online.ts';
+import { useAssistantStore } from '../assistant/store.ts';
+import { BlindfoldChoice, blindfoldLabel } from '../play/Blindfold.tsx';
+import { InvitePanel, type InviteVia } from '../play/InvitePanel.tsx';
+import type { BlindfoldMode } from '../play/session.ts';
+import { randomId, roomCode, roomPgn } from '../../core/online.ts';
+import { qrSvg } from '../../core/qr.ts';
+import { gameSaveKey, hostOf, type AutoSaved } from '../../core/autosave.ts';
+import { autoSaveOn, saveFor, savedFor } from '../autosave.ts';
 
 import { DEFAULT_PLAY_SERVER, playServer, serverBusy, serverDown } from '../online/server.ts';
+import { lastShare, rememberShare } from '../share/ShareHost.tsx';
 
 export const TIME_CONTROLS = ['1+0', '2+1', '3+0', '3+2', '5+0', '5+3', '10+0', '10+5', '15+10', '30+0'];
 const ROOM_KEY = 'kb.friend.room';
@@ -33,20 +39,23 @@ interface Remembered {
   name?: string;
   color?: 'white' | 'black' | 'random';
   tc?: string;
+  /** last way of inviting (InvitePanel) */
+  via?: InviteVia;
 }
 
 interface Room {
   server: string;
   id: string;
-  /** '' για καλεσμένο που δεν μπήκε ακόμη */
+  /** '' for a guest who has not joined yet */
   token: string;
-  /** μπήκα με πρόσκληση των Φίλων (ή για να δω την παρτίδα ενός φίλου) */
+  /** joined via Friends invite (or to spectate a friend's game) */
   guest?: boolean;
   name?: string;
-  /** μόνο για να δω την παρτίδα ενός φίλου */
+  /** spectating a friend's game only */
   watch?: boolean;
-  /** την έφτιαξα για να καλέσω αυτόν τον φίλο (όνομα) */
+  /** created to invite this friend (name), or this team (open challenge) */
   invited?: string;
+  team?: boolean;
 }
 
 function loadRoom(): Room | null {
@@ -58,55 +67,68 @@ function loadRoom(): Room | null {
   }
 }
 
+/** A match room is remembered: waiting for the opponent, in progress, or over but not left yet. */
+export function hasSavedRoom(): boolean {
+  return loadRoom() !== null;
+}
+
 function saveRoom(r: Room | null): void {
   try {
     if (r) localStorage.setItem(ROOM_KEY, JSON.stringify(r));
     else localStorage.removeItem(ROOM_KEY);
   } catch {
-    // χωρίς αποθήκευση: η παρτίδα συνεχίζει όσο μένει ανοιχτή η καρτέλα
+    // not persisted: the game continues as long as the tab stays open
   }
 }
 
 export const linkOf = (r: Room) => `${r.server.replace(/\/+$/, '')}/g/${r.id}`;
 
-export function FriendWindow({ active }: { active: boolean }) {
+/** Blindfold chess with a friend: what this user chose, for the next game and for the one that is played. */
+interface Blind {
+  blind: BlindfoldMode;
+  onBlind: (mode: BlindfoldMode) => void;
+}
+
+export function FriendWindow({ active, blind, onBlind }: { active: boolean } & Blind) {
   const [room, setRoom] = useState<Room | null>(loadRoom);
   const open = (r: Room | null) => {
     saveRoom(r);
     setRoom(r);
   };
-  // πρόσκληση από τους Φίλους: μπαίνουμε ως αντίπαλος (ή θεατής, αν η θέση έχει πιαστεί)
+  // Friends invite: join as opponent (or spectator if the seat is already taken)
   const join = useSocial((s) => s.joinGame);
   useEffect(() => {
     if (!join) return;
     useSocial.setState({ joinGame: null });
-    // είμαστε ήδη μέσα (π.χ. δεύτερο κλικ στο «Μπες»): μένουμε στην ίδια θέση
+    // already joined (e.g. second click on "Join"): keep the same seat
     if (room?.id === join.id) return;
     const cur = activityOf('friend');
     if (room && cur && !cur.open && !window.confirm(L('Η τωρινή παρτίδα σου δεν τελείωσε. Να την αφήσεις για τη νέα;', 'Your current game is not over. Leave it for the new one?'))) return;
+    // (what was chosen for another game is not for this one)
+    onBlind('off');
     open({ server: join.server, id: join.id, token: randomId(24), guest: true, name: join.name, ...(join.watch ? { watch: true } : {}) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [join]);
-  // πρόσκληση σε φίλο από τη στήλη «Φίλοι»: η νέα παρτίδα, ως οικοδεσπότης
+  // invite a friend from the "Friends" sidebar: new game as host
   const host = useSocial((s) => s.hostGame);
   useEffect(() => {
     if (!host) return;
     useSocial.setState({ hostGame: null });
-    open({ server: host.server, id: host.id, token: host.token, invited: host.invited });
+    open({ server: host.server, id: host.id, token: host.token, invited: host.invited, ...(host.team ? { team: true } : {}) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
   return room ? (
     <div className="tx bots friend">
-      <FriendGame key={room.id} room={room} active={active} onLobby={() => open(null)} />
+      <FriendGame key={room.id} room={room} active={active} blind={blind} onBlind={onBlind} onLobby={() => open(null)} />
     </div>
   ) : (
     <div className="kb-wrap">
-      <Lobby onCreate={open} />
+      <Lobby blind={blind} onBlind={onBlind} onCreate={open} />
     </div>
   );
 }
 
-/** «5+3» → 5:00 και +3 */
+/** "5+3" → 5:00 and +3 */
 function ClockPreview({ tc }: { tc: string }) {
   if (!tc) return null;
   const [m, inc] = tc.split('+').map(Number);
@@ -118,14 +140,14 @@ function ClockPreview({ tc }: { tc: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// νέα πρόσκληση
+// new invite
 
-function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
+function Lobby({ blind, onBlind, onCreate }: { onCreate: (r: Room) => void } & Blind) {
   const settings = useApp((s) => s.settings);
   const bs = useBoardSettings();
   const ui = (settings?.ui ?? {}) as Record<string, unknown>;
   const mem = (ui.friend ?? {}) as Remembered;
-  // με λογαριασμό στους Φίλους: το όνομά του εκεί, ώστε ο φίλος να βλέπει ποιος είναι
+  // signed into Friends: use their Friends handle so the friend sees who it is
   const [name, setName] = useState(accountOf(ui)?.name ?? mem.name ?? '');
   const [color, setColor] = useState<'white' | 'black' | 'random'>(mem.color ?? 'random');
   const [tc, setTc] = useState(mem.tc ?? '5+3');
@@ -133,7 +155,7 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const create = async () => {
+  const createWith = async (useColor: 'white' | 'black' | 'random', useTc: string) => {
     const srv = server.trim().replace(/\/+$/, '');
     if (!/^https?:\/\/[^\s/]+/.test(srv)) {
       setError(L('Η διεύθυνση του server δεν είναι σωστή.', 'The server address is not valid.'));
@@ -141,15 +163,15 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
     }
     setBusy(true);
     setError(null);
-    setUiLater({ friend: { name: name.trim(), color, tc } satisfies Remembered, ...(srv !== DEFAULT_PLAY_SERVER ? { playServer: srv } : { playServer: '' }) });
+    setUiLater({ friend: { name: name.trim(), color: useColor, tc: useTc, via: 'link' } satisfies Remembered, ...(srv !== DEFAULT_PLAY_SERVER ? { playServer: srv } : { playServer: '' }) });
     try {
       const res = await fetch(`${srv}/api/new`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim() || L('Παίκτης', 'Player'),
-          color,
-          tc: tc ? { base: Number(tc.split('+')[0]) * 60, inc: Number(tc.split('+')[1]) } : null,
+          color: useColor,
+          tc: useTc ? { base: Number(useTc.split('+')[0]) * 60, inc: Number(useTc.split('+')[1]) } : null,
         }),
       });
       if (res.status === 429) return setError(serverBusy());
@@ -162,8 +184,21 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
       setBusy(false);
     }
   };
+  const create = () => createWith(color, tc);
 
-  // προεπισκόπηση: η σκακιέρα γυρίζει με το χρώμα, το ρολόι δείχνει τον χρόνο
+  const pendingFriendMatch = useAssistantStore((s) => s.pendingFriendMatch);
+  const setPendingFriendMatch = useAssistantStore((s) => s.setPendingFriendMatch);
+  useEffect(() => {
+    if (!pendingFriendMatch || busy) return;
+    const req = pendingFriendMatch;
+    setPendingFriendMatch(null);
+    setColor(req.color);
+    setTc(req.tc);
+    void createWith(req.color, req.tc);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingFriendMatch]);
+
+  // preview: board flips with color, clock displays time control
   const me = name.trim() || L('Παίκτης', 'Player');
   const mine = color === 'white' ? L('λευκά', 'White') : color === 'black' ? L('μαύρα', 'Black') : L('τυχαίο χρώμα', 'random colour');
   const theirs = color === 'white' ? L('μαύρα', 'Black') : color === 'black' ? L('λευκά', 'White') : L('τυχαίο χρώμα', 'random colour');
@@ -186,8 +221,8 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
           </h1>
           <p className="kb-sub">
             {L(
-              'Φτιάξε ένα link και στείλ’ το. Ο φίλος σου παίζει από τον browser, στον υπολογιστή ή στο κινητό, χωρίς Ruru και χωρίς λογαριασμό.',
-              'Create a link and send it. Your friend plays in the browser, on a computer or a phone, with no Ruru and no account.',
+              'Κάλεσε έναν φίλο, μια ομάδα ή όποιον θέλεις με link. Με το link παίζει από τον browser, στον υπολογιστή ή στο κινητό, χωρίς Ruru και χωρίς λογαριασμό.',
+              'Invite a friend, a team or anyone you like by link. With the link they play in the browser, on a computer or a phone, with no Ruru and no account.',
             )}
           </p>
         </div>
@@ -206,7 +241,7 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
             <ClockPreview tc={tc} />
           </div>
           <div className="friend-pboard">
-            <Board fen={START_FEN} orientation={color === 'black' ? 'black' : 'white'} movable="none" theme={bs.theme} pieceSet={bs.pieceSet} coordinates={bs.coordinates} animationMs={0} />
+            <Board fen={START_FEN} orientation={color === 'black' ? 'black' : 'white'} movable="none" blindfold={blind !== 'off'} theme={bs.theme} pieceSet={bs.pieceSet} coordinates={bs.coordinates} animationMs={0} />
           </div>
           <div className="friend-pbar">
             <span className="friend-pav" aria-hidden>
@@ -268,6 +303,10 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
                   </select>
                 </label>
               </div>
+              <div className="kb-field">
+                {blindfoldLabel()}
+                <BlindfoldChoice kb value={blind} onChange={onBlind} />
+              </div>
               <details className="kb-more">
                 <summary>{L('Για προχωρημένους', 'Advanced')}</summary>
                 <label className="kb-field">
@@ -277,15 +316,8 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
               </details>
               {error && <div className="kb-callout danger">{error}</div>}
             </div>
-            <div className="kb-card-foot">
-              <button type="button" className="kb-btn primary lg" disabled={busy} onClick={() => void create()}>
-                <Link2 aria-hidden />
-                {busy ? L('Δημιουργία…', 'Creating…') : L('Φτιάξε link', 'Create link')}
-              </button>
-              <span className="faint small">{L('Το όνομα που γράφεις και οι κινήσεις περνούν από server (Cloudflare) και σβήνουν περίπου μία μέρα μετά.', 'The name you type and the moves pass through a server (Cloudflare) and are deleted about a day later.')}</span>
-            </div>
           </section>
-          <GameFriendList color={color} tc={tc} onSend={() => setUiLater({ friend: { name: name.trim(), color, tc } satisfies Remembered })} />
+          <InvitePanel color={color} tc={tc} creating={busy} onLink={() => void create()} onSend={(via) => setUiLater({ friend: { name: name.trim(), color, tc, via } satisfies Remembered })} />
         </div>
       </div>
 
@@ -306,28 +338,28 @@ function Lobby({ onCreate }: { onCreate: (r: Room) => void }) {
 }
 
 // ---------------------------------------------------------------------------
-// η παρτίδα
+// the game
 
-function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; onLobby: () => void }) {
+function FriendGame({ room, active, blind, onBlind, onLobby }: { room: Room; active: boolean; onLobby: () => void } & Blind) {
   const openTab = useApp((s) => s.openTab);
   const toast = useApp((s) => s.toast);
-  const settings = useApp((s) => s.settings);
   const library = useApp((s) => s.library);
   const refreshLibrary = useApp((s) => s.refreshLibrary);
+  const settings = useApp((s) => s.settings);
   const ui = (settings?.ui ?? {}) as Record<string, unknown>;
   const bs = useBoardSettings();
   const conn = useOnlineRoom(room.server, room.id, room.token || null, {
     name: room.name,
-    // ο καλεσμένος κρατά το κλειδί του, για να ξαναμπεί στην ίδια θέση
+    // guest keeps their token to rejoin the same seat
     onToken: (t) => room.guest && saveRoom({ ...room, token: t }),
   });
   const s = conn.state;
 
-  // Φίλοι: «σε παρτίδα» (ή «περιμένει αντίπαλο») όσο τρέχει η παρτίδα
-  // (όχι για τον θεατή)
+  // Friends: "in game" (or "waiting for opponent") while the game is active
+  // (not for spectators)
   const live = s && !s.result && (conn.role === 'host' || conn.role === 'guest');
   useEffect(() => {
-    // με την πρόσκληση από τους Φίλους φεύγουν και το ρολόι και το χρώμα του καλεσμένου
+    // Friends invite also removes the clock and guest color
     const tc = !s?.tc ? '' : s.tc.base % 60 === 0 ? `${s.tc.base / 60}+${s.tc.inc}` : undefined;
     const info = s ? { ...(tc !== undefined ? { tc } : {}), color: s.hostColor === 'w' ? ('black' as const) : ('white' as const) } : undefined;
     setActivity('friend', live ? { s: 'game', room: room.id, open: !s.guestJoined, server: room.server, info } : null);
@@ -335,15 +367,14 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
   }, [live, s?.guestJoined, room.id, room.server]);
   useEffect(() => () => setActivity('friend', null), []);
 
-  // ο φίλος μπήκε: μήνυμα, και η καρτέλα της παρτίδας μπροστά (το ρολόι μπορεί να τρέχει)
+  // friend joined: show notice and bring the game tab to front (clock may be running)
   const joined = s ? s.guestJoined : null;
   const seen = useRef<boolean | null>(null);
   useEffect(() => {
     if (joined === null) return;
     if (seen.current === false && joined && conn.role === 'host') {
-      const guestName = s?.names.guest || L('φίλος σου', 'Your friend');
-      toast(LT('Ο/Η {name} μπήκε στην παρτίδα.', '{name} joined the game.', { name: guestName }), 'ok');
-      if (!active) useApp.getState().activate('friend');
+      toast(L(`Ο/Η ${s?.names.guest || 'φίλος σου'} μπήκε στην παρτίδα.`, `${s?.names.guest || 'Your friend'} joined the game.`), 'ok');
+      if (!active) useApp.getState().openPlay('match');
     }
     seen.current = joined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -351,63 +382,58 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
   const link = linkOf(room);
   const [copied, setCopied] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [pendingShare, setPendingShare] = useState<{ id: string; token: string; title: string; pgn: string } | null>(null);
   const [savePgn, setSavePgn] = useState<string | null>(null);
   const [saveDbId, setSaveDbId] = useState('');
   const [savingDb, setSavingDb] = useState(false);
-  const writableDbs = library.filter((d) => d.kind !== 'clipboard' && !d.busy);
-  useEffect(() => {
-    if (!pendingShare || s?.analysisId !== pendingShare.id) return;
-    rememberShare({ server: room.server, id: pendingShare.id, token: pendingShare.token, title: pendingShare.title });
-    openTab({ id: newTabId('game'), kind: 'game', title: pendingShare.title, pgn: pendingShare.pgn, share: { server: room.server, id: pendingShare.id, token: pendingShare.token } });
-    setPendingShare(null);
-    setSharing(false);
-  }, [pendingShare, s?.analysisId, room.server, openTab]);
-  useEffect(() => {
-    if (!pendingShare) return;
-    const timer = setTimeout(() => { setPendingShare(null); setSharing(false); toast(L('Η κοινή ανάλυση δεν επιβεβαιώθηκε από τον server.', 'The server did not confirm the shared analysis.'), 'error'); }, 8000);
-    return () => clearTimeout(timer);
-  }, [pendingShare, toast]);
-  const startShared = async (pgn: string, existingId?: string | null) => {
-    const white = /\[White "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
-    const black = /\[Black "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
-    const title = white && black ? `${white} – ${black}` : L('Κοινή ανάλυση', 'Shared analysis');
-    const aid = existingId || s?.analysisId;
-    const name = room.name || L('Παίκτης', 'Player');
-    if (aid) {
-      const saved = lastShare();
-      const token = saved && saved.id === aid && saved.server === room.server ? saved.token : '';
-      openTab({ id: newTabId('game'), kind: 'game', title, pgn, share: { server: room.server, id: aid, token, ...(token ? {} : { name }) } });
-      return;
-    }
-    if (sharing || conn.status !== 'open') return;
-    setSharing(true);
-    try {
-      const res = await fetch(`${room.server.replace(/\/+$/, '')}/api/analysis/new`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pgn, rules: true }) });
-      if (res.status === 429) { toast(serverBusy(), 'error'); setSharing(false); return; }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const created = (await res.json()) as { id: string; token: string };
-      setPendingShare({ ...created, title, pgn });
-      conn.send({ t: 'share', analysisId: created.id });
-    } catch { setSharing(false); toast(serverDown(room.server), 'error'); }
-  };
-  const validTarget = writableDbs.some((db) => db.id === saveDbId);
-  const preferred = writableDbs.find((db) => db.kind === 'mygames') ?? writableDbs[0];
-  useEffect(() => {
-    if (savePgn && !saveDbId && preferred) setSaveDbId(preferred.id);
-  }, [savePgn, saveDbId, preferred?.id]);
+  const writableDbs = library.filter((d) => d.kind !== 'clipboard');
 
-  const saveGameToDb = async () => {
-    if (!savePgn || !validTarget || savingDb) return;
-    setSavingDb(true);
-    try {
-      await api.post(`/api/db/${encodeURIComponent(saveDbId)}/games`, { pgn: savePgn });
-      await refreshLibrary();
-      setSavePgn(null);
-      toast(L('Η παρτίδα αποθηκεύτηκε.', 'Game saved.'), 'ok');
-    } catch (e) { reportError(e); }
-    finally { setSavingDb(false); }
+  useEffect(() => {
+    if (!savePgn || saveDbId || !writableDbs.length) return;
+    setSaveDbId(writableDbs.find((d) => d.kind === 'mygames')?.id ?? writableDbs[0].id);
+  }, [savePgn, saveDbId, writableDbs]);
+
+  const openSaveDialog = (pgn: string) => {
+    // the database chosen for automatic saving, otherwise My Games
+    const def = writableDbs.find((d) => d.id === ui.autoSaveDb)?.id ?? writableDbs.find((d) => d.kind === 'mygames')?.id ?? writableDbs[0]?.id ?? '';
+    setSaveDbId(def);
+    setSavePgn(pgn);
+    if (!writableDbs.length) void refreshLibrary().catch(() => {});
   };
+
+  // Save: same key as the automatic saving, so pressing it again never adds a second copy
+  const saveGameToDb = async () => {
+    if (!savePgn || !saveDbId || savingDb || !gameKey) return;
+    setSavingDb(true);
+    const r = await saveFor(gameKey, savePgn, { dbId: saveDbId });
+    setSavingDb(false);
+    if (!r) return;
+    setSaved(r);
+    setSavePgn(null);
+  };
+
+  // automatic saving (Settings, on by default): the finished game once, to "My Games" or the chosen database
+  // (core/autosave.ts). Spectators and aborted games are not saved.
+  const event = L('Παρτίδα με φίλο', 'Game with a friend');
+  const site = hostOf(room.server);
+  const gameKey = s ? gameSaveKey(room.server, room.id, s.game) : '';
+  const [saved, setSaved] = useState<AutoSaved | null>(null);
+  const savedKey = useRef('');
+  const finished = Boolean(s?.result && s.reason !== 'abort' && s.moves.length > 0 && (conn.role === 'host' || conn.role === 'guest'));
+  useEffect(() => setSaved(null), [gameKey]);
+  useEffect(() => {
+    if (!finished || !s || savedKey.current === gameKey) return;
+    savedKey.current = gameKey;
+    const pgn = roomPgn(s, event, new Date(), site);
+    void (async () => {
+      // already saved (e.g. the window was reopened): show it, never write a second copy
+      const prev = await savedFor(gameKey).catch(() => null);
+      if (prev) return setSaved(prev);
+      if (!autoSaveOn(ui)) return;
+      const r = await saveFor(gameKey, pgn, { auto: true });
+      if (r) setSaved(r);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, gameKey]);
 
   useEffect(() => {
     if (!copied) return;
@@ -415,7 +441,7 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
     return () => clearTimeout(t);
   }, [copied]);
 
-  // το δωμάτιο έληξε στον server: πίσω στη νέα πρόσκληση
+  // room expired on server: reset to new invite
   useEffect(() => {
     if (conn.status === 'gone') {
       toast(room.guest ? L('Αυτή η παρτίδα δεν υπάρχει πια (η πρόσκληση έληξε).', 'This game no longer exists (the invitation has expired).') : L('Η παρτίδα έληξε· φτιάξε νέο link.', 'The game has expired; create a new link.'), 'info');
@@ -424,7 +450,7 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conn.status]);
 
-  // με πρόσκληση, αλλά η θέση του αντιπάλου είχε ήδη πιαστεί
+  // invited, but the opponent seat was already taken
   useEffect(() => {
     if (conn.role === 'spectator' && room.guest && !room.watch) toast(L('Η θέση του αντιπάλου έχει ήδη πιαστεί· βλέπεις την παρτίδα ως θεατής.', 'The opponent’s seat is already taken; you are watching as a spectator.'), 'info');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -437,7 +463,7 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
     );
   };
 
-  // ο θεατής απλώς φεύγει· ο παίκτης εγκαταλείπει (ή ακυρώνει, πριν από την 2η κίνηση) μια παρτίδα σε εξέλιξη
+  // spectator simply leaves; player resigns (or aborts, before move 2) an active game
   const player = conn.role === 'host' || conn.role === 'guest';
   const inGame = Boolean(player && s && !s.result && s.guestJoined);
   const leave = () => {
@@ -466,7 +492,9 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
       {waiting && room.invited && (
         <div className="friend-invited" role="status">
           <Send size={16} aria-hidden />
-          {LT('Στάλθηκε πρόσκληση στον/στην {name}. Μόλις πατήσει ✓, ξεκινάτε.', 'Invitation sent to {name}. As soon as they press ✓, you start.', { name: room.invited })}
+          {room.team
+            ? L(`Ανοιχτή πρόκληση στην ομάδα ${room.invited}. Παίζει όποιος δεχτεί πρώτος, οι άλλοι βλέπουν.`, `Open challenge to the team ${room.invited}. Whoever accepts first plays, the others watch.`)
+            : L(`Στάλθηκε πρόσκληση στον/στην ${room.invited}. Μόλις πατήσει ✓, ξεκινάτε.`, `Invitation sent to ${room.invited}. As soon as they press ✓, you start.`)}
         </div>
       )}
       <div className={`friend-link${waiting && !room.invited ? ' is-waiting' : ''}`}>
@@ -484,6 +512,20 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
             {copied ? L('Αντιγράφηκε', 'Copied') : L('Αντιγραφή', 'Copy')}
           </button>
         </div>
+        {waiting && !room.guest && !room.invited && (
+          <div className="friend-qr">
+            {/* always dark on white (also in the dark theme), so any phone can scan it */}
+            <img src={`data:image/svg+xml,${encodeURIComponent(qrSvg(link))}`} width={148} height={148} alt={L('QR με το link της παρτίδας', 'QR code with the game link')} />
+            <div className="friend-qr-txt">
+              <span className="friend-link-lbl">{L('Σκάναρε με το κινητό', 'Scan with a phone')}</span>
+              <span className="friend-link-note">{L('ή άνοιξε τη διεύθυνση και γράψε τον κωδικό:', 'or open this address and type the code:')}</span>
+              <b className="friend-qr-host">{hostOf(room.server)}</b>
+              <span className="friend-code tnum" aria-label={`${L('Κωδικός', 'Code')}: ${roomCode(room.id)}`}>
+                {roomCode(room.id)}
+              </span>
+            </div>
+          </div>
+        )}
         {waiting && room.server.startsWith('http://localhost') && (
           <span className="friend-link-note">{L('Τοπική δοκιμή: το link ανοίγει μόνο σε αυτόν τον υπολογιστή.', 'Local test: the link only opens on this computer.')}</span>
         )}
@@ -491,37 +533,141 @@ function FriendGame({ room, active, onLobby }: { room: Room; active: boolean; on
     </>
   );
 
+  const myName =
+    (conn.role === 'host' ? s?.names.host : conn.role === 'guest' ? s?.names.guest : '') ||
+    room.name ||
+    accountOf(ui)?.name ||
+    L('Παίκτης', 'Player');
+
+  const openSharedAnalysis = async (pgn: string, existingId?: string) => {
+    const w = /\[White "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
+    const b = /\[Black "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
+    const title = w && b ? `${w} - ${b}` : L('Κοινή ανάλυση', 'Shared analysis');
+    const aid = existingId || s?.analysisId || undefined;
+    if (aid) {
+      const saved = lastShare();
+      const token = saved && saved.id === aid ? saved.token : '';
+      openTab({ id: newTabId('game'), kind: 'game', title, pgn, share: { server: room.server, id: aid, token, ...(token ? {} : { name: myName }) } });
+      return;
+    }
+    if (sharing) return;
+    setSharing(true);
+    try {
+      const srv = room.server.replace(/\/+$/, '');
+      const res = await fetch(`${srv}/api/analysis/new`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: myName, pgn, rules: true }),
+      });
+      if (res.status === 429) {
+        toast(serverBusy(), 'error');
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const r = (await res.json()) as { id: string; token: string };
+      conn.send({ t: 'share', analysisId: r.id });
+      rememberShare({ server: srv, id: r.id, token: r.token, title });
+      openTab({ id: newTabId('game'), kind: 'game', title, pgn, share: { server: srv, id: r.id, token: r.token } });
+    } catch {
+      toast(serverDown(room.server), 'error');
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <>
-    <OnlineGame
-      conn={conn}
-      active={active}
-      event={L('Παρτίδα με φίλο', 'Game with a friend')}
-      look={{ ...bs, figurines: (ui.notation ?? 'figurine') === 'figurine' }}
-      head={head}
-      onJoinAnalysis={(aid, pgn) => void startShared(pgn, aid)}
-      endActions={(pgn) => (
-        <>
-        {s?.analysisId !== undefined && player && <button type="button" className="btn btn-primary btn-sm" disabled={sharing || conn.status !== 'open'} onClick={() => void startShared(pgn)}><Radio className="ic ic-sm" aria-hidden />{sharing ? L('Άνοιγμα…', 'Opening…') : L('Κοινή ανάλυση', 'Shared analysis')}</button>}
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={() => {
-            const w = /\[White "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
-            const b = /\[Black "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
-            openTab({ id: newTabId('game'), kind: 'game', title: `${w} – ${b}`, pgn });
-          }}
+      <OnlineGame
+        conn={conn}
+        active={active}
+        event={event}
+        site={site}
+        look={{ ...bs, figurines: (ui.notation ?? 'figurine') === 'figurine' }}
+        blind={blind}
+        onBlind={onBlind}
+        useVoice={useOnlineVoice}
+        head={head}
+        onJoinAnalysis={(aid, pgn) => void openSharedAnalysis(pgn, aid)}
+        endActions={(pgn) => (
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={sharing}
+              onClick={() => void openSharedAnalysis(pgn, s?.analysisId ?? undefined)}
+            >
+              <Radio className="ic ic-sm" aria-hidden />
+              {sharing ? L('Άνοιγμα…', 'Opening…') : L('Κοινή ανάλυση', 'Shared analysis')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                const w = /\[White "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
+                const b = /\[Black "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
+                openTab({ id: newTabId('game'), kind: 'game', title: `${w} - ${b}`, pgn });
+              }}
+            >
+              <Activity className="ic ic-sm" aria-hidden />
+              {L('Ανάλυση της παρτίδας', 'Analyse the game')}
+            </button>
+            {saved ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                title={library.find((d) => d.id === saved.dbId)?.name}
+                onClick={() => {
+                  const w = /\[White "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
+                  const b = /\[Black "([^"]*)"\]/.exec(pgn)?.[1] ?? '';
+                  openTab({ id: newTabId('game'), kind: 'game', title: `${w} - ${b}`, source: { dbId: saved.dbId, gameId: saved.gameId } });
+                }}
+              >
+                <Check className="ic ic-sm" aria-hidden />
+                {L('Αποθηκεύτηκε · Άνοιγμα', 'Saved · Open')}
+              </button>
+            ) : (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => openSaveDialog(pgn)}>
+                <Save className="ic ic-sm" aria-hidden />
+                {L('Αποθήκευση σε βάση', 'Save to database')}
+              </button>
+            )}
+          </>
+        )}
+      />
+      {savePgn && (
+        <Dialog
+          title={L('Αποθήκευση σε βάση', 'Save to database')}
+          onClose={() => !savingDb && setSavePgn(null)}
+          width={420}
+          footer={
+            <>
+              <button type="button" disabled={savingDb} onClick={() => setSavePgn(null)}>
+                {L('Άκυρο', 'Cancel')}
+              </button>
+              <button type="button" className="primary" disabled={!saveDbId || savingDb} onClick={() => void saveGameToDb()}>
+                {savingDb ? L('Αποθήκευση…', 'Saving…') : L('Αποθήκευση', 'Save')}
+              </button>
+            </>
+          }
         >
-          <Activity className="ic ic-sm" aria-hidden />
-          {L('Ανάλυση της παρτίδας', 'Analyse the game')}
-        </button>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setSaveDbId(preferred?.id ?? ''); if (!preferred) void refreshLibrary().catch(reportError); setSavePgn(pgn); }}><Save className="ic ic-sm" aria-hidden />{L('Αποθήκευση σε βάση', 'Save to database')}</button>
-        </>
+          {writableDbs.length > 0 ? (
+            <label className="kb-field">
+              {L('Βάση δεδομένων', 'Database')}
+              <select className="kb-input" value={saveDbId} disabled={savingDb} onChange={(e) => setSaveDbId(e.target.value)}>
+                {writableDbs.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.games})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p className="muted small">
+              {L('Δεν υπάρχει διαθέσιμη βάση. Φτιάξε πρώτα μια βάση στη Βιβλιοθήκη.', 'No database available. Create a database in the Library first.')}
+            </p>
+          )}
+        </Dialog>
       )}
-    />
-    {savePgn && <Dialog title={L('Αποθήκευση σε βάση', 'Save to database')} onClose={() => !savingDb && setSavePgn(null)} width={420} footer={<><button type="button" disabled={savingDb} onClick={() => setSavePgn(null)}>{L('Άκυρο', 'Cancel')}</button><button type="button" className="primary" disabled={!validTarget || savingDb} onClick={() => void saveGameToDb()}>{savingDb ? L('Αποθήκευση…', 'Saving…') : L('Αποθήκευση', 'Save')}</button></>}>
-      {writableDbs.length ? <label className="kb-field">{L('Βάση δεδομένων', 'Database')}<select className="kb-input" value={validTarget ? saveDbId : ''} disabled={savingDb} onChange={(e) => setSaveDbId(e.target.value)}>{!validTarget && <option value="" disabled>{L('Διάλεξε βάση…', 'Choose a database…')}</option>}{writableDbs.map((d) => <option key={d.id} value={d.id}>{d.name} ({fmtNum(d.games)})</option>)}</select></label> : <p className="muted small">{L('Δεν υπάρχει διαθέσιμη βάση. Φτιάξε πρώτα μια βάση στη Βιβλιοθήκη.', 'No database available. Create a database in the Library first.')}</p>}
-    </Dialog>}
     </>
   );
 }

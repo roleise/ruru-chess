@@ -13,7 +13,7 @@ function germanCounts(value: string): string {
   }).join(', ');
 }
 
-export function reviewSummary(text: Text, names: { white: string; black: string }): string {
+export function reviewSummary(text: Pick<Text, "el" | "en">, names: { white: string; black: string }): string {
   if (language() === 'el') return text.el;
   if (language() !== 'de') return text.en;
   let rest = text.en;

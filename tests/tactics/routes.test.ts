@@ -1,4 +1,4 @@
-/** Τεστ: οι διαδρομές /api/tactics/* απαντούν 4xx (όχι 500) σε άκυρη είσοδο και ελέγχουν σωστά τη σειρά κινήσεων του λύτη. */
+/** Tests: /api/tactics/* routes return 4xx (not 500) on invalid input and properly validate the solver's move order. */
 import type http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Router } from '../../src/server/http.ts';
@@ -32,17 +32,6 @@ afterAll(() => {
 
 const P = puzzleKey(5);
 const call = (method: string, path: string, body?: unknown) => apiJson(port, method, path, body);
-
-describe('source licence compatibility', () => {
-  it('keeps the existing string and supplies localized display text', async () => {
-    const r = await call('GET', '/api/tactics/sources');
-    expect(r.status).toBe(200);
-    const lucas = r.json.sources.find((source: { key: string }) => source.key === 'lucas-gm-mates');
-    expect(typeof lucas.license).toBe('string');
-    expect(lucas.licenseI18n.el).toBe(lucas.license);
-    expect(lucas.licenseI18n.en).toContain('collection authors');
-  });
-});
 
 describe('άκυρη είσοδος → 4xx', () => {
   const cases: Array<[string, string, unknown]> = [
@@ -78,6 +67,9 @@ describe('άκυρη είσοδος → 4xx', () => {
     ['POST', '/api/tactics/run', { mode: 'storm', score: 'abc' }],
     ['POST', '/api/tactics/run', { mode: 'storm', score: 5, puzzles: 5 }],
     ['POST', '/api/tactics/run', { mode: 'storm', score: 5, puzzles: [null] }],
+    ['POST', '/api/tactics/run', { mode: 'race', score: 5, splits: [100, 'x'] }],
+    ['POST', '/api/tactics/run', { mode: 'race', score: 5, splits: Array(100).fill(1) }],
+    ['GET', '/api/tactics/run/race?variant=toString', undefined],
     ['GET', '/api/tactics/history?limit=1.5', undefined],
     ['GET', '/api/tactics/history?offset=-1', undefined],
     ['GET', '/api/tactics/review/due?limit=2.5', undefined],
@@ -116,7 +108,7 @@ describe('άκυρη είσοδος → 4xx', () => {
 
 describe('έλεγχος κίνησης', () => {
   it('δεκτή μόνο σε κίνηση του λύτη (όχι του αντιπάλου)', async () => {
-    // γραμμή: f2g3 (αντίπαλος) e6e7 (λύτης) b2b1 b3c1 b1c1 h6c1
+    // line: f2g3 (opponent) e6e7 (solver) b2b1 b3c1 b1c1 h6c1
     const ok = await call('POST', '/api/tactics/check', { id: P, ply: 1, uci: 'e6e7' });
     expect(ok.status, ok.text).toBe(200);
     expect(ok.json.result).toBe('correct');

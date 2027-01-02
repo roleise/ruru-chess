@@ -1,24 +1,24 @@
 /**
- * «Συγχώνευση παρτίδων»: οι επιλεγμένες παρτίδες αριθμημένες (η 1η δίνει την κύρια γραμμή), ↑ / ↓ για τη σειρά, και
- * ο τίτλος (Event) της νέας παρτίδας. Ο server (POST /api/db/:id/merge) τη γράφει ως νέα παρτίδα στην ίδια βάση· οι
- * αρχικές μένουν όπως είναι.
+ * "Merge games": numbered selected games (the 1st provides the main line), ↑ / ↓ for order, and
+ * the Event title of the new game. The server (POST /api/db/:id/merge) writes it as a new game in the
+ * same database; the originals remain untouched.
  */
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { api, type GameRow } from '../api.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { Dialog, Field } from './ui.tsx';
 
 const known = (s: string) => (s && s !== '?' ? s : '');
-const rowName = (r: GameRow) => [known(r.white), known(r.black)].filter(Boolean).join(' – ') || known(r.event) || LT("Παρτίδα #{id}", "Game #{id}", { id: r.id });
+const rowName = (r: GameRow) => [known(r.white), known(r.black)].filter(Boolean).join(' – ') || known(r.event) || L(`Παρτίδα #${r.id}`, `Game #${r.id}`);
 
-/** `ids`: οι επιλεγμένες παρτίδες με την αρχική σειρά· `onOpen`: η νέα παρτίδα σε παράθυρο σκακιέρας. */
+/** `ids`: selected games in their initial order; `onOpen`: opens the new game in a board window. */
 export function MergeDialog({ dbId, ids, onClose, onOpen }: { dbId: string; ids: number[]; onClose: () => void; onOpen: (gameId: number) => void }) {
   const [rows, setRows] = useState<GameRow[] | null>(null);
   const [event, setEvent] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  /** η νέα παρτίδα, μετά τη συγχώνευση */
+  /** the new game after merging */
   const [done, setDone] = useState<number | null>(null);
 
   useEffect(() => {
@@ -59,7 +59,7 @@ export function MergeDialog({ dbId, ids, onClose, onOpen }: { dbId: string; ids:
 
   return (
     <Dialog
-      title={LT("Συγχώνευση {count} παρτίδων", "Merge {count} games", { count: ids.length })}
+      title={L(`Συγχώνευση ${ids.length} παρτίδων`, `Merge ${ids.length} games`)}
       width={520}
       onClose={onClose}
       footer={
@@ -89,7 +89,10 @@ export function MergeDialog({ dbId, ids, onClose, onOpen }: { dbId: string; ids:
     >
       {done !== null ? (
         <p className="merge-done" role="status">
-          {LT("Η συγχωνευμένη παρτίδα αποθηκεύτηκε ως νέα (#{id}) στην ίδια βάση. Οι {count} αρχικές έμειναν όπως ήταν.", "The merged game was saved as a new game (#{id}) in the same database. The {count} original games were left unchanged.", { id: done, count: ids.length })}
+          {L(
+            `Η συγχωνευμένη παρτίδα αποθηκεύτηκε ως νέα (#${done}) στην ίδια βάση. Οι ${ids.length} αρχικές έμειναν όπως ήταν.`,
+            `The merged game was saved as a new game (#${done}) in the same database. The ${ids.length} original games were left unchanged.`,
+          )}
         </p>
       ) : !rows ? (
         <p className="muted">{err ? '' : L('Φόρτωση…', 'Loading…')}</p>
@@ -109,7 +112,7 @@ export function MergeDialog({ dbId, ids, onClose, onOpen }: { dbId: string; ids:
                   <b>{rowName(r)}</b>
                   <span className="muted small">
                     #{r.id}
-                    {known(r.event) && rowName(r) !== known(r.event) ? ` · ${r.event}` : ''} · {LT("{count} κιν.", "{count} mv.", { count: Math.ceil(r.plies / 2) })}
+                    {known(r.event) && rowName(r) !== known(r.event) ? ` · ${r.event}` : ''} · {L(`${Math.ceil(r.plies / 2)} κιν.`, `${Math.ceil(r.plies / 2)} mv.`)}
                   </span>
                 </span>
                 {i === 0 && <span className="merge-main">{L('Κύρια γραμμή', 'Main line')}</span>}

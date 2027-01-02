@@ -1,0 +1,352 @@
+{
+  "accept_draw": {
+    "de": "Ein vorliegendes Remisangebot annehmen.",
+    "el": "Αποδοχή πρότασης ισοπαλίας.",
+    "en": "Accept a draw offer."
+  },
+  "add_kibitzer": {
+    "de": "Eine Analyseengine hinzufügen.",
+    "el": "Προσθήκη μηχανής ανάλυσης.",
+    "en": "Add an analysis engine."
+  },
+  "call_chess_tool": {
+    "de": "",
+    "el": "Εκτέλεση λειτουργίας ανάγνωσης ή συνεδρίας από το find_chess_tool με τα καθορισμένα ορίσματα.",
+    "en": "Run a read or session operation from find_chess_tool with the specified arguments."
+  },
+  "call_chess_write": {
+    "de": "",
+    "el": "Απαιτείται χειροκίνητη έγκριση για αποθήκευση, εισαγωγή, συγχρονισμό ή αλλαγή σχολίων και βαριαντών.",
+    "en": "Manual approval required for saving, importing, synchronising or modifying annotations and variations."
+  },
+  "copy_games": {
+    "de": "Ausgewählte Partien in die Zieldatenbank kopieren.",
+    "el": "Αντιγραφή επιλεγμένων παρτίδων στη βάση προορισμού.",
+    "en": "Copy selected games to the target database."
+  },
+  "create_database": {
+    "de": "Eine Datenbank in einem neuen oder leeren Profilordner anlegen.",
+    "el": "Δημιουργία βάσης σε νέο ή κενό φάκελο του προφίλ.",
+    "en": "Create a database in a new or empty profile folder."
+  },
+  "delete_node": {
+    "de": "Einen Knoten aus dem Variantenbaum entfernen.",
+    "el": "Διαγραφή ενός κόμβου και της συνέχειάς του από το δέντρο βαριαντών.",
+    "en": "Delete a node and its continuation from the variation tree."
+  },
+  "demote_variation": {
+    "de": "Eine Variante niedriger einstufen.",
+    "el": "Υποβιβασμός μιας βαριάντας κατά ένα επίπεδο.",
+    "en": "Move a variation down one level."
+  },
+  "find_chess_tool": {
+    "de": "",
+    "el": "Αναζήτηση εργαλείου σκακιού με όνομα ή περιγραφή. Επιστρέφει το σχήμα και τον τρόπο κλήσης.",
+    "en": "Find a chess tool by name or description. Returns the schema and the invocation route."
+  },
+  "get_analysis": {
+    "de": "Analyseergebnis für die aktuelle Stellung abfragen.",
+    "el": "Ανάγνωση της ανάλυσης της τρέχουσας θέσης.",
+    "en": "Read the analysis of the current position."
+  },
+  "get_current_game": {
+    "de": "Spieler, Ergebnis, aktuellen Zug und Partielänge abfragen.",
+    "el": "Ανάγνωση παικτών, αποτελέσματος, τρέχουσας κίνησης και μήκους παρτίδας.",
+    "en": "Read players, result, current move and game length."
+  },
+  "get_database_info": {
+    "de": "Metadaten einer Datenbank lesen.",
+    "el": "Ανάγνωση των μεταδεδομένων της βάσης.",
+    "en": "Read database metadata."
+  },
+  "get_database_summary": {
+    "de": "Anzahl der Partien in einer Datenbank abfragen.",
+    "el": "Ανάγνωση του πλήθους παρτίδων μιας συγκεκριμένης βάσης.",
+    "en": "Read the number of games in a named database."
+  },
+  "get_filter": {
+    "de": "Den aktuellen exportierbaren Filter lesen.",
+    "el": "Ανάγνωση του τρέχοντος φίλτρου που μπορεί να εξαχθεί.",
+    "en": "Read the current exportable filter."
+  },
+  "get_game_by_id": {
+    "de": "Partie anhand ihrer internen ID öffnen.",
+    "el": "Άνοιγμα παρτίδας με το εσωτερικό αναγνωριστικό της.",
+    "en": "Open a game using its internal ID."
+  },
+  "get_game_segment": {
+    "de": "Vollzugbereich beider Seiten lesen, Kommentare und exakte Zugpfade, gespeichertes Ergebnis und aktuelle Zugseite; optional kurze Stockfish-Bewertungen. Brettcursor und gespeicherte Partie getrennt. Keine Brettänderung.",
+    "el": "Ανάγνωση σειράς κινήσεων με σχόλια, διαδρομές, αποτέλεσμα και πλευρά που παίζει. Προαιρετική αξιολόγηση με Stockfish χωρίς αλλαγή στη σκακιέρα.",
+    "en": "Read a move range with comments, paths, result and side to move. Optionally add Stockfish evaluations without changing the board."
+  },
+  "get_games": {
+    "de": "Eine Seite der aktuell gefilterten Partien lesen.",
+    "el": "Ανάγνωση μιας σελίδας παρτίδων με το ενεργό φίλτρο.",
+    "en": "Read a page of games matching the active filter."
+  },
+  "get_position": {
+    "de": "Stellung, Partieinformationen und optional Varianten oder PGN lesen.",
+    "el": "Ανάγνωση της θέσης, των στοιχείων της παρτίδας και προαιρετικά των βαριαντών ή του PGN.",
+    "en": "Read the position, game details and optional variations or PGN."
+  },
+  "go_to_end": {
+    "de": "Ans Ende der Linie springen.",
+    "el": "Μετάβαση στο τέλος της γραμμής.",
+    "en": "Go to the end of the line."
+  },
+  "go_to_move": {
+    "de": "Einen Knoten über seinen Pfad auswählen.",
+    "el": "Επιλογή κίνησης μέσω της διαδρομής της.",
+    "en": "Select a move by its path."
+  },
+  "go_to_start": {
+    "de": "Zur Anfangsstellung springen.",
+    "el": "Μετάβαση στην αρχική θέση.",
+    "en": "Go to the starting position."
+  },
+  "import_file": {
+    "de": "Einen asynchronen Import starten (PGN, CBH, CBV, HCE, Scid, ZIP, 7z oder Ruru-KBDB/SKDB aus dem Sitzungsprofil). Fortschritt und Ergebnis über list_sessions prüfen.",
+    "el": "Έναρξη ασύγχρονης εισαγωγής PGN, CBH, CBV, HCE, Scid, ZIP, 7z ή Ruru KBDB/SKDB. Έλεγχος προόδου με list_sessions.",
+    "en": "Start an asynchronous import of PGN, CBH, CBV, HCE, Scid, ZIP, 7z or Ruru KBDB/SKDB. Check progress with list_sessions."
+  },
+  "list_databases": {
+    "de": "Ruru-Quelldatenbanken (readOnly:true) und Sitzungsdatenbanken auflisten. IDs unverändert für switch_database verwenden.",
+    "el": "Λίστα βάσεων προέλευσης και συνεδρίας. Χρησιμοποίησε τα αναγνωριστικά με switch_database.",
+    "en": "List source and session databases. Use the returned IDs with switch_database."
+  },
+  "list_engines": {
+    "de": "Verfügbare Engines und optional UCI-Optionen auflisten.",
+    "el": "Λίστα μηχανών και προαιρετικά των επιλογών UCI.",
+    "en": "List engines and optionally their UCI options."
+  },
+  "list_kibitzers": {
+    "de": "Analyseengines und ihren Status lesen.",
+    "el": "Λίστα μηχανών ανάλυσης και της κατάστασής τους.",
+    "en": "List analysis engines and their status."
+  },
+  "list_opening_books": {
+    "de": "Verfügbare Eröffnungsbücher auflisten.",
+    "el": "Λίστα διαθέσιμων βιβλίων ανοιγμάτων.",
+    "en": "List available opening books."
+  },
+  "list_sessions": {
+    "de": "Die verfügbaren Brettfenster, Modi und Importzustände abfragen.",
+    "el": "Λίστα παραθύρων σκακιέρας, λειτουργιών και κατάστασης εισαγωγών.",
+    "en": "List board windows, modes and import status."
+  },
+  "list_sync_sources": {
+    "de": "Konfigurierte Partiequellen und Importstatus abfragen.",
+    "el": "Λίστα ρυθμισμένων πηγών παρτίδων και κατάστασης εισαγωγής.",
+    "en": "List configured game sources and import status."
+  },
+  "make_move": {
+    "de": "Zug per SAN oder Feldpaar ausführen.",
+    "el": "Εκτέλεση κίνησης με SAN ή με δύο τετράγωνα.",
+    "en": "Play a move using SAN or a pair of squares."
+  },
+  "new_game": {
+    "de": "Eine neue Partie im Fenster beginnen.",
+    "el": "Έναρξη νέας παρτίδας στο παράθυρο.",
+    "en": "Start a new game in the window."
+  },
+  "next_move": {
+    "de": "Zum nächsten Halbzug wechseln.",
+    "el": "Μετάβαση στην επόμενη ημικίνηση.",
+    "en": "Advance one half-move."
+  },
+  "offer_draw": {
+    "de": "Ein Remis anbieten.",
+    "el": "Πρόταση ισοπαλίας.",
+    "en": "Offer a draw."
+  },
+  "open_game": {
+    "de": "Partie per URI db://DATENBANK-ID/PARTIE-ID öffnen; URIs aus get_games oder search_games verwenden. Ruru-Quelldatenbanken öffnen eine bearbeitbare Arbeitskopie. sourceUri bezeichnet das Original, uri die Arbeitskopie.",
+    "el": "Άνοιγμα παρτίδας με το URI db:// από get_games ή search_games. Η Ruru ανοίγει αντίγραφο εργασίας.",
+    "en": "Open a game using its db:// URI from get_games or search_games. Ruru opens a working copy."
+  },
+  "play_moves": {
+    "de": "Eine Zugfolge zur Spielsteuerung übergeben.",
+    "el": "Εκτέλεση σειράς κινήσεων.",
+    "en": "Play a sequence of moves."
+  },
+  "previous_move": {
+    "de": "Zum vorherigen Halbzug wechseln.",
+    "el": "Μετάβαση στην προηγούμενη ημικίνηση.",
+    "en": "Go back one half-move."
+  },
+  "promote_transposition": {
+    "de": "Die Zugfolge einer Nebenvariante nach einer Zugumstellung zur Hauptlinie machen und die Fortsetzung übernehmen.",
+    "el": "Προαγωγή βαριάντας που φτάνει στην ίδια θέση μέσω άλλης σειράς κινήσεων, με διατήρηση της συνέχειας.",
+    "en": "Promote a transposing variation to the main line and carry over its continuation."
+  },
+  "promote_variation": {
+    "de": "Eine Variante höher einstufen.",
+    "el": "Προαγωγή μιας βαριάντας κατά ένα επίπεδο.",
+    "en": "Move a variation up one level."
+  },
+  "read_help": {
+    "de": "Ruru-Anleitung zum gewählten Thema lesen. Themen: welcome, improve, openings, puzzles, tactics, endgame, strategy, bots, friend, minigames, share, watch, prep, otb, books, board.",
+    "el": "Ανάγνωση θέματος βοήθειας. Για παράδειγμα, χρησιμοποίησε το αναγνωριστικό board.",
+    "en": "Read a help topic. For example, use the article ID board."
+  },
+  "remove_kibitzer": {
+    "de": "Eine Analyseengine entfernen.",
+    "el": "Αφαίρεση μηχανής ανάλυσης.",
+    "en": "Remove an analysis engine."
+  },
+  "render_diagram_svg": {
+    "de": "Das Brett als PNG-Bild zurückgeben.",
+    "el": "Επιστροφή διαγράμματος σκακιέρας.",
+    "en": "Return a board diagram."
+  },
+  "reset_kibitzer_options": {
+    "de": "Optionen einer Analyseengine zurücksetzen.",
+    "el": "Επαναφορά των επιλογών μηχανής ανάλυσης.",
+    "en": "Reset an analysis engine’s options."
+  },
+  "reset_kibitzers": {
+    "de": "Die Zusammenstellung der Analyseengines zurücksetzen.",
+    "el": "Επαναφορά του συνόλου μηχανών ανάλυσης.",
+    "en": "Reset the set of analysis engines."
+  },
+  "resign": {
+    "de": "Für die manuelle Seite aufgeben.",
+    "el": "Εγκατάλειψη για τον ανθρώπινο παίκτη.",
+    "en": "Resign for the human player."
+  },
+  "restart_engine": {
+    "de": "Eine Spiel- oder Analyseengine neu starten.",
+    "el": "Επανεκκίνηση μηχανής παιχνιδιού ή ανάλυσης.",
+    "en": "Restart a playing or analysis engine."
+  },
+  "save_game": {
+    "de": "Die bearbeitete Partie speichern. Ohne dbId bleibt die Arbeitskopie in der Sitzung. Mit der ID von My Games (canSaveCopy) wird eine dauerhafte Kopie hinzugefügt; vorhandene Partien bleiben erhalten.",
+    "el": "Αποθήκευση του αντιγράφου εργασίας. Για μόνιμο αντίγραφο χρησιμοποίησε το αναγνωριστικό της βάσης My Games.",
+    "en": "Save the working copy. Use the My Games database ID to create a persistent copy."
+  },
+  "save_kibitzer_options_as_default": {
+    "de": "Analyseoptionen als Vorgabe speichern.",
+    "el": "Αποθήκευση επιλογών ανάλυσης ως προεπιλογών.",
+    "en": "Save the analysis options as defaults."
+  },
+  "search_database_games": {
+    "de": "Partien nach Spieler, Datum, ECO oder Ergebnis suchen.",
+    "el": "Αναζήτηση παρτίδων με παίκτη, ημερομηνία, ECO ή αποτέλεσμα.",
+    "en": "Search a database by player, date, ECO or result."
+  },
+  "search_games": {
+    "de": "Partien suchen und den Sitzungsfilter ersetzen.",
+    "el": "Αναζήτηση παρτίδων και αντικατάσταση του φίλτρου συνεδρίας.",
+    "en": "Search games and replace the session filter."
+  },
+  "search_players": {
+    "de": "Passende Spielernamen im Datenbankkontext suchen.",
+    "el": "Αναζήτηση παικτών στην τρέχουσα βάση.",
+    "en": "Search for players in the current database."
+  },
+  "search_tournaments": {
+    "de": "Passende Veranstaltungen suchen.",
+    "el": "Αναζήτηση διοργανώσεων.",
+    "en": "Search for tournaments."
+  },
+  "set_board_markup": {
+    "de": "Pfeile und markierte Felder an einem Zug setzen. Eine leere Liste entfernt die jeweilige Art; ausgelassene Markierungen bleiben erhalten.",
+    "el": "Ορισμός βελών ή χρωματιστών τετραγώνων σε μια κίνηση. Κενή λίστα αφαιρεί τη συγκεκριμένη σήμανση. Η παράλειψη μιας λίστας διατηρεί τη σήμανση.",
+    "en": "Set arrows or coloured squares at a move. An empty list clears that kind of marking. An omitted list stays unchanged."
+  },
+  "set_comment": {
+    "de": "Den Kommentar am angegebenen Partieknoten ersetzen.",
+    "el": "Αντικατάσταση του σχολίου στην επιλεγμένη κίνηση.",
+    "en": "Replace the comment at the specified move."
+  },
+  "set_fen": {
+    "de": "Die Brettstellung aus FEN laden.",
+    "el": "Ορισμός θέσης στη σκακιέρα από FEN.",
+    "en": "Set the board from a FEN string."
+  },
+  "set_kibitzer_enabled": {
+    "de": "Eine Analyseengine aktivieren oder deaktivieren.",
+    "el": "Ενεργοποίηση ή απενεργοποίηση μηχανής ανάλυσης.",
+    "en": "Enable or disable an analysis engine."
+  },
+  "set_kibitzer_options": {
+    "de": "UCI-Optionen der Analyseengine einstellen.",
+    "el": "Ρύθμιση επιλογών UCI μηχανής ανάλυσης.",
+    "en": "Set UCI options for an analysis engine."
+  },
+  "set_kibitzer_role": {
+    "de": "Die primäre Analyseengine bestimmen.",
+    "el": "Επιλογή κύριας μηχανής ανάλυσης.",
+    "en": "Choose the primary analysis engine."
+  },
+  "set_mode": {
+    "de": "Bibliotheks-, Kommentar- oder Spielmodus auswählen.",
+    "el": "Επιλογή λειτουργίας βιβλιοθήκης, σχολιασμού ή παιχνιδιού.",
+    "en": "Select library, annotation or play mode."
+  },
+  "set_nags": {
+    "de": "Die numerischen Kommentarsymbole eines Knotens setzen.",
+    "el": "Ορισμός αριθμητικών συμβόλων σχολιασμού σε μια κίνηση.",
+    "en": "Set numeric annotation glyphs at a move."
+  },
+  "set_search_moves": {
+    "de": "Die Enginesuche auf bestimmte Züge begrenzen.",
+    "el": "Περιορισμός αναζήτησης μηχανής σε συγκεκριμένες κινήσεις.",
+    "en": "Restrict engine search to specified moves."
+  },
+  "setup_game": {
+    "de": "Spieler, Engines und Bedenkzeiten konfigurieren.",
+    "el": "Ρύθμιση παικτών, μηχανών, χρονικού ελέγχου και βιβλίων ανοιγμάτων.",
+    "en": "Configure players, engines, time controls and opening books."
+  },
+  "show_help": {
+    "de": "Ruru-Anleitung zum gewählten Thema im Hauptfenster anzeigen.",
+    "el": "Εμφάνιση του επιλεγμένου θέματος βοήθειας στο κύριο παράθυρο.",
+    "en": "Show the selected help topic in the main window."
+  },
+  "start_game": {
+    "de": "Die konfigurierte Partie starten oder fortsetzen.",
+    "el": "Έναρξη ή συνέχιση της ρυθμισμένης παρτίδας.",
+    "en": "Start or resume the configured game."
+  },
+  "start_kibitzer": {
+    "de": "Analyse der aktuellen Stellung starten.",
+    "el": "Έναρξη ανάλυσης της τρέχουσας θέσης.",
+    "en": "Start analysis of the current position."
+  },
+  "stop_game": {
+    "de": "Die laufende Partie pausieren.",
+    "el": "Παύση της παρτίδας.",
+    "en": "Pause the game."
+  },
+  "stop_kibitzer": {
+    "de": "Laufende Analyse beenden.",
+    "el": "Διακοπή της τρέχουσας ανάλυσης.",
+    "en": "Stop active analysis."
+  },
+  "switch_database": {
+    "de": "Datenbank anhand ihrer ID aus list_databases auswählen; anschließend get_games, search_players oder search_games verwenden.",
+    "el": "Επιλογή βάσης με το αναγνωριστικό από list_databases.",
+    "en": "Select a database using its ID from list_databases."
+  },
+  "sync_source": {
+    "de": "Die Synchronisierung einer konfigurierten Quelle anstoßen.",
+    "el": "Συγχρονισμός ρυθμισμένης πηγής.",
+    "en": "Synchronise a configured source."
+  },
+  "update_player": {
+    "de": "Die Konfiguration einer Spielseite ändern.",
+    "el": "Αλλαγή ρυθμίσεων μιας πλευράς.",
+    "en": "Change the settings for one side."
+  },
+  "valid_moves": {
+    "de": "Die legalen Züge einer Figur abfragen.",
+    "el": "Λίστα νόμιμων κινήσεων ενός κομματιού.",
+    "en": "List legal moves for a piece."
+  },
+  "validate_fen": {
+    "de": "Die FEN-Syntax prüfen. Ein positives Ergebnis bestätigt keine legale Partiehistorie.",
+    "el": "Έλεγχος σύνταξης FEN. Έγκυρο FEN δεν αποδεικνύει νόμιμο ιστορικό παρτίδας.",
+    "en": "Check FEN syntax. A valid FEN does not prove a legal game history."
+  }
+}

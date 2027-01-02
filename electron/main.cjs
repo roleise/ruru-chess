@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * Ruru Chess — Electron desktop wrapper.
- * Ξεκινά (ή συνδέεται αν τρέχει ήδη ίδια/νεότερη έκδοση) τον τοπικό Node 24 server (src/server/main.ts)
- * ως child process και ανοίγει native BrowserWindows με Ruru.ico, χωρίς Edge.
+ * Ruru Chess - Electron desktop wrapper.
+ * Starts (or connects if the same/newer version is already running) the local Node 24 server (src/server/main.ts)
+ * as a child process and opens native BrowserWindows with Ruru.ico, without Edge.
  */
 const fs = require('node:fs');
 const http = require('node:http');
@@ -12,24 +12,22 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { app, BrowserWindow, Menu, desktopCapturer, dialog, screen, session, shell, systemPreferences } = require('electron');
 
+// the installer only asks whether Windows lets this program start (installer/Ruru.iss)
+if (process.argv.includes('--can-start')) process.exit(0);
+
 const ROOT = path.resolve(__dirname, '..');
-// το Electron διαβάζει .ico μόνο στα Windows· αλλού PNG (στο macOS το εικονίδιο του παραθύρου δεν χρησιμοποιείται)
+// Electron reads .ico only on Windows; PNG elsewhere (on macOS the window icon is unused)
 const ICON_PATH = process.platform === 'win32' ? path.join(ROOT, 'Ruru.ico') : path.join(ROOT, 'public', 'icon.png');
+const SPLASH_SCRIPT = path.join(ROOT, 'electron', 'updater-splash.ps1');
+const SPLASH_ICON = path.join(ROOT, 'public', 'icon.png');
 const LAUNCHER_EXE = path.join(ROOT, 'Ruru.exe');
 const BUNDLED_NODE = process.platform === 'win32' ? path.join(ROOT, 'node', 'node.exe') : path.join(ROOT, 'node', 'bin', 'node');
-/** Δηλώνεται στο /api/window/host: ο server στέλνει διαλόγους / «Εμφάνιση στον φάκελο» / zoom / απόκομμα οθόνης μόνο σε host που τα υποστηρίζει. */
-const HOST_CAPS = 'file-dialog,show-item,set-zoom,screen-snip,mcp-window';
+/** Declared in /api/window/host: the server sends dialogs / "Show in folder" / zoom / screen snip / staged updates / splash only to hosts that support them. */
+const HOST_CAPS = 'file-dialog,show-item,set-zoom,screen-snip,mcp-window,stage-update,update-splash';
 const SERVER_ENTRY = path.join(ROOT, 'src', 'server', 'main.ts');
-const DEFAULT_PORT = Number(process.env.KNIGHTBASE_PORT || 4747);
-const APP_TITLE = 'Ruru Chess';
+const DEFAULT_PORT = Number(process.env.KNIGHTBASE_PORT || 4750);
+const { productName: APP_TITLE, version: APP_VERSION } = require('../package.json');
 const APP_USER_MODEL_ID = 'com.ruruchess.ruru';
-const APP_VERSION = (() => {
-  try {
-    return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '');
-  } catch {
-    return '';
-  }
-})();
 
 const ALLOWED_PERMISSIONS = new Set([
   'media',
@@ -42,6 +40,31 @@ const ALLOWED_PERMISSIONS = new Set([
   'notifications',
 ]);
 
+// The profile name is a stable storage key, independent of the display name.
+if (process.platform === 'darwin') {
+  const { macProfile, checkLibrary } = require('./mac-profile.cjs');
+  const profile = process.env.RURU_PRIVATE_PROFILE || macProfile(os.homedir());
+  if (!process.env.RURU_PRIVATE_PROFILE) {
+    try {
+      checkLibrary(profile);
+    } catch {
+      const messages = {
+        de: 'Die Schachbibliothek fehlt oder ist nicht lesbar. Bitte den Datenordner prüfen.',
+        el: 'Η βιβλιοθήκη σκακιού λείπει ή δεν είναι αναγνώσιμη. Ελέγξτε τον φάκελο δεδομένων.',
+        en: 'The chess library is missing or unreadable. Please check the data folder.',
+      };
+      const language = app.getPreferredSystemLanguages()[0]?.slice(0, 2);
+      dialog.showErrorBox(APP_TITLE, (messages[language] || messages.en) + '\n' + profile);
+      process.exit(1);
+    }
+  }
+  fs.mkdirSync(path.join(profile, 'Documents'), { recursive: true });
+  fs.mkdirSync(path.join(profile, 'Electron'), { recursive: true });
+  app.setPath('userData', path.join(profile, 'Electron'));
+  process.env.HOME = profile;
+  process.env.KNIGHTBASE_PORT = String(DEFAULT_PORT);
+  process.env.KNIGHTBASE_PPOCR_DIR = path.join(ROOT, 'ocr', 'ppocr');
+}
 app.setName(APP_TITLE);
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID);
@@ -49,12 +72,28 @@ if (process.platform === 'win32') {
   app.setPath('userData', path.join(localAppData, 'Ruru', 'electron'));
 }
 
-if (!app.requestSingleInstanceLock()) {
+/** Written when the last window closes, for as long as the server needs to stop. */
+const CLOSING_FILE = path.join(app.getPath('userData'), 'closing');
+
+/** Opened again while the old window is still closing: wait for it. Without this the click was lost and nothing opened. */
+function takeLock() {
+  if (app.requestSingleInstanceLock()) return true;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const until = Date.now() + 20_000;
+  while (fs.existsSync(CLOSING_FILE) && Date.now() < until) {
+    Atomics.wait(pause, 0, 0, 120);
+    if (app.requestSingleInstanceLock()) return true;
+  }
+  return false;
+}
+
+if (!takeLock()) {
   app.quit();
   process.exit(0);
 }
+fs.rmSync(CLOSING_FILE, { force: true });
 
-/** Ίδια λογική με src/server/rename.ts & paths.ts ώστε το Electron να διαβάζει settings.json / errors.log πριν το whenReady(). */
+/** Same logic as src/server/rename.ts & paths.ts so Electron can read settings.json / errors.log before whenReady(). */
 function resolveAppDir() {
   const home = os.homedir();
   let docs = home;
@@ -100,8 +139,19 @@ function logElectronError(where, detail) {
     if (fs.existsSync(ERROR_LOG) && fs.statSync(ERROR_LOG).size > 1_000_000) fs.renameSync(ERROR_LOG, `${ERROR_LOG}.old`);
     fs.appendFileSync(ERROR_LOG, `${new Date().toISOString()} ${where} ${detail}\n`);
   } catch {
-    // χωρίς δικαίωμα εγγραφής: μόνο στην κονσόλα
+    // no write permission: log to console only
   }
+}
+
+/** An error of the desktop window itself, in the language of the program; before the first start, of the system. */
+function ownError(el, en) {
+  let lang;
+  try {
+    lang = JSON.parse(fs.readFileSync(path.join(APP_DATA_DIR, 'settings.json'), 'utf8')).language;
+  } catch {
+    // no settings yet
+  }
+  return new Error(String(lang || app.getLocale()).startsWith('el') ? el : en);
 }
 
 function readSavedUiSettings() {
@@ -141,7 +191,7 @@ function applyZoomToWindow(win) {
   try {
     win.webContents.setZoomFactor(currentZoomFactor);
   } catch {
-    // παράθυρο που κλείνει
+    // closing window
   }
 }
 
@@ -158,7 +208,7 @@ function persistZoomPercent(percent) {
     body: JSON.stringify({ uiZoom: percent }),
     signal: AbortSignal.timeout(3000),
   }).catch(() => {
-    // αν ο server κλείνει, αγνοούμε
+    // ignore if the server is shutting down
   });
 }
 
@@ -213,12 +263,12 @@ let serverProc = null;
 let ownsServer = false;
 let hostReq = null;
 let quitting = false;
-/** Ενημέρωση που περιμένει να κλείσει η εφαρμογή ({ file, flags }, από το runUpdate). */
+/** Pending update waiting for the app to close ({ file, flags }, from runUpdate). */
 let pendingUpdate = null;
-/** Ο server έμεινε ανοιχτός για να τελειώσει μια εργασία (stopServer): τότε ο εγκαταστάτης όχι σιωπηλά. */
+/** Server stayed open to finish a task (stopServer): do not run the installer silently in that case. */
 let serverKept = false;
 
-/** Παρακολούθηση ασφαλούς κλεισίματος (αντί για DevTools CDP σε Edge). */
+/** Safe-close tracking (instead of DevTools CDP in Edge). */
 const lastPrevent = new Map();
 const askedAt = new Map();
 
@@ -226,7 +276,7 @@ function hasIcon() {
   return fs.existsSync(ICON_PATH);
 }
 
-/** 3.0.0 > 2.6.1 (μόνο οι τρεις αριθμοί, ίδιο με src/server/about.ts). */
+/** 3.0.0 > 2.6.1 (three version numbers only, matching src/server/about.ts). */
 function isNewer(a, b) {
   const pa = String(a || '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
   const pb = String(b || '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
@@ -269,15 +319,15 @@ async function probeServer(port) {
       };
     }
   } catch {
-    // δεν τρέχει ακόμη σε αυτή τη θύρα
+    // not running on this port yet
   }
   return null;
 }
 
 /**
- * Μήνυμα του server (IPC ή /api/window/host): νέο παράθυρο, εξωτερικός σύνδεσμος (ήδη ελεγμένος από τον server), διάλογος
- * αρχείων ή «Εμφάνιση στον φάκελο». Τον σύνδεσμο τον ανοίγουμε εμείς και όχι ο server: το Electron είναι μπροστά, άρα ο
- * browser έρχεται μπροστά. `reply`: η απάντηση στον διάλογο, από το ίδιο κανάλι (IPC ή POST /api/window/host/reply).
+ * Server message (IPC or /api/window/host): new window, external link (already validated by server), file
+ * dialog, or "Show in folder". We open the link instead of the server: Electron is in foreground, so the
+ * browser comes to the front. `reply`: the dialog response, via the same channel (IPC or POST /api/window/host/reply).
  */
 const mcpWindows = new Map();
 
@@ -351,21 +401,25 @@ function handleServerMessage(msg, reply) {
     void captureScreenSnip(msg, reply);
     return;
   }
+  if (msg.type === 'stage-update') {
+    stageUpdate(msg.url, msg.args);
+    return;
+  }
   if (typeof msg.url !== 'string') return;
   if (msg.type === 'open-link') {
     if (isExternalSafe(msg.url)) void shell.openExternal(msg.url);
     return;
   }
   if (msg.type === 'run-update') {
-    runUpdate(msg.url, msg.args);
+    runUpdate(msg.url, msg.args, msg.meta);
     return;
   }
-  createWindow(msg.url, msg);
+  openWindow(msg.url, msg);
 }
 
 /**
- * Διάλογος αρχείων πάνω στο παράθυρο της εφαρμογής (modal). Το αίτημα το έχει ετοιμάσει ο server (fileDialog.ts): εδώ μόνο
- * έλεγχος τύπων. Άκυρο ή σφάλμα: []. Χωρίς σωστό id δεν απαντάμε (ο server δεν θα το αναγνώριζε).
+ * Modal file dialog over the app window. The request is prepared by the server (fileDialog.ts): only type
+ * validation here. Cancel or error: []. Without a valid id we do not reply (the server would not recognize it).
  */
 async function showFileDialog(msg, reply) {
   const id = msg.id;
@@ -379,7 +433,7 @@ async function showFileDialog(msg, reply) {
     if (typeof msg.defaultPath === 'string' && msg.defaultPath) options.defaultPath = msg.defaultPath;
     const parent = BrowserWindow.getFocusedWindow() ?? undefined;
     if (msg.mode === 'save') {
-      // ερώτηση αντικατάστασης: στα Windows / macOS την κάνει ήδη το σύστημα, στο Linux μόνο με αυτό
+      // overwrite prompt: Windows / macOS handle this natively, Linux only with this option
       options.properties = ['showOverwriteConfirmation'];
       const r = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
       paths = !r.canceled && r.filePath ? [r.filePath] : [];
@@ -395,8 +449,8 @@ async function showFileDialog(msg, reply) {
 }
 
 /**
- * «Εμφάνιση στον φάκελο»: αρχείο → επιλεγμένο στον φάκελό του· φάκελος → ανοίγει (στο macOS επιλεγμένος στον γονικό του,
- * γιατί ένας φάκελος .app με openPath θα ξεκινούσε). Ποτέ openPath σε αρχείο (θα το άνοιγε / εκτελούσε).
+ * "Show in folder": file -> selected in its folder; directory -> opened (on macOS selected in its parent,
+ * because openPath on a .app bundle would launch it). Never call openPath on a file (it would open/execute it).
  */
 function showItem(p) {
   if (typeof p !== 'string' || !path.isAbsolute(p) || !fs.existsSync(p)) return;
@@ -410,7 +464,7 @@ function showItem(p) {
   else shell.showItemInFolder(p);
 }
 
-/** Απάντηση σε server που δεν ξεκινήσαμε εμείς (μόνο μονόδρομη ροή /api/window/host): POST /api/window/host/reply. */
+/** Reply to a server we did not start (one-way /api/window/host stream only): POST /api/window/host/reply. */
 function postHostReply(baseUrl, body) {
   void fetch(`${baseUrl}/api/window/host/reply`, {
     method: 'POST',
@@ -418,34 +472,73 @@ function postHostReply(baseUrl, body) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
   }).catch(() => {
-    // ο server έκλεισε: δεν περιμένει πια απάντηση
+    // server closed: no longer waiting for a reply
   });
 }
 
 let snipSessionReady = false;
 let snipInProgress = false;
 
+/** Texts of the snip overlay and its floating bar, by app language (others fall back to English). */
+const SNIP_TEXT = {
+  el: {
+    step: (n, max) => `Απόκομμα ${n}/${max}`,
+    hintLocked: 'Σύρε για απόκομμα · Esc επιστροφή στη μπάρα',
+    hint: 'Σύρε για απόκομμα · Esc ή δεξί κλικ για ακύρωση',
+    multiLabel: 'Πολλές σελίδες',
+    multiTitle: 'Κρατά το Ruru κρυμμένο με μικρή μπάρα ώστε να κάνεις scroll και να κόψεις κι άλλες σελίδες',
+    dragTip: 'Σύρε για μετακίνηση',
+    snipFirst: 'Κόψε απόκομμα',
+    snipNext: 'Κόψε επόμενο',
+    done: 'Τέλος',
+    undoTip: 'Αναίρεση τελευταίου αποκόμματος',
+    cancelTip: 'Ακύρωση και επιστροφή στο Ruru',
+    scrollHint: 'Κάνε scroll ->',
+  },
+  en: {
+    step: (n, max) => `Snip ${n}/${max}`,
+    hintLocked: 'Drag to snip · Esc back to bar',
+    hint: 'Drag to snip · Esc or right-click to cancel',
+    multiLabel: 'Multi-page',
+    multiTitle: 'Keeps Ruru hidden with a small floating bar so you can scroll and snip more pages',
+    dragTip: 'Drag to move',
+    snipFirst: 'Capture snip',
+    snipNext: 'Next snip',
+    done: 'Done',
+    undoTip: 'Undo last snip',
+    cancelTip: 'Cancel and return to Ruru',
+    scrollHint: 'Scroll page ->',
+  },
+  pt: {
+    step: (n, max) => `Recorte ${n}/${max}`,
+    hintLocked: 'Arraste para recortar · Esc volta para a barra',
+    hint: 'Arraste para recortar · Esc ou clique direito para cancelar',
+    multiLabel: 'Várias páginas',
+    multiTitle: 'Mantém o Ruru oculto com uma pequena barra flutuante para você rolar a página e recortar mais páginas',
+    dragTip: 'Arraste para mover',
+    snipFirst: 'Recortar',
+    snipNext: 'Próximo recorte',
+    done: 'Concluir',
+    undoTip: 'Desfazer o último recorte',
+    cancelTip: 'Cancelar e voltar ao Ruru',
+    scrollHint: 'Role a página ->',
+  },
+};
+const snipLang = (lang) => (Object.prototype.hasOwnProperty.call(SNIP_TEXT, lang) ? lang : 'en');
+
 function buildSnipOverlayHtml(imgFile, lang, opts = {}) {
+  const t = SNIP_TEXT[snipLang(lang)];
   const multiLocked = Boolean(opts.multiLocked);
   const canMulti = Boolean(opts.canMulti) && !multiLocked;
   const stepLabel = typeof opts.stepLabel === 'string' ? opts.stepLabel : '';
-  const hint = multiLocked
-    ? lang === 'el'
-      ? `${stepLabel ? stepLabel + ' · ' : ''}Σύρε για απόκομμα · Esc επιστροφή στη μπάρα`
-      : `${stepLabel ? stepLabel + ' · ' : ''}Drag to snip · Esc back to bar`
-    : lang === 'el'
-      ? 'Σύρε για απόκομμα · Esc ή δεξί κλικ για ακύρωση'
-      : 'Drag to snip · Esc or right-click to cancel';
-  const multiLabel = lang === 'el' ? 'Πολλές σελίδες' : 'Multi-page';
-  const multiTitle =
-    lang === 'el'
-      ? 'Κρατά το Ruru κρυμμένο με μικρή μπάρα ώστε να κάνεις scroll και να κόψεις κι άλλες σελίδες'
-      : 'Keeps Ruru hidden with a small floating bar so you can scroll and snip more pages';
+  const hint = multiLocked ? `${stepLabel ? stepLabel + ' · ' : ''}${t.hintLocked}` : t.hint;
+  const multiLabel = t.multiLabel;
+  const multiTitle = t.multiTitle;
   const multiBtnHtml = canMulti
     ? `<button id="multiBtn" type="button" aria-pressed="false" title="${multiTitle}"><span class="dot"></span><span>${multiLabel}</span></button>`
     : '';
   return `<!DOCTYPE html>
-<html lang="${lang === 'el' ? 'el' : 'en'}">
+<html lang="${snipLang(lang)}">
 <head>
 <meta charset="utf-8" />
 <title>Ruru Snip</title>
@@ -549,16 +642,16 @@ function buildSnipOverlayHtml(imgFile, lang, opts = {}) {
 }
 
 function buildSnipBarHtml(lang, initTotal, initMax, initBatch) {
-  const el = lang === 'el';
-  const dragTip = el ? 'Σύρε για μετακίνηση' : 'Drag to move';
-  const snipFirstTxt = el ? 'Κόψε απόκομμα' : 'Capture snip';
-  const snipNextTxt = el ? 'Κόψε επόμενο' : 'Next snip';
-  const doneTxt = el ? 'Τέλος' : 'Done';
-  const undoTip = el ? 'Αναίρεση τελευταίου αποκόμματος' : 'Undo last snip';
-  const cancelTip = el ? 'Ακύρωση και επιστροφή στο Ruru' : 'Cancel and return to Ruru';
-  const scrollHint = el ? 'Κάνε scroll ->' : 'Scroll page ->';
+  const t = SNIP_TEXT[snipLang(lang)];
+  const dragTip = t.dragTip;
+  const snipFirstTxt = t.snipFirst;
+  const snipNextTxt = t.snipNext;
+  const doneTxt = t.done;
+  const undoTip = t.undoTip;
+  const cancelTip = t.cancelTip;
+  const scrollHint = t.scrollHint;
   return `<!DOCTYPE html>
-<html lang="${el ? 'el' : 'en'}">
+<html lang="${snipLang(lang)}">
 <head>
 <meta charset="utf-8" />
 <title>Ruru Snip Bar</title>
@@ -623,9 +716,9 @@ function buildSnipBarHtml(lang, initTotal, initMax, initBatch) {
 }
 
 /**
- * Παγκόσμιο απόκομμα οθόνης: κρύβει προσωρινά τα παράθυρα του Ruru, φωτογραφίζει όλες τις οθόνες,
- * ανοίγει fullscreen overlay επιλογής σε κάθε οθόνη, κόβει με ακρίβεια DPI και επιστρέφει PNG base64.
- * Υποστηρίζει και πολλαπλές σελίδες με μικρή αιωρούμενη μπάρα ώστε ο χρήστης να κάνει scroll ανάμεσα στα αποκόμματα.
+ * Global screen snip: temporarily hides Ruru windows, captures all displays,
+ * opens a fullscreen selection overlay on each display, crops with DPI precision, and returns PNG base64.
+ * Also supports multiple pages with a small floating bar so the user can scroll through snips.
  */
 async function captureScreenSnip(msg, reply) {
   const id = msg && msg.id;
@@ -643,7 +736,7 @@ async function captureScreenSnip(msg, reply) {
   }
 
   snipInProgress = true;
-  const lang = msg.lang === 'el' ? 'el' : 'en';
+  const lang = snipLang(msg.lang);
   const waitFirst = msg.waitFirst === true;
   const existingCount = Number.isFinite(Number(msg.existingCount))
     ? Math.max(0, Math.min(8, Math.round(Number(msg.existingCount))))
@@ -677,7 +770,7 @@ async function captureScreenSnip(msg, reply) {
     try {
       fs.chmodSync(tmpDir, 0o700);
     } catch {
-      // Windows αγνοεί chmod
+      // Windows ignores chmod
     }
 
     for (const w of hiddenWins) w.hide();
@@ -685,9 +778,8 @@ async function captureScreenSnip(msg, reply) {
 
     const captureOverlayOnce = async (round, overlayOpts) => {
       const displays = screen.getAllDisplays();
-      // Preserve 5K screen pixels; 6000 matches the snip PNG decoder's limit.
-      const maxW = Math.min(6000, Math.max(1920, ...displays.map((d) => Math.round(d.size.width * (d.scaleFactor || 1)))));
-      const maxH = Math.min(6000, Math.max(1080, ...displays.map((d) => Math.round(d.size.height * (d.scaleFactor || 1)))));
+      const maxW = Math.min(4096, Math.max(1920, ...displays.map((d) => Math.round(d.size.width * (d.scaleFactor || 1)))));
+      const maxH = Math.min(4096, Math.max(1080, ...displays.map((d) => Math.round(d.size.height * (d.scaleFactor || 1)))));
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: maxW, height: maxH },
@@ -814,7 +906,7 @@ async function captureScreenSnip(msg, reply) {
 
       let cropped = cap.thumb.crop({ x: cx, y: cy, width: cw, height: ch });
       let pngBuf = cropped.toPNG();
-      // κρατάμε το PNG κάτω από το όριο των 8 MB του /api/book/snip-import ακόμη και σε 4K πλήρη οθόνη
+      // keep PNG under the 8 MB limit of /api/book/snip-import even on 4K fullscreen
       if (pngBuf.length > 6 * 1024 * 1024) {
         const csz = cropped.getSize();
         if (csz.width > 2200) {
@@ -823,11 +915,7 @@ async function captureScreenSnip(msg, reply) {
         }
       }
       const finalSz = cropped.getSize();
-      // Electron may return a smaller thumbnail than requested. Also account for
-      // the PNG size reduction above, rather than reporting the monitor's DPI
-      // for pixels that have already been downsampled.
-      const logicalWidth = cw / sz.width * cap.display.bounds.width;
-      const dpi = Math.round(Math.min(400, Math.max(100, 144 * finalSz.width / logicalWidth)));
+      const dpi = Math.round(Math.min(300, Math.max(140, 144 * (cap.display.scaleFactor || 1))));
       return {
         item: { png: pngBuf.toString('base64'), width: finalSz.width, height: finalSz.height, dpi },
         multi: Boolean(chosen.multi),
@@ -967,7 +1055,7 @@ async function captureScreenSnip(msg, reply) {
         if (barWin && !barWin.isDestroyed()) barWin.hide();
         await delay(170);
         const nextNum = existingCount + collected.length + 1;
-        const stepLabel = lang === 'el' ? `Απόκομμα ${nextNum}/${maxSnips}` : `Snip ${nextNum}/${maxSnips}`;
+        const stepLabel = SNIP_TEXT[lang].step(nextNum, maxSnips);
         const next = await captureOverlayOnce(round++, { canMulti: false, multiLocked: true, stepLabel });
         if (next.error) {
           if (collected.length > 0) finishReply(collected);
@@ -1011,7 +1099,7 @@ async function captureScreenSnip(msg, reply) {
 
 let pdfPrintSessionReady = false;
 /**
- * Κρυφή offline εκτύπωση τοπικού HTML (από EPUB) σε PDF, με `javascript: false` και μπλοκάρισμα κάθε μη-`file://` αιτήματος.
+ * Hidden offline printing of local HTML (from EPUB) to PDF, with `javascript: false` and blocking all non-`file://` requests.
  */
 async function printHtmlToPdf(msg) {
   const id = msg && msg.id;
@@ -1023,7 +1111,7 @@ async function printHtmlToPdf(msg) {
   let win = null;
   try {
     if (typeof msg.htmlPath !== 'string' || typeof msg.pdfPath !== 'string' || !fs.existsSync(msg.htmlPath)) {
-      throw new Error('Δεν βρέθηκε το προσωρινό HTML για εκτύπωση.');
+      throw ownError('Δεν βρέθηκε το προσωρινό HTML για εκτύπωση.', 'The temporary HTML for printing was not found.');
     }
     const partition = 'ruru-pdf-print';
     if (!pdfPrintSessionReady) {
@@ -1053,18 +1141,69 @@ async function printHtmlToPdf(msg) {
   }
 }
 
+const ALLOWED_UPDATE_ARGS = new Set(['/SILENT', '/VERYSILENT', '/CLOSEAPPLICATIONS', '/SUPPRESSMSGBOXES', '/NORESTART', '/NORELAUNCH']);
+
+function sanitizeUpdateArgs(args) {
+  return (Array.isArray(args) ? args : []).filter((a) => typeof a === 'string' && ALLOWED_UPDATE_ARGS.has(a));
+}
+
+function isValidSetupFile(file) {
+  return typeof file === 'string' && /^Ruru-Chess-Setup-\d+\.\d+\.\d+\.exe$/.test(path.basename(file)) && fs.existsSync(file);
+}
+
+/** Windows did not let the installer start: the app says so next time and does not try again at every close (src/server/about.ts). */
+function markBlocked(file) {
+  try {
+    fs.writeFileSync(`${file}.blocked`, '');
+  } catch {
+    // the folder cannot be written: it tries again at the next close
+  }
+}
+
 /**
- * Ενημέρωση με ένα κουμπί: ο εγκαταστάτης της νέας έκδοσης (τον κατέβασε και τον έλεγξε με SHA-256 ο server) ξεκινά
- * μόνο αφού κλείσει η εφαρμογή (will-quit), για να αντικατασταθούν τα αρχεία της· στο τέλος την ανοίγει ξανά.
- * Τα παράθυρα κλείνουν όπως με το ×, πρώτα των παρτίδων κ.λπ. και στο τέλος το κύριο: μια παρτίδα με αλλαγές ρωτά
- * «Αποθήκευση;» και, αν ο χρήστης κρατήσει το παράθυρο, η εφαρμογή μένει ανοιχτή (με τον server) και η ενημέρωση
- * μπαίνει όταν την κλείσει. (Το app.quit() εδώ θα σταματούσε τον server πριν από την ερώτηση.)
+ * Arms (or disarms when `!file`) a verified installer to run silently on app quit, without closing windows.
  */
-function runUpdate(file, args) {
-  if (!/^Ruru-Chess-Setup-\d+\.\d+\.\d+\.exe$/.test(path.basename(file)) || !fs.existsSync(file)) return;
-  const flags = (Array.isArray(args) ? args : []).filter((a) => a === '/SILENT' || a === '/CLOSEAPPLICATIONS');
-  pendingUpdate = { file, flags };
-  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay && !w.__ruruMcp);
+function stageUpdate(file, args) {
+  if (!file) {
+    pendingUpdate = null;
+    return;
+  }
+  if (!isValidSetupFile(file)) return;
+  pendingUpdate = { file, flags: sanitizeUpdateArgs(args), silentOnly: true };
+}
+
+/**
+ * One-click update: the new version installer (downloaded and SHA-256 verified by the server) launches
+ * only after the app exits (will-quit) so its files can be replaced; it reopens the app at the end.
+ * Windows close just like clicking X, game windows etc. first and the main window last: a modified game prompts
+ * "Save?" and, if the user keeps the window open, the app stays running (with the server) and the update
+ * runs when they close it. (Calling app.quit() here would stop the server before the prompt.)
+ */
+function sanitizeSplashMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const version = typeof raw.version === 'string' && /^\d+\.\d+\.\d+$/.test(raw.version) ? raw.version : '';
+  const l = raw.labels && typeof raw.labels === 'object' ? raw.labels : null;
+  if (!version || !l) return null;
+  const pick = (k) => (typeof l[k] === 'string' ? l[k].slice(0, 160) : '');
+  const labels = {
+    title: pick('title'),
+    preparing: pick('preparing'),
+    installing: pick('installing'),
+    finishing: pick('finishing'),
+    launching: pick('launching'),
+    error: pick('error'),
+    close: pick('close'),
+  };
+  if (!labels.installing || !labels.launching) return null;
+  return { version, labels };
+}
+
+function runUpdate(file, args, meta) {
+  if (!isValidSetupFile(file)) return;
+  const flags = sanitizeUpdateArgs(args);
+  pendingUpdate = { file, flags, silentOnly: false, meta: sanitizeSplashMeta(meta) };
+  dropSpare();
+  const wins = userWindows();
   const main = wins.find((w) => !w.webContents.getURL().includes('#open=')) || wins[0];
   const others = wins.filter((w) => w !== main);
   const closeMain = () => {
@@ -1102,21 +1241,21 @@ function connectWindowHost(baseUrl) {
           try {
             handleServerMessage(JSON.parse(line), (body) => postHostReply(baseUrl, body));
           } catch {
-            // αγνοούμε μη έγκυρη γραμμή
+            // ignore invalid line
           }
         }
       });
     },
   );
   req.on('error', () => {
-    // ο server έκλεισε ή αποσυνδέθηκε
+    // server closed or disconnected
   });
   hostReq = req;
 }
 
 /**
- * Το Node του server: το ενσωματωμένο, αλλιώς του συστήματος. Στο macOS μια εφαρμογή που ανοίγει από το Finder δεν έχει
- * το PATH του shell: τότε και οι φάκελοι του Homebrew / του /usr/local.
+ * Server Node binary: bundled first, otherwise system Node. On macOS an app launched from Finder lacks
+ * the shell PATH, so also check Homebrew and /usr/local directories.
  */
 function nodeExecutable() {
   if (fs.existsSync(BUNDLED_NODE)) return BUNDLED_NODE;
@@ -1130,9 +1269,21 @@ function nodeExecutable() {
   return 'node';
 }
 
+/** Node keeps the compiled code of the server here, so the next starts need about half the time. One folder per version. */
+function compileCacheDir() {
+  const base = path.join(app.getPath('userData'), 'node-cache');
+  const own = APP_VERSION || 'dev';
+  try {
+    for (const v of fs.readdirSync(base)) if (v !== own) fs.rmSync(path.join(base, v), { recursive: true, force: true });
+  } catch {
+    // the first start: no folder yet
+  }
+  return path.join(base, own);
+}
+
 async function startOrConnectServer() {
   const existing = await probeServer(DEFAULT_PORT);
-  // Αν τρέχει παλιότερη έκδοση (π.χ. κατά την αναβάθμιση), αφήνουμε το main.ts να την αντικαταστήσει (replaceOlder)
+  // If an older version is running (e.g. during upgrade), let main.ts replace it (replaceOlder)
   const existingIsOlder = Boolean(existing && existing.name === 'KnightBase' && existing.version && APP_VERSION && isNewer(APP_VERSION, existing.version));
   if (existing && !existingIsOlder) {
     serverUrl = existing.url;
@@ -1143,12 +1294,12 @@ async function startOrConnectServer() {
   }
 
   const nodeExe = nodeExecutable();
-  // --idle: αν τρέχει εισαγωγή όταν κλείσουν τα παράθυρα, ο server τελειώνει τη δουλειά και κλείνει μόνος του
+  // --idle: if an import is running when windows close, the server finishes the job and exits on its own
   const child = spawn(nodeExe, [SERVER_ENTRY, '--idle'], {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
-    env: { ...process.env, RURU_ELECTRON: '1' },
+    env: { ...process.env, NODE_COMPILE_CACHE: compileCacheDir(), RURU_ELECTRON: '1' },
   });
   serverProc = child;
   ownsServer = true;
@@ -1178,7 +1329,7 @@ async function startOrConnectServer() {
   child.on('exit', (code, signal) => {
     if (!serverUrl) {
       if (code === 0 && !signal) exitedCleanly = true;
-      else if (!earlyError) earlyError = new Error(`Ο τοπικός server τερμάτισε πρόωρα (code=${code}, signal=${signal}).`);
+      else if (!earlyError) earlyError = ownError(`Ο τοπικός server τερμάτισε πρόωρα (code=${code}, signal=${signal}).`, `Ruru’s local server stopped too early (code=${code}, signal=${signal}).`);
     }
     if (serverProc === child) serverProc = null;
   });
@@ -1187,7 +1338,7 @@ async function startOrConnectServer() {
   while (Date.now() < deadline) {
     if (earlyError) throw earlyError;
     if (exitedCleanly) {
-      // Το main.ts έκλεισε με code=0 επειδή ο προηγούμενος server έτρεχε ήδη (π.χ. με ενεργή εισαγωγή)
+      // main.ts exited with code=0 because the previous server was already running (e.g. with an active import)
       const fallback = await probeServer(DEFAULT_PORT);
       if (fallback) {
         serverUrl = fallback.url;
@@ -1196,11 +1347,11 @@ async function startOrConnectServer() {
         connectWindowHost(fallback.url);
         return fallback.url;
       }
-      throw new Error('Ο τοπικός server τερμάτισε χωρίς να ακούει σε θύρα.');
+      throw ownError('Ο τοπικός server τερμάτισε χωρίς να ακούει σε θύρα.', 'Ruru’s local server stopped without listening on a port.');
     }
     const candidatePort = detectedUrl ? Number(new URL(detectedUrl).port) : DEFAULT_PORT;
     const ready = await probeServer(candidatePort);
-    // Αν αντικαθιστούμε παλιότερη έκδοση, περιμένουμε να απαντήσει ο ΝΕΟΣ server (όχι το παλιό pid)
+    // When replacing an older version, wait for the NEW server to respond (not the old pid)
     const isNewServer = Boolean(ready && (!existingIsOlder || detectedUrl || (existing && ready.pid !== existing.pid)));
     if (isNewServer) {
       serverUrl = ready.url;
@@ -1209,7 +1360,7 @@ async function startOrConnectServer() {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error('Ο τοπικός server του Ruru δεν απάντησε έγκαιρα.');
+  throw ownError('Ο τοπικός server του Ruru δεν απάντησε έγκαιρα.', 'Ruru’s local server did not answer in time.');
 }
 
 async function stopServer() {
@@ -1234,12 +1385,12 @@ async function stopServer() {
       });
       if (res.status === 409) busyJob = true;
     } catch {
-      // fallback σε kill παρακάτω
+      // fall back to kill below
     }
   }
 
   if (busyJob) {
-    // Τρέχει εισαγωγή/εργασία: δεν σκοτώνουμε τον server — τον αφήνουμε να τελειώσει και να κλείσει μόνος του (--idle)
+    // Import/task running: do not kill the server - let it finish and exit on its own (--idle)
     serverKept = true;
     if (child.connected) child.disconnect();
     if (child.stdout) child.stdout.unref();
@@ -1254,14 +1405,14 @@ async function stopServer() {
     try {
       child.kill('SIGTERM');
     } catch {
-      // ήδη τερματισμένο
+      // already terminated
     }
     const afterTerm = await Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve(false), 1000))]);
     if (!afterTerm && child.exitCode === null) {
       try {
         child.kill('SIGKILL');
       } catch {
-        // ήδη τερματισμένο
+        // already terminated
       }
       await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 500))]);
     }
@@ -1272,7 +1423,7 @@ async function stopServer() {
 function setupSession() {
   const ses = session.defaultSession;
 
-  // WebRTC φωνή/κάμερα + πρόχειρο/πλήρης οθόνη μόνο για τον τοπικό Ruru server
+  // WebRTC voice/camera + clipboard/fullscreen only for the local Ruru server
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     const originUrl = (details && details.requestingUrl) || (wc && wc.getURL()) || '';
     callback(ALLOWED_PERMISSIONS.has(permission) && isLocalOrigin(originUrl));
@@ -1282,12 +1433,12 @@ function setupSession() {
     return ALLOWED_PERMISSIONS.has(permission) && isLocalOrigin(originUrl);
   });
 
-  // Καταγραφή του πότε η σελίδα εμφάνισε τη δική της ερώτηση «Αποθήκευση;»
+  // Record when the page displayed its own "Save?" prompt
   ses.webRequest.onCompleted({ urls: [`${serverOrigin}/api/window/asked`] }, (details) => {
     if (details.webContentsId) askedAt.set(details.webContentsId, Date.now());
   });
 
-  // YouTube embed μέσα από τοπικό 127.0.0.1: αποφυγή Error 153 / unavailable όταν λείπει/είναι τοπικό το Referer
+  // YouTube embed from local 127.0.0.1: avoid Error 153 / unavailable when Referer is missing or local
   ses.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube-nocookie.com/*', 'https://www.youtube.com/*'] }, (details, callback) => {
     const headers = { ...details.requestHeaders };
     const ref = headers.Referer || headers.referer || '';
@@ -1310,7 +1461,7 @@ function applyTaskbarDetails(win) {
   });
 }
 
-/** Ίδιοι έλεγχοι πλοήγησης & εξωτερικών συνδέσμων σε όλα τα παράθυρα (και όσα ανοίγουν από τη σελίδα, π.χ. εκτύπωση). */
+/** Same navigation & external link checks across all windows (including popups opened from the page, e.g. print). */
 function attachNavigationGuards(wc) {
   wc.setWindowOpenHandler(({ url }) => {
     if (!url || url === 'about:blank' || isLocalOrigin(url)) {
@@ -1324,7 +1475,6 @@ function attachNavigationGuards(wc) {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
-            backgroundThrottling: false, // Keep the native MCP board registered while Cherry is foreground.
           },
         },
       };
@@ -1347,12 +1497,79 @@ function attachNavigationGuards(wc) {
   });
 }
 
+/**
+ * One window kept ready out of sight, with its page already loaded: a game, a database or the settings open in it at
+ * once. The page waits for the key of its tab (ruruOpen in App.tsx), and after each use another one is prepared.
+ * Not on Linux (a hidden window may never be drawn there) and not on a computer with little memory.
+ */
+const KEEPS_SPARE = process.platform !== 'linux' && os.totalmem() > 7e9;
+let spare = null;
+let spareTimer = null;
+
+/** The windows the user has open: not the ready one, not the overlays of the screen snip. */
+function userWindows() {
+  return BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && !w.__ruruOverlay && !w.__ruruMcp && w !== spare);
+}
+
+function prepareSpare(wait = 2500) {
+  clearTimeout(spareTimer);
+  if (!KEEPS_SPARE) return;
+  spareTimer = setTimeout(() => {
+    if (spare || quitting || pendingUpdate || !serverUrl || !userWindows().length) return;
+    const { width: w, height: h } = screen.getPrimaryDisplay().workAreaSize;
+    spare = createWindow(`${serverUrl}/#open=ready`, { size: { w, h }, spare: true });
+  }, wait);
+}
+
+function dropSpare() {
+  clearTimeout(spareTimer);
+  const win = spare;
+  if (win && !win.isDestroyed()) win.destroy();
+  spare = null;
+}
+
+function placeOf(opts) {
+  return {
+    width: Math.max(400, Number(opts.size && opts.size.w) || 1400),
+    height: Math.max(300, Number(opts.size && opts.size.h) || 920),
+    pos: opts.pos && Number.isFinite(opts.pos.x) && Number.isFinite(opts.pos.y) ? { x: Math.round(opts.pos.x), y: Math.round(opts.pos.y) } : {},
+  };
+}
+
+/** A window asked for by the server: the ready one if there is one, else a new one. */
+function openWindow(targetUrl, opts) {
+  const key = /\/#open=([\w-]+)$/.exec(targetUrl)?.[1];
+  const win = spare;
+  if (!key || !isLocalOrigin(targetUrl) || !win || win.isDestroyed() || win.webContents.isLoading() || win.webContents.isCrashed()) {
+    createWindow(targetUrl, opts);
+    return;
+  }
+  spare = null;
+  prepareSpare(800);
+  if (!opts.maximized) {
+    const { width, height, pos } = placeOf(opts);
+    win.setSize(width, height);
+    if (pos.x === undefined) win.center();
+    else win.setPosition(pos.x, pos.y);
+  }
+  // its content is slow: the window itself comes first
+  const slow = setTimeout(() => win.__reveal(opts), 500);
+  const anew = () => {
+    clearTimeout(slow);
+    if (!win.isDestroyed()) win.destroy();
+    createWindow(targetUrl, opts);
+  };
+  win.webContents.executeJavaScript(`typeof ruruOpen === 'function' && ruruOpen('${key}')`).then((ok) => {
+    if (ok !== true) return anew();
+    clearTimeout(slow);
+    win.__reveal(opts);
+  }, anew);
+}
+
 function createWindow(targetUrl, opts = {}) {
   if (!isLocalOrigin(targetUrl)) return null;
 
-  const width = Math.max(400, Number(opts.size && opts.size.w) || 1400);
-  const height = Math.max(300, Number(opts.size && opts.size.h) || 920);
-  const pos = opts.pos && Number.isFinite(opts.pos.x) && Number.isFinite(opts.pos.y) ? { x: Math.round(opts.pos.x), y: Math.round(opts.pos.y) } : {};
+  const { width, height, pos } = placeOf(opts);
 
   const isLinux = process.platform === 'linux';
   const win = new BrowserWindow({
@@ -1361,14 +1578,13 @@ function createWindow(targetUrl, opts = {}) {
     ...pos,
     title: APP_TITLE,
     icon: hasIcon() ? ICON_PATH : undefined,
-    // Linux Wayland / COSMIC: ένα κρυφό παράθυρο (show: false) συχνά δεν παίρνει frame callback και δεν εκπέμπει ready-to-show
+    // Linux Wayland / COSMIC: a hidden window (show: false) often never gets a frame callback and never emits ready-to-show
     show: isLinux,
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      backgroundThrottling: false, // Native MCP uses the actual board even when the app is in the background.
     },
   });
 
@@ -1380,9 +1596,9 @@ function createWindow(targetUrl, opts = {}) {
   attachNavigationGuards(wc);
   attachZoomAndCrashHooks(wc);
 
-  // Ασφαλές κλείσιμο με μη αποθηκευμένες αλλαγές:
-  // Το Electron κρατά αυτόματα το παράθυρο ανοιχτό χωρίς μήνυμα browser όταν η σελίδα ακυρώσει το beforeunload,
-  // επιτρέποντας να εμφανιστεί η ερώτηση «Αποθήκευση;» της εφαρμογής. Αν η σελίδα κόλλησε, το 2ο × κλείνει.
+  // Safe close with unsaved changes:
+  // Electron keeps the window open automatically without a browser prompt when the page cancels beforeunload,
+  // allowing the app's "Save?" prompt to appear. If the page froze, a 2nd X click closes it.
   wc.on('will-prevent-unload', (event) => {
     const now = Date.now();
     const prev = lastPrevent.get(wcId);
@@ -1393,38 +1609,52 @@ function createWindow(targetUrl, opts = {}) {
   });
 
   let revealed = false;
-  const reveal = () => {
+  let revealTimer = null;
+  const reveal = (how) => {
     if (revealed || win.isDestroyed()) return;
     revealed = true;
     clearTimeout(revealTimer);
     applyZoomToWindow(win);
     if (isLinux) {
-      // Linux/Wayland: πάντα show() πριν το maximize(), και focus() για να έρθει μπροστά
+      // Linux/Wayland: always call show() before maximize(), and focus() to bring it to front
       if (!win.isVisible()) win.show();
-      if (opts.maximized && !win.isMaximized()) win.maximize();
+      if (how.maximized && !win.isMaximized()) win.maximize();
       win.focus();
     } else {
-      if (opts.maximized) win.maximize();
+      if (how.maximized) win.maximize();
       win.show();
     }
   };
-  const revealTimer = setTimeout(reveal, isLinux ? 400 : 1500);
-  win.once('ready-to-show', reveal);
-  wc.once('did-finish-load', reveal);
+  if (opts.spare) win.__reveal = reveal;
+  else {
+    revealTimer = setTimeout(reveal, isLinux ? 400 : 1500, opts);
+    win.once('ready-to-show', () => reveal(opts));
+    wc.once('did-finish-load', () => {
+      reveal(opts);
+      if (!spare) prepareSpare();
+    });
+  }
 
   win.on('closed', () => {
     clearTimeout(revealTimer);
     lastPrevent.delete(wcId);
     askedAt.delete(wcId);
+    if (win === spare) spare = null;
+    // the user closed the last window: the program ends, the ready one does not keep it running
+    else if (!userWindows().some((w) => w !== win)) dropSpare();
   });
 
   void win.loadURL(targetUrl);
   return win;
 }
 
-/** Το κύριο παράθυρο (όχι παρτίδας) μπροστά· αν δεν υπάρχει κανένα, ένα καινούργιο (όταν ο server είναι έτοιμος). */
+/** Bring the main window (not a game window) to front; if none exists, open a new one (once the server is ready). */
+/** The last window has closed and the program is on its way out: no new window here. */
+let closing = false;
+
 function focusMainWindow() {
-  const wins = BrowserWindow.getAllWindows().filter((w) => !w.__ruruOverlay && !w.__ruruMcp);
+  if (closing) return;
+  const wins = userWindows();
   const mainWin = wins.find((w) => !w.webContents.getURL().includes('#open=')) || wins[0];
   if (mainWin) {
     if (mainWin.isMinimized()) mainWin.restore();
@@ -1437,10 +1667,18 @@ function focusMainWindow() {
 
 app.on('second-instance', focusMainWindow);
 
-// macOS: κλικ στο εικονίδιο του Dock (βγαίνει και στην πρώτη εκκίνηση, πριν από τον server: τότε δεν κάνει τίποτα)
+// macOS: Dock icon click (also fires on first launch before the server is ready: no-op then)
 app.on('activate', focusMainWindow);
 
 app.on('window-all-closed', () => {
+  closing = true;
+  if (!pendingUpdate) {
+    try {
+      fs.writeFileSync(CLOSING_FILE, String(process.pid));
+    } catch {
+      // only the wait of a second start needs it
+    }
+  }
   app.quit();
 });
 
@@ -1463,21 +1701,105 @@ app.on('before-quit', (event) => {
   });
 });
 
-// Ενημέρωση με ένα κουμπί (runUpdate): τα παράθυρα έκλεισαν και ο server σταμάτησε, άρα τώρα ο εγκαταστάτης. Σιωπηλά
-// μόνο αν σταματήσαμε εμείς τον server· αλλιώς (εργασία σε εξέλιξη ή server άλλης εκκίνησης) με τα παράθυρά του, που
-// ζητούν να κλείσει ό,τι κρατά ακόμη αρχεία. Αν τα Windows δεν τον αφήσουν να ξεκινήσει έτσι, ανοίγει κανονικά.
+// One-click / on-close update: windows closed and server stopped, so launch the installer now.
+// For staged silent-on-close updates (`silentOnly`), bail out quietly if we do not own the stopped server
+// (e.g. background import still running or shared server from another launch) instead of popping a wizard.
 app.on('will-quit', (event) => {
   const upd = pendingUpdate;
   pendingUpdate = null;
   if (!upd || !fs.existsSync(upd.file)) return;
-  event.preventDefault();
   const silent = ownsServer && !serverKept;
-  const child = spawn(upd.file, silent ? upd.flags : [], { detached: true, stdio: 'ignore' });
-  child.once('spawn', () => {
-    child.unref();
-    app.quit();
-  });
-  child.once('error', () => void shell.openPath(upd.file).finally(() => app.quit()));
+  if (upd.silentOnly && !silent) return;
+  event.preventDefault();
+
+  const fallbackDirect = (args) => {
+    const failed = () => {
+      if (upd.silentOnly) {
+        app.quit();
+        return;
+      }
+      void shell.openPath(upd.file).then((error) => {
+        if (error) {
+          markBlocked(upd.file);
+          app.relaunch();
+        }
+        app.quit();
+      });
+    };
+    let child;
+    try {
+      child = spawn(upd.file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    } catch {
+      // Windows does not let the file start (Smart App Control, an antivirus): spawn throws at once
+      markBlocked(upd.file);
+      failed();
+      return;
+    }
+    child.once('spawn', () => {
+      child.unref();
+      app.quit();
+    });
+    child.once('error', failed);
+  };
+
+  if (!upd.silentOnly && silent && process.platform === 'win32' && upd.meta && fs.existsSync(SPLASH_SCRIPT)) {
+    try {
+      const tmp = os.tmpdir();
+      const stamp = `ruru-updater-${process.pid}`;
+      const tmpPs1 = path.join(tmp, `${stamp}.ps1`);
+      const tmpJson = path.join(tmp, `${stamp}.json`);
+      const tmpPng = path.join(tmp, `${stamp}.png`);
+      fs.copyFileSync(SPLASH_SCRIPT, tmpPs1);
+      let iconCopy = '';
+      if (fs.existsSync(SPLASH_ICON)) {
+        fs.copyFileSync(SPLASH_ICON, tmpPng);
+        iconCopy = tmpPng;
+      }
+      const cfg = {
+        parentPid: process.pid,
+        installer: upd.file,
+        installerArgs: upd.flags,
+        relaunchExe: fs.existsSync(LAUNCHER_EXE) ? LAUNCHER_EXE : '',
+        icon: iconCopy,
+        version: upd.meta.version,
+        labels: upd.meta.labels,
+      };
+      fs.writeFileSync(tmpJson, JSON.stringify(cfg, null, 2), 'utf8');
+      const ps = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-STA', '-ExecutionPolicy', 'Bypass', '-File', tmpPs1, '-ConfigPath', tmpJson],
+        { detached: true, stdio: 'ignore', windowsHide: true },
+      );
+      let settled = false;
+      let timer = null;
+      const runFallback = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        fallbackDirect(['/SILENT', '/CLOSEAPPLICATIONS', '/SUPPRESSMSGBOXES', '/NORESTART']);
+      };
+      ps.once('spawn', () => {
+        // Wait briefly so if Windows Group Policy blocks .ps1 execution (immediate non-zero exit),
+        // we fall back to running Inno Setup directly instead of dropping the update.
+        timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          ps.unref();
+          app.quit();
+        }, 700);
+      });
+      ps.once('exit', (code) => {
+        if (!settled && code !== 0) runFallback();
+      });
+      ps.once('error', runFallback);
+      return;
+    } catch {
+      fallbackDirect(['/SILENT', '/CLOSEAPPLICATIONS', '/SUPPRESSMSGBOXES', '/NORESTART']);
+      return;
+    }
+  }
+
+  fallbackDirect(silent ? upd.flags : []);
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
@@ -1489,8 +1811,8 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 app
   .whenReady()
   .then(async () => {
-    // στο macOS χωρίς μενού δεν δουλεύουν τα Cmd+C/V/X/A/Z/Q/W/M: μόνο τα βασικά (εφαρμογή, επεξεργασία, παράθυρο· το
-    // windowMenu του Electron δεν έχει «Κλείσιμο» στο macOS, γι' αυτό δικό μας υπομενού)
+    // on macOS without a menu Cmd+C/V/X/A/Z/Q/W/M do not work: keep only basics (app, edit, window; Electron's
+    // windowMenu lacks "Close" on macOS, hence our own submenu)
     Menu.setApplicationMenu(
       process.platform === 'darwin'
         ? Menu.buildFromTemplate([

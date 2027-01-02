@@ -1,6 +1,7 @@
 /**
- * «Δικοί μου ήχοι»: ο χρήστης διαλέγει ένα αρχείο ήχου για κίνηση, αιχμαλωσία, σαχ και ματ (Ρυθμίσεις → Ήχος).
- * Τα αρχεία μένουν στο <φάκελος εφαρμογής>\sounds (<είδος>.bin + <είδος>.type με τον τύπο τους).
+ * "Custom sounds": the user picks an audio file for move, capture, check, and checkmate (Settings -> Sound).
+ * Files are stored in <app folder>\sounds (<kind>.bin + <kind>.type with their MIME type).
+ * And the voice that says the moves (src/web/speech.ts), from src/data: in public/ every package would hold it twice.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,12 +20,22 @@ function kindOf(k: string): string {
   return k;
 }
 
+const VOICE: Record<string, string> = { 'moves.json': 'application/json', 'moves.ogg': 'audio/ogg' };
+
 export function registerSounds(r: Router): void {
+  r.get('/api/voice/:file', (req) => {
+    const { file } = req.params;
+    if (!Object.hasOwn(VOICE, file)) throw new HttpError(404, 'Δεν υπάρχει ήχος');
+    req.res.writeHead(200, { 'Content-Type': VOICE[file], 'Cache-Control': 'no-cache' });
+    req.res.end(fs.readFileSync(new URL(`../data/voice/${file}`, import.meta.url)));
+    return HANDLED;
+  });
+
   r.post(
     '/api/sounds/custom/:kind',
     async (req) => {
       const kind = kindOf(req.params.kind);
-      // μόνο audio/*: ένα αίτημα από ξένη σελίδα με text/plain δεν περνά
+      // audio/* only: a cross-origin request with text/plain is rejected
       const type = String(req.raw.headers['content-type'] ?? '');
       if (!/^audio\/[\w.+-]+$/i.test(type)) throw new HttpError(415, 'Χρειάζεται αρχείο ήχου (mp3, wav, ogg)');
       const tooBig = () => new HttpError(413, `Το αρχείο ήχου είναι πολύ μεγάλο (το όριο είναι ${MAX / 1024 / 1024} MB)`);
@@ -67,7 +78,7 @@ export function registerSounds(r: Router): void {
     try {
       type = fs.readFileSync(path.join(DIR, `${kind}.type`), 'utf8').trim() || type;
     } catch {
-      // χωρίς τύπο: ο browser αναγνωρίζει τον ήχο από τα bytes
+      // no content type: the browser sniffs the audio format from the bytes
     }
     req.res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     req.res.end(fs.readFileSync(file));

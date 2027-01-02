@@ -1,11 +1,11 @@
 /**
- * «Κοινή ανάλυση με …»: τι θα αναλύσετε μαζί. Η ανάλυση που τρέχει ήδη (η πρόσκληση φεύγει αμέσως), μια
- * παρτίδα που είναι ανοιχτή σε καρτέλα, άδεια σκακιέρα, η τελευταία κοινή ανάλυση ή «Διάλεξε παρτίδα» (βάση,
- * αρχείο, PGN) στην καρτέλα «Κοινή ανάλυση». Για φίλο ή για όλη την ομάδα.
+ * "Shared analysis with ...": what to analyze together. An already running analysis (invite is sent immediately), a
+ * game open in a tab, an empty board, the last shared analysis, or "Pick a game" (database,
+ * file, PGN) in the "Shared analysis" tab. For a friend or an entire team.
  */
 import type { ReactNode } from 'react';
 import { ChevronRight, Database, FilePlus2, FileText, History, Radio } from 'lucide-react';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { Dialog } from '../components/ui.tsx';
 import { lastShare } from '../share/ShareHost.tsx';
@@ -32,7 +32,7 @@ function InviteAnalysis({ target }: { target: Target }) {
   if (!f && !t) return null;
 
   const running = runningAnalyses();
-  // οι ανοιχτές παρτίδες (όχι όσες μοιράζονται ήδη: αυτές είναι στις «Τρέχει ήδη»)
+  // open games (excluding those already shared: those are under "Already running")
   const games = openGames(tabs, remote).filter((g) => !running.some((r) => r.tab === g.id)).slice(-6).reverse();
   const last = lastShare();
   const lastRunning = Boolean(last && running.some((r) => r.room === last.id));
@@ -51,7 +51,7 @@ function InviteAnalysis({ target }: { target: Target }) {
   );
 
   return (
-    <Dialog title={f ? LT("Κοινή ανάλυση με {name}", "Shared analysis with {name}", { name: f.name }) : LT("Κοινή ανάλυση με την ομάδα «{name}»", "Shared analysis with the team “{name}”", { name: t?.name ?? '?' })} onClose={close} width={460}>
+    <Dialog title={f ? L(`Κοινή ανάλυση με ${f.name}`, `Shared analysis with ${f.name}`) : L(`Κοινή ανάλυση με την ομάδα «${t?.name}»`, `Shared analysis with the team “${t?.name}”`)} onClose={close} width={460}>
       <div className="tx gi-body ia-body">
         <div className="gi-who">
           {f ? <Avatar id={f.id} name={f.name} p={f.p} size={36} /> : t ? <TeamAvatar t={t} size={36} /> : null}

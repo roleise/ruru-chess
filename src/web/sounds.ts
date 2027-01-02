@@ -1,15 +1,15 @@
 /**
- * Ήχοι της σκακιέρας: πραγματικές ηχογραφήσεις (βλ. `public/sounds/README.md`). Ruru (προεπιλογή): ξύλινη σκακιέρα,
- * ηχογραφήσεις του δημιουργού του Ruru· Ξύλο: ξύλινο κομμάτι σε ξύλινη σκακιέρα, του el_boss (CC0)· Πιάνο και Ρετρό
- * του Enigmahack (AGPL-3.0-or-later). Κίνηση, αιχμαλωσία (άλλος ήχος), σαχ και ματ (όπου το σετ έχει) και
- * ειδοποίηση· διακόπτης, σετ και ένταση στις Ρυθμίσεις και στο ηχείο της
- * πάνω γραμμής (`ui.sound`). Τα αρχεία φορτώνονται με την πρώτη ενέργεια του χρήστη, ώστε ο πρώτος ήχος να παίζει
- * χωρίς καθυστέρηση.
+ * Board sounds: real recordings (see `public/sounds/README.md`). Ruru (default): wooden board,
+ * recorded by Ruru's creator; Wood: wooden piece on wooden board by el_boss (CC0); Piano and Retro
+ * by Enigmahack (AGPL-3.0-or-later). Move, capture (distinct sound), check and checkmate (where supported by the set), and
+ * notification; toggle, set, and volume in Settings and in the top bar speaker icon
+ * (`ui.sound`). The audio context is created and the files decoded while the window is idle once
+ * settings arrive (not inside the first pointerdown), so the first sound plays without delay.
  */
 
 export type SoundTheme = 'ruru' | 'wood' | 'piano' | 'nes' | 'custom';
 export type MoveSound = 'move' | 'capture' | 'castle' | 'promote' | 'check' | 'mate' | 'notify' | 'success' | 'error';
-/** οι ήχοι που διαλέγει ο χρήστης στο «Δικοί μου ήχοι» (στον server: /api/sounds/custom/<είδος>) */
+/** sounds chosen by the user in "Custom sounds" (on server: /api/sounds/custom/<kind>) */
 export type CustomSlot = 'move' | 'capture' | 'check' | 'mate';
 export const CUSTOM_SLOTS: CustomSlot[] = ['move', 'capture', 'check', 'mate'];
 
@@ -18,14 +18,14 @@ export interface SoundConfig {
   theme: SoundTheme;
   /** 0–100 */
   volume: number;
-  /** «Δικοί μου ήχοι»: ποιοι υπάρχουν (η τιμή αλλάζει σε κάθε νέο αρχείο, ώστε να μη μένει ο παλιός) */
+  /** "Custom sounds": which ones exist (value changes on every new file to bust cache) */
   custom?: Partial<Record<CustomSlot, number>>;
 }
 
 export const SOUND_THEMES: SoundTheme[] = ['ruru', 'wood', 'piano', 'nes', 'custom'];
 export const DEFAULT_SOUND: SoundConfig = { on: true, theme: 'ruru', volume: 70 };
 
-/** Οι ρυθμίσεις ήχου από το `ui` των ρυθμίσεων (και το παλιό `ui.sounds`). */
+/** Sound settings from `ui` settings (and legacy `ui.sounds`). */
 export function soundConfig(ui: Record<string, unknown> | undefined): SoundConfig {
   const s = (ui?.sound ?? {}) as Partial<SoundConfig>;
   const custom: Partial<Record<CustomSlot, number>> = {};
@@ -42,8 +42,8 @@ export function soundConfig(ui: Record<string, unknown> | undefined): SoundConfi
 }
 
 /**
- * Τα αρχεία κάθε σετ· ό,τι λείπει (ροκέ, προαγωγή, σαχ στο Ruru/Ξύλο) παίζει τον ήχο κίνησης, το ματ χωρίς δικό του
- * ήχο τον ήχο του σαχ, το «λάθος» σιωπή.
+ * Files for each set; missing ones (castling, promotion, check in Ruru/Wood) fall back to the move sound, checkmate without its own
+ * sound falls back to check, and "error" is silent.
  */
 const MUSIC: Partial<Record<MoveSound, string>> = { move: 'Move', capture: 'Capture', check: 'Check', notify: 'GenericNotify', success: 'GenericNotify' };
 const SETS: Record<Exclude<SoundTheme, 'custom'>, Partial<Record<MoveSound, string>>> = {
@@ -60,11 +60,11 @@ const woodUrl = (kind: MoveSound) => {
   return f ? urlOf('wood', f) : null;
 };
 
-/** Το αρχείο ενός ήχου· στους «Δικούς μου ήχους» ό,τι δεν διάλεξε ο χρήστης παίζει από το Ξύλο. */
+/** File for a sound; in "Custom sounds", anything not chosen by the user falls back to Wood. */
 function urlFor(c: SoundConfig, kind: MoveSound): string | null {
   if (kind === 'error') return null;
   if (c.theme === 'custom') {
-    // ό,τι λείπει: ο πιο κοντινός ήχος του χρήστη (ματ → σαχ → κίνηση, σαχ → κίνηση), αλλιώς το Ξύλο
+    // missing sound: closest user sound (checkmate -> check -> move, check -> move), otherwise Wood
     const chain: CustomSlot[] = kind === 'mate' ? ['mate', 'check', 'move'] : kind === 'check' ? ['check', 'move'] : kind === 'capture' ? ['capture'] : kind === 'move' || kind === 'castle' || kind === 'promote' ? ['move'] : [];
     const pick = chain.find((k) => c.custom?.[k]);
     if (pick) return `/api/sounds/custom/${pick}?v=${c.custom![pick]}`;
@@ -77,9 +77,11 @@ function urlFor(c: SoundConfig, kind: MoveSound): string | null {
 
 let cfg: SoundConfig = DEFAULT_SOUND;
 let ctx: AudioContext | null = null;
+/** idle warm-up of the audio context is scheduled */
+let warmUp = false;
 const buffers = new Map<string, Promise<AudioBuffer | null>>();
 
-function audio(): AudioContext | null {
+function create(): AudioContext | null {
   if (typeof window === 'undefined' || typeof AudioContext === 'undefined') return null;
   if (!ctx) {
     try {
@@ -88,9 +90,15 @@ function audio(): AudioContext | null {
       return null;
     }
   }
-  // ο browser ξεκινά τον ήχο μόνο μετά από ενέργεια του χρήστη (κλικ, πλήκτρο): εδώ είμαστε μέσα σε μία
-  if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
   return ctx;
+}
+
+/** The audio of the app, for its sounds and its voice (speech.ts). */
+export function audioContext(): AudioContext | null {
+  const a = create();
+  // browsers only allow audio after a user gesture (click, key): we are inside one here
+  if (a?.state === 'suspended') void a.resume().catch(() => {});
+  return a;
 }
 
 function load(a: AudioContext, url: string): Promise<AudioBuffer | null> {
@@ -105,44 +113,66 @@ function load(a: AudioContext, url: string): Promise<AudioBuffer | null> {
   return p;
 }
 
-function preload(c: SoundConfig): void {
-  const a = audio();
-  if (!a) return;
+function preload(a: AudioContext, c: SoundConfig): void {
   const kinds: MoveSound[] = ['move', 'capture', 'check', 'mate', 'notify'];
   for (const u of new Set(kinds.map((k) => urlFor(c, k)))) if (u) void load(a, u);
 }
 
-// φόρτωση με την πρώτη ενέργεια του χρήστη (πριν από την πρώτη κίνηση)
+// first user gesture: only resume (the browser keeps an early context suspended until then; Electron
+// starts it running); create it here only if the idle warm-up has not run yet
 if (typeof window !== 'undefined') {
   const first = () => {
     window.removeEventListener('pointerdown', first, true);
     window.removeEventListener('keydown', first, true);
-    if (cfg.on) preload(cfg);
+    if (ctx) {
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    } else if (cfg.on) {
+      const a = audioContext();
+      if (a) preload(a, cfg);
+    }
   };
   window.addEventListener('pointerdown', first, true);
   window.addEventListener('keydown', first, true);
 }
 
-/** Οι τρέχουσες ρυθμίσεις (τις δίνει το App από τις ρυθμίσεις του server). */
+/** Current settings (provided by App from server settings). */
 export function setSoundConfig(c: SoundConfig): void {
   const changed = c.theme !== cfg.theme || JSON.stringify(c.custom) !== JSON.stringify(cfg.custom);
   cfg = c;
-  if (changed && ctx && c.on) preload(c);
+  if (changed && ctx && c.on) preload(ctx, c);
+  if (c.on && !ctx && !warmUp) {
+    // new AudioContext() blocks the main thread for ~20 ms: do it while the window is idle, not in an event
+    warmUp = true;
+    const run = () => {
+      warmUp = false;
+      if (!cfg.on || ctx) return;
+      const a = create();
+      if (a) preload(a, cfg);
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 1000 });
+    else setTimeout(run, 0);
+  }
 }
 
 export interface SoundOptions {
-  /** δοκιμή με άλλες ρυθμίσεις (π.χ. στις Ρυθμίσεις, πριν από την αποθήκευση): παίζει και με κλειστό ήχο */
+  /** preview with different settings (e.g. in Settings before saving): plays even when sound is muted */
   preview?: SoundConfig;
 }
 
-/** Παίζει έναν ήχο (σιωπηλά αν ο ήχος είναι κλειστός ή αν ο browser δεν επιτρέπει ακόμη ήχο). */
+let heardBy: ((ms: number) => void) | null = null;
+/** The open microphone wants to know when, and for how long, the board itself makes a sound. */
+export function tellSounds(fn: ((ms: number) => void) | null): void {
+  heardBy = fn;
+}
+
+/** Plays a sound (no-op if sound is muted or the browser blocks audio yet). */
 export function playSound(kind: MoveSound, opts: SoundOptions = {}): void {
   const c = opts.preview ?? cfg;
   const url = urlFor(c, kind);
   if ((!c.on && !opts.preview) || !url || c.volume <= 0) return;
-  const a = audio();
+  const a = audioContext();
   if (!a) return;
-  // δικός μου ήχος που λείπει από τον δίσκο (ή δεν διαβάζεται): παίζει το Ξύλο αντί για σιωπή
+  // custom sound missing from disk (or unreadable): fall back to Wood instead of silence
   const wood = c.theme === 'custom' ? woodUrl(kind) : null;
   void load(a, url)
     .then((buf) => buf ?? (wood && wood !== url ? load(a, wood) : null))
@@ -154,21 +184,33 @@ export function playSound(kind: MoveSound, opts: SoundOptions = {}): void {
       g.gain.value = (c.volume / 100) ** 1.5;
       src.connect(g).connect(a.destination);
       src.start();
+      heardBy?.(buf.duration * 1000);
     });
 }
 
 /**
- * Ήπια ειδοποίηση (πρόσκληση, αίτημα φιλίας, βάση από φίλο): δύο απαλοί τόνοι (ημιτονοειδείς, μαλακή άνοδος/πτώση),
- * πολύ πιο σιγανοί από τους ήχους των κινήσεων· σιωπή αν ο ήχος είναι κλειστός.
+ * Soft notification (invite, friend request, database from friend): two gentle sine tones with smooth attack/decay,
+ * much quieter than move sounds; silent if sound is muted.
  */
 export function playChime(): void {
+  // E5 -> A5, second tone slightly quieter
+  playTones([[659.25, 0, 1], [880, 0.13, 0.8]], 0.09);
+}
+
+/** "Say it again": two low tones going down, so that nobody takes it for a move. */
+export function playSayAgain(): void {
+  playTones([[392, 0, 1], [293.66, 0.14, 1]], 0.16);
+}
+
+/** Tones as [Hz, start in s, loudness]. */
+function playTones(tones: ReadonlyArray<readonly [number, number, number]>, loud: number): void {
   if (!cfg.on || cfg.volume <= 0) return;
-  const a = audio();
+  const a = audioContext();
   if (!a) return;
-  const peak = 0.09 * (cfg.volume / 100) ** 1.5;
+  const peak = loud * (cfg.volume / 100) ** 1.5;
   const t0 = a.currentTime + 0.01;
-  // Μι5 → Λα5, το δεύτερο λίγο πιο σιγανό
-  ([[659.25, 0, 1], [880, 0.13, 0.8]] as const).forEach(([hz, at, k]) => {
+  heardBy?.(500);
+  tones.forEach(([hz, at, k]) => {
     const o = a.createOscillator();
     const g = a.createGain();
     o.type = 'sine';
@@ -183,7 +225,7 @@ export function playChime(): void {
   });
 }
 
-/** Τι ήχο θέλει μια κίνηση (από το SAN): ματ, σαχ, αιχμαλωσία, ροκέ, προαγωγή ή απλή κίνηση. */
+/** Determines which sound a move needs (from SAN): checkmate, check, capture, castling, promotion, or regular move. */
 export function moveSoundOf(san: string): MoveSound {
   if (san.includes('#')) return 'mate';
   if (san.includes('+')) return 'check';
@@ -193,7 +235,7 @@ export function moveSoundOf(san: string): MoveSound {
   return 'move';
 }
 
-/** Ο ήχος μιας κίνησης (ματ σε σετ χωρίς ήχο ματ: όπως το σαχ· σαχ σε σετ χωρίς ήχο σαχ: αιχμαλωσία ή κίνηση). */
+/** Plays the sound for a move (checkmate in sets without checkmate sound: use check; check in sets without check sound: capture or move). */
 export function playMoveSound(san: string, opts: SoundOptions = {}): void {
   const c = opts.preview ?? cfg;
   const has = (k: CustomSlot) => (c.theme === 'custom' ? Boolean(c.custom?.[k]) : Boolean(SETS[c.theme][k]));

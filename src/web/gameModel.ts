@@ -1,12 +1,13 @@
 /**
- * Ελεγκτής παρτίδας για το παράθυρο σκακιέρας: τρέχουσα κίνηση, πλοήγηση,
- * επεξεργασία (βαριάντες, σχόλια, σύμβολα, γραφικά), ιστορικό αναίρεσης.
+ * Game controller for the board window: current move, navigation,
+ * editing (variations, comments, symbols, graphics), undo history.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { NULL_MOVE, Position, START_FEN } from '../core/chess.ts';
 import { Game, GameNode, type Shape, type StripOptions } from '../core/game.ts';
 import { parseGames, writeGame } from '../core/pgn.ts';
 import { nagGroup } from '../core/nag.ts';
+import { L, Ls } from './i18n.ts';
 import { playMoveSound } from './sounds.ts';
 
 export class GameController {
@@ -14,7 +15,9 @@ export class GameController {
   node: GameNode;
   version = 0;
   dirty = false;
-  /** Κοινή ανάλυση χωρίς άδεια αλλαγών: μόνο πλοήγηση· κάθε απόπειρα αλλαγής καλεί το `onLocked`. */
+  /** counts changes to the game (not moving around in it), e.g. to save some time after the last one */
+  edits = 0;
+  /** Shared analysis without edit permission: navigation only; any edit attempt calls `onLocked`. */
   locked = false;
   onLocked: (() => void) | null = null;
   private listeners = new Set<() => void>();
@@ -28,8 +31,8 @@ export class GameController {
 
   static fromPgn(pgn: string): { ctrl: GameController; error: string | null } {
     const parsed = parseGames(pgn);
-    if (!parsed.length) return { ctrl: new GameController(), error: 'Δεν βρέθηκε παρτίδα' };
-    return { ctrl: new GameController(parsed[0].game), error: parsed[0].error };
+    if (!parsed.length) return { ctrl: new GameController(), error: L('Δεν βρέθηκε παρτίδα', 'No game found') };
+    return { ctrl: new GameController(parsed[0].game), error: parsed[0].error ? Ls(parsed[0].error) : null };
   }
 
   subscribe = (fn: () => void): (() => void) => {
@@ -44,7 +47,7 @@ export class GameController {
     for (const l of this.listeners) l();
   }
 
-  /** Αποθηκεύει την κατάσταση για αναίρεση πριν από αλλαγή. */
+  /** Saves state for undo before making an edit. */
   private snapshot(): void {
     this.undoStack.push(this.serialize());
     if (this.undoStack.length > 100) this.undoStack.shift();
@@ -52,7 +55,7 @@ export class GameController {
   }
 
   private serialize(): string {
-    // διαδρομή τρέχοντος κόμβου ως δείκτες παιδιών
+    // current node path as child indices
     const path: number[] = [];
     let n: GameNode = this.node;
     while (n.parent) {
@@ -87,6 +90,7 @@ export class GameController {
     this.redoStack.push(this.serialize());
     this.restore(s);
     this.dirty = true;
+    this.edits++;
     this.emit();
   }
 
@@ -97,6 +101,7 @@ export class GameController {
     this.undoStack.push(this.serialize());
     this.restore(s);
     this.dirty = true;
+    this.edits++;
     this.emit();
   }
 
@@ -121,24 +126,25 @@ export class GameController {
 
   loadPgn(pgn: string): string | null {
     const parsed = parseGames(pgn);
-    if (!parsed.length) return 'Δεν βρέθηκε παρτίδα';
+    if (!parsed.length) return L('Δεν βρέθηκε παρτίδα', 'No game found');
     this.load(parsed[0].game);
-    return parsed[0].error;
+    return parsed[0].error ? Ls(parsed[0].error) : null;
   }
 
   /**
-   * Κοινή ανάλυση: το δέντρο άλλαξε από άλλον συμμετέχοντα. Η θέση μας μένει ίδια (ή όσο πιο κοντά γίνεται)·
-   * η αλλαγή μπαίνει στην αναίρεση και η παρτίδα θέλει αποθήκευση.
+   * Shared analysis: the tree was updated by another participant. Our position stays the same (or as close as possible);
+   * the change is pushed to undo history and the game is marked dirty.
    */
   applyRemote(game: Game, locate: (game: Game) => GameNode): void {
     this.snapshot();
     this.game = game;
     this.node = locate(game);
     this.dirty = true;
+    this.edits++;
     this.emit();
   }
 
-  /** `dirty`: η θέση ήρθε από αλλού (π.χ. διάγραμμα του PDF) και θέλει αποθήκευση, ακόμη και χωρίς κινήσεις. */
+  /** `dirty`: position came from elsewhere (e.g. a PDF diagram) and needs saving, even with no moves. */
   newGame(fen: string = START_FEN, dirty = false): void {
     this.load(new Game(fen), dirty);
   }
@@ -172,27 +178,55 @@ export class GameController {
     this.goTo(n);
   }
 
-  /** Παίζει κίνηση: ακολουθεί υπάρχουσα ή προσθέτει νέα βαριάντα. */
-  play(move: number, opts: { replaceMainline?: boolean } = {}): GameNode {
+  /**
+   * Plays a move: follows an existing branch or adds a new variation. `asMainline`: a move of a game that is being
+   * played: from here on it is the game, and the moves that followed stay as a variation.
+   */
+  play(move: number, opts: { asMainline?: boolean; replaceMainline?: boolean } = {}): GameNode {
     const existing = this.node.children.find((c) => c.move === move);
-    if (existing) {
+    if (!opts.replaceMainline && existing && (!opts.asMainline || existing === this.node.children[0])) {
       this.goTo(existing);
       return existing;
     }
-    // κίνηση από παλιά θέση (π.χ. δεύτερο συμβάν δείκτη ή απάντηση μηχανής που άργησε): αγνοείται
+    // move from a stale position (e.g. second pointer event or late engine reply): ignored
     const pos = Position.fromFen(this.node.fen);
     if (move === NULL_MOVE ? pos.inCheck() : !pos.legalMoves().includes(move)) return this.node;
     if (this.blocked()) return this.node;
     this.snapshot();
-    if (opts.replaceMainline) this.node.children = [];
     const node = this.game.addMove(this.node, move);
+    if (opts.replaceMainline) this.node.children = [node];
+    if (opts.asMainline) this.node.children = [node, ...this.node.children.filter((c) => c !== node)];
     this.node = node;
     this.dirty = true;
+    this.edits++;
     this.emit();
     return node;
   }
 
-  /** Προσθέτει μια σειρά κινήσεων (π.χ. γραμμή μηχανής) ως βαριάντα. */
+  /** Follow an existing line without creating an edit. A new branch is one undo step. */
+  playAssistantLine(ucis: readonly string[]): void {
+    const pos = this.position();
+    const moves: number[] = [];
+    let existing: GameNode | undefined = this.node;
+    for (const uci of ucis) {
+      const move = pos.parseUci(uci);
+      if (!move || !pos.legalMoves().includes(move)) return;
+      moves.push(move);
+      existing = existing?.children.find(child => child.move === move);
+      pos.makeMove(move);
+    }
+    if (existing) {
+      this.goTo(existing);
+      return;
+    }
+    this.edit(() => {
+      let node = this.node;
+      for (const move of moves) node = this.game.addMove(node, move);
+      this.node = node;
+    });
+  }
+
+  /** Adds a sequence of moves (e.g. an engine line) as a variation. */
   addLine(start: GameNode, moves: number[]): GameNode {
     if (this.blocked()) return start;
     this.snapshot();
@@ -203,6 +237,7 @@ export class GameController {
       pos.makeMove(m);
     }
     this.dirty = true;
+    this.edits++;
     this.emit();
     return n;
   }
@@ -212,6 +247,7 @@ export class GameController {
     this.snapshot();
     fn();
     this.dirty = true;
+    this.edits++;
     this.emit();
   }
 
@@ -219,6 +255,16 @@ export class GameController {
     this.edit(() => {
       const stay = this.game.deleteVariation(node);
       if (!this.game.findNode(this.node.id)) this.node = stay;
+    });
+  }
+
+  /** Deletes a move and everything after it: the board goes to the move before. */
+  deleteMove(node: GameNode = this.node): void {
+    const before = node.parent;
+    if (!before) return;
+    this.edit(() => {
+      before.children = before.children.filter((c) => c !== node);
+      if (!this.game.findNode(this.node.id)) this.node = before;
     });
   }
 
@@ -261,7 +307,7 @@ export class GameController {
     });
   }
 
-  /** Βάζει σύμβολο στη θέση όποιου άλλου της ομάδας του (0 = κανένα της ομάδας). */
+  /** Sets a NAG symbol replacing any other in its group (0 = none from the group). */
   setNag(node: GameNode, nag: number, group: number[] = nagGroup(nag)): void {
     if (node.isRoot) return;
     const next = node.nags.filter((n) => !group.includes(n));
@@ -318,12 +364,12 @@ export class GameController {
   }
 }
 
-/** Επανασχεδίαση React όταν αλλάζει ο ελεγκτής. */
+/** React re-render hook when the controller changes. */
 export function useController(ctrl: GameController): number {
   return useSyncExternalStore(ctrl.subscribe, ctrl.getVersion);
 }
 
-/** Ήχος σε κάθε βήμα μπροστά (κίνηση στη σκακιέρα, απάντηση της μηχανής, →): όχι σε άλματα ή σε φόρτωση παρτίδας. */
+/** Sound on each step forward (board move, engine reply, →): not on jumps or game load. */
 export function useMoveSounds(ctrl: GameController): void {
   useEffect(() => {
     let prev = ctrl.node;
@@ -335,7 +381,7 @@ export function useMoveSounds(ctrl: GameController): void {
   }, [ctrl]);
 }
 
-/** Μητρώο ελεγκτών ανά καρτέλα (επιβιώνουν όταν αλλάζουμε καρτέλα). */
+/** Registry of controllers per tab (persisted across tab switches). */
 const registry = new Map<string, GameController>();
 
 export function controllerFor(tabId: string, init: () => GameController): GameController {

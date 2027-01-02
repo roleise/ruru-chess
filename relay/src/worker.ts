@@ -1,27 +1,27 @@
 /**
- * Ruru — «Παρτίδα με φίλο»: ο μικρός server στο Cloudflare.
+ * Ruru - "Play with a friend": the lightweight server on Cloudflare.
  *
- *  POST /api/new   → νέο δωμάτιο {id, token} (το καλεί το Ruru του οικοδεσπότη)
- *  GET  /ws/<id>   → WebSocket του δωματίου (οικοδεσπότης με το κλειδί του, φίλος, θεατές)
- *  GET  /g/<id>    → η σελίδα του φίλου (στατικά αρχεία από το dist/, βλ. web/)
+ *  POST /api/new   → new room {id, token} (called by the host's Ruru client)
+ *  GET  /ws/<id>   → room WebSocket (host with their key, friend, spectators)
+ *  GET  /g/<id>    → friend's page (static files from dist/, see web/)
  *
- *  Κοινή ανάλυση: POST /api/analysis/new {name, pgn} → {id, token}, WebSocket /wa/<id>, σελίδα /a/<id>.
- *  Φίλοι (social.ts): POST /api/social/register {name}, POST /api/social/recover {key}, WebSocket /social?u=<id>.
- *  Λογαριασμός (κλειδί στο Authorization): POST /api/social/delete?u=, POST /api/social/export?u=
- *  Υπεύθυνος (μόνο αν έχει οριστεί το secret ADMIN_KEY): POST /api/admin {action} (βλ. admin.mjs).
- *  Feedback από την εφαρμογή: POST /api/feedback {kind, text, email?, version, lang} (src/core/feedback.ts).
- *  Αρχεία: POST /api/social/file?u=&to=|team=&name=&games= (μόνο PGN σε απλό κείμενο, έως 1 MB, κλειδί στο Authorization),
- *          GET /api/social/file/<id>?u= (μόνο για τα μέλη της συνομιλίας).
+ *  Shared analysis: POST /api/analysis/new {name, pgn} → {id, token}, WebSocket /wa/<id>, page /a/<id>.
+ *  Friends (social.ts): POST /api/social/register {name}, POST /api/social/recover {key}, WebSocket /social?u=<id>.
+ *  Account (key in Authorization): POST /api/social/delete?u=, POST /api/social/export?u=
+ *  Admin (only if ADMIN_KEY secret is set): POST /api/admin {action} (see admin.mjs).
+ *  In-app feedback: POST /api/feedback {kind, text, email?, version, lang} (src/core/feedback.ts).
+ *  Files: POST /api/social/file?u=&to=|team=&name=&games= (plain-text PGN only, up to 1 MB, key in Authorization),
+ *          GET /api/social/file/<id>?u= (conversation members only).
  *
- * Κάθε δωμάτιο είναι ένα Durable Object: κρατά την κατάσταση, ελέγχει κάθε κίνηση με τους κανόνες του
- * src/core/online.ts και τη στέλνει σε όλους. Τα δωμάτια σβήνουν μόνα τους μία μέρα μετά την τελευταία κίνηση.
+ * Each room is a Durable Object: it holds state, validates every move using the rules in
+ * src/core/online.ts, and broadcasts it to everyone. Rooms expire automatically one day after the last move.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { EMOTE_RATE_MS, isOwlEmote } from '../../src/core/emotes.ts';
 import {
-  applyMove,
-  ONLINE_MAX_CHAT,
   ONLINE_CHAT_KEEP,
+  ONLINE_MAX_CHAT,
+  applyMove,
   checkFlag,
   cleanName,
   colorOf,
@@ -33,10 +33,11 @@ import {
   randomId,
   requestRematch,
   resign,
+  spectatorState,
   type ClientMsg,
   type Color,
-  type Outcome,
   type OnlineChatMsg,
+  type Outcome,
   type RoomState,
   type ServerMsg,
 } from '../../src/core/online.ts';
@@ -62,6 +63,7 @@ import {
   type ChatMsg,
   type EngineInfo,
   type Pid,
+  type Presence,
   type ShareClientMsg,
   type ShareLiveInfo,
   type ShareRules,
@@ -70,8 +72,37 @@ import {
   type VoiceState,
 } from '../../src/core/share.ts';
 import { PGN_MIME, readCapped } from '../../src/core/pgnFile.ts';
+import { answerQuiz, askQuiz, cleanQuestion, noteQuiz, quizView, showQuiz, type Quiz } from '../../src/core/quiz.ts';
+import {
+  RACE_LOG_MAX,
+  RACE_MAX_PLAYERS,
+  RACE_MAX_PUZZLES,
+  RACE_MAX_SPARE,
+  RACE_MIN_PUZZLES,
+  RACE_WAIT_MS,
+  cleanRacePuzzles,
+  createRaceState,
+  finishRace,
+  isRaceLevel,
+  isRaceOwl,
+  joinRace,
+  raceAnswer,
+  raceStateView,
+  recordRaceMiss,
+  recordRaceSolve,
+  resetRaceRound,
+  settleRace,
+  startRace,
+  type RaceAnswer,
+  type RaceClientMsg,
+  type RaceLevel,
+  type RacePuzzle,
+  type RaceRoomState,
+  type RaceServerMsg,
+} from '../../src/core/race.ts';
 import { FILE_DAYS, FILE_MAX, FILE_RE, TEAM_RE, cleanFileName, hashKey, parseNameTag, parseRecovery, USER_RE } from '../../src/core/social.ts';
 import { Conversation, Directory, Team, UserHub, type SocialEnv } from './social.ts';
+import { Flood } from './flood.ts';
 import { FEEDBACK_MAX, cleanFeedback } from '../../src/core/feedback.ts';
 
 export { Conversation, Directory, Team, UserHub };
@@ -79,12 +110,15 @@ export { Conversation, Directory, Team, UserHub };
 interface Env extends SocialEnv {
   ROOMS: DurableObjectNamespace<GameRoom>;
   ANALYSIS: DurableObjectNamespace<AnalysisRoom>;
+  RACE: DurableObjectNamespace<RaceRoom>;
   ASSETS: Fetcher;
   ROOMS_LIMIT: RateLimit;
   SOCIAL_LIMIT: RateLimit;
-  /** secret του υπευθύνου (npx wrangler secret put ADMIN_KEY) */
+  VOICE_LIMIT: RateLimit;
+  JOIN_LIMIT: RateLimit;
+  /** Admin secret (npx wrangler secret put ADMIN_KEY) */
   ADMIN_KEY?: string;
-  /** Cloudflare Realtime TURN (προαιρετικά secrets: wrangler secret put TURN_KEY_ID / TURN_API_TOKEN) */
+  /** Cloudflare Realtime TURN (optional secrets: wrangler secret put TURN_KEY_ID / TURN_API_TOKEN) */
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
 }
@@ -113,7 +147,7 @@ function json(body: unknown, status = 200): Response {
 export interface CreateRequest {
   name?: unknown;
   color?: unknown;
-  /** δευτερόλεπτα */
+  /** seconds */
   tc?: { base?: unknown; inc?: unknown } | null;
 }
 
@@ -135,14 +169,19 @@ export default {
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
+    // voice (/ice) has its own counter: a class joining voice together must not use up the new rooms
     const limiter =
-      url.pathname === '/api/new' || url.pathname === '/api/analysis/new' || url.pathname === '/api/feedback' || /^\/api\/analysis\/[^/]+\/ice$/.test(url.pathname)
+      url.pathname === '/api/new' || url.pathname === '/api/analysis/new' || url.pathname === '/api/race/new' || url.pathname === '/api/feedback'
         ? env.ROOMS_LIMIT
-        : url.pathname === '/social' || url.pathname === '/api/admin' || url.pathname.startsWith('/api/social/')
-          ? env.SOCIAL_LIMIT
-          : null;
-    // το GET στα endpoints δωματίων παίρνει σκέτο 405 και δεν μετρά
-    if (limiter && (req.method === 'POST' || limiter === env.SOCIAL_LIMIT)) {
+        : /^\/api\/analysis\/[^/]+\/ice$/.test(url.pathname)
+          ? env.VOICE_LIMIT
+          : url.pathname === '/social' || url.pathname === '/api/admin' || url.pathname.startsWith('/api/social/')
+            ? env.SOCIAL_LIMIT
+            : /^\/w[sar]\//.test(url.pathname)
+              ? env.JOIN_LIMIT
+              : null;
+    // GET on room endpoints returns a plain 405 and is not counted
+    if (limiter && (req.method === 'POST' || limiter === env.SOCIAL_LIMIT || limiter === env.JOIN_LIMIT)) {
       const { success } = await limiter.limit({ key: req.headers.get('CF-Connecting-IP') ?? 'local' });
       if (!success) return json({ error: 'rate' }, 429);
     }
@@ -166,7 +205,7 @@ export default {
       if (text.length > SHARE_MAX_PGN + 2000) return json({ error: 'too large' }, 413);
       let body: { name?: unknown; pgn?: unknown; rules?: unknown } = {};
       try {
-        body = JSON.parse(text) as typeof body;
+        body = (JSON.parse(text) ?? {}) as typeof body;
       } catch {
         return json({ error: 'bad request' }, 400);
       }
@@ -174,6 +213,28 @@ export default {
       for (let i = 0; i < 3; i++) {
         const id = randomId(8);
         const token = await env.ANALYSIS.get(env.ANALYSIS.idFromName(id)).create(id, cleanName(body.name, 'Host'), pgn, body.rules === true);
+        if (token) return json({ id, token });
+      }
+      return json({ error: 'busy' }, 503);
+    }
+
+    if (url.pathname === '/api/race/new') {
+      if (req.method !== 'POST') return json({ error: 'method' }, 405);
+      const text = await req.text();
+      if (text.length > RACE_MAX_MSG) return json({ error: 'too large' }, 413);
+      let body: { name?: unknown; level?: unknown; puzzles?: unknown; spare?: unknown } = {};
+      try {
+        body = (JSON.parse(text) ?? {}) as typeof body;
+      } catch {
+        return json({ error: 'bad request' }, 400);
+      }
+      const level = isRaceLevel(body.level) ? body.level : null;
+      const puzzles = cleanRacePuzzles(body.puzzles, RACE_MIN_PUZZLES, RACE_MAX_PUZZLES);
+      const spare = cleanRacePuzzles(body.spare, 1, RACE_MAX_SPARE);
+      if (!level || !puzzles || !spare) return json({ error: 'bad request' }, 400);
+      for (let i = 0; i < 3; i++) {
+        const id = randomId(8);
+        const token = await env.RACE.get(env.RACE.idFromName(id)).create(id, cleanName(body.name, 'Host'), level, puzzles, spare);
         if (token) return json({ id, token });
       }
       return json({ error: 'busy' }, 503);
@@ -191,7 +252,7 @@ export default {
       if (text.length > 1000) return json({ error: 'bad request' }, 400);
       let body: { name?: unknown; key?: unknown; accept?: unknown } = {};
       try {
-        body = JSON.parse(text) as typeof body;
+        body = (JSON.parse(text) ?? {}) as typeof body;
       } catch {
         return json({ error: 'bad request' }, 400);
       }
@@ -218,7 +279,7 @@ export default {
 
     if (url.pathname === '/api/admin') return admin(req, env);
 
-    // feedback από την εφαρμογή (κουμπί πάνω δεξιά): το διαβάζει ο υπεύθυνος (admin.mjs feedback)
+    // in-app feedback (top-right button): read by admin (admin.mjs feedback)
     if (url.pathname === '/api/feedback') {
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
       const text = await req.text();
@@ -253,6 +314,13 @@ export default {
       return env.ANALYSIS.get(env.ANALYSIS.idFromName(wa[1])).fetch(req);
     }
 
+    const wr = /^\/wr\/([^/]+)$/.exec(url.pathname);
+    if (wr) {
+      if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
+      if (!ROOM_RE.test(wr[1])) return new Response('Not found', { status: 404 });
+      return env.RACE.get(env.RACE.idFromName(wr[1])).fetch(req);
+    }
+
     const ws = /^\/ws\/([^/]+)$/.exec(url.pathname);
     if (ws) {
       if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
@@ -260,14 +328,14 @@ export default {
       return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(req);
     }
 
-    // η σελίδα του φίλου (το wrangler.jsonc στέλνει ό,τι άλλο κατευθείαν στα στατικά αρχεία)
+    // friend's page (wrangler.jsonc routes everything else directly to static assets)
     return env.ASSETS.fetch(req);
   },
 } satisfies ExportedHandler<Env>;
 
 // ---------------------------------------------------------------------------
-// Φωνή & κάμερα: Cloudflare Realtime TURN credentials (μόνο για συμμετέχοντες ενεργού δωματίου).
-// Αν δεν έχουν οριστεί τα secrets TURN_KEY_ID / TURN_API_TOKEN, επιστρέφει μόνο τον STUN της Cloudflare.
+// Voice & video: Cloudflare Realtime TURN credentials (active room participants only).
+// If TURN_KEY_ID / TURN_API_TOKEN secrets are not set, returns only Cloudflare's STUN server.
 
 const STUN_ONLY: Array<{ urls: string[] }> = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
 
@@ -278,7 +346,7 @@ function cleanIceServers(raw: unknown): Array<{ urls: string[]; username?: strin
     if (!item || typeof item !== 'object') continue;
     const o = item as { urls?: unknown; username?: unknown; credential?: unknown };
     const urls = (Array.isArray(o.urls) ? o.urls : typeof o.urls === 'string' ? [o.urls] : []).filter(
-      // οι browsers μπλοκάρουν τη θύρα 53 (DNS) και καθυστερούν το ICE
+      // browsers block port 53 (DNS) and delay ICE
       (u): u is string => typeof u === 'string' && !/:53(?:[/?]|$)/.test(u),
     );
     if (!urls.length) continue;
@@ -318,7 +386,7 @@ async function analysisIce(req: Request, env: Env, id: string): Promise<Response
 }
 
 // ---------------------------------------------------------------------------
-// Φίλοι: αρχεία (μόνο PGN σε απλό κείμενο, έως 1 MB) στο Workers KV, που τα σβήνει μόνο του σε 7 μέρες
+// Friends: files (plain-text PGN only, up to 1 MB) in Workers KV, auto-deleted after 7 days
 
 const bearer = (req: Request) => /^Bearer\s+(\S+)$/.exec(req.headers.get('Authorization') ?? '')?.[1] ?? '';
 
@@ -326,7 +394,7 @@ async function uploadFile(req: Request, url: URL, env: Env): Promise<Response> {
   const u = url.searchParams.get('u') ?? '';
   const to = url.searchParams.get('to') ?? '';
   const team = url.searchParams.get('team') ?? '';
-  // το όνομα τελειώνει πάντα σε .pgn, ό,τι κι αν δήλωσε ο αποστολέας
+  // filename always ends in .pgn, regardless of what the sender provided
   const name = cleanFileName(url.searchParams.get('name')?.replace(/\.pgn$/i, ''));
   if (!USER_RE.test(u) || !name || (team ? !TEAM_RE.test(team) : !USER_RE.test(to))) return json({ error: 'bad' }, 400);
   if (Number(req.headers.get('Content-Length') ?? 0) > FILE_MAX) return json({ error: 'large' }, 413);
@@ -336,10 +404,10 @@ async function uploadFile(req: Request, url: URL, env: Env): Promise<Response> {
   if ('error' in ok) return json({ error: ok.error }, ok.error === 'auth' ? 401 : ok.error === 'rate' ? 429 : 403);
   const type = (req.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
   if (type !== PGN_MIME || req.headers.has('Content-Encoding')) return json({ error: 'notpgn' }, 415);
-  // το Content-Length μπορεί να λείπει ή να λέει ψέματα: μετρά ό,τι φτάνει
+  // Content-Length may be missing or inaccurate: count actual received bytes
   const data = await readCapped(req.body, FILE_MAX);
   if (!data) return json({ error: 'large' }, 413);
-  // ο έλεγχος περιεχομένου στο Durable Object: ο Worker του δωρεάν πλάνου έχει μόνο 10 ms CPU
+  // content validation runs in the Durable Object: free-plan Workers only have 10 ms CPU
   const pgn = await hub.fileInspect(data);
   if ('error' in pgn) return json({ error: pgn.error }, pgn.error === 'large' ? 413 : 400);
   const exp = Date.now() + FILE_DAYS * DAY;
@@ -357,7 +425,7 @@ async function downloadFile(req: Request, url: URL, env: Env, id: string): Promi
   if (!(await env.USERS.get(env.USERS.idFromName(u)).verifyKey(bearer(req)))) return json({ error: 'auth' }, 401);
   const got = await env.FILES.getWithMetadata<{ conv: string; from: string; pgn?: boolean; exp?: number }>(id, 'stream');
   if (!got.value || !got.metadata) return json({ error: 'gone' }, 404);
-  // μόνο όσοι είναι στη συνομιλία: οι δύο φίλοι, ή τα μέλη της ομάδας
+  // conversation members only: the two friends, or the team members
   const conv = got.metadata.conv;
   let allowed = false;
   if (conv.startsWith('dm:')) allowed = conv.split(':').slice(1).includes(u);
@@ -366,7 +434,7 @@ async function downloadFile(req: Request, url: URL, env: Env, id: string): Promi
     await got.value.cancel();
     return json({ error: 'forbidden' }, 403);
   }
-  // ληγμένο, ή από την παλιά έκδοση (gzip χωρίς έλεγχο περιεχομένου): δεν δίνεται και σβήνεται
+  // expired, or from an older version (gzip without content validation): refuse and delete
   if (got.metadata.pgn !== true || !(Number(got.metadata.exp) > Date.now())) {
     await got.value.cancel();
     await env.FILES.delete(id);
@@ -384,14 +452,14 @@ async function downloadFile(req: Request, url: URL, env: Env, id: string): Promi
 }
 
 // ---------------------------------------------------------------------------
-// Υπεύθυνος: αναφορές, αφαίρεση περιεχομένου, διαγραφή λογαριασμού με αίτημα (relay/admin.mjs)
+// Admin: reports, content removal, account deletion on request (relay/admin.mjs)
 
 async function admin(req: Request, env: Env): Promise<Response> {
   const secret = env.ADMIN_KEY ?? '';
-  // χωρίς secret δεν υπάρχει καν
+  // disabled altogether if no secret is set
   if (secret.length < 32) return json({ error: 'notfound' }, 404);
   if (req.method !== 'POST') return json({ error: 'method' }, 405);
-  // σύγκριση hash, ώστε ο χρόνος να μη δείχνει πόσο σωστό ήταν το κλειδί
+  // compare hashes so timing does not leak how close the key was
   if ((await hashKey(bearer(req))) !== (await hashKey(secret))) return json({ error: 'auth' }, 401);
   const body = (await req.json().catch(() => null)) as { action?: unknown; id?: unknown } | null;
   const id = typeof body?.id === 'string' ? body.id : '';
@@ -440,10 +508,11 @@ export class GameRoom extends DurableObject<Env> {
   private room: RoomState | null = null;
   private tokens: Tokens | null = null;
   private emoteAt = new Map<string, number>();
+  private flood = new Flood(120, 10);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // το ping του browser απαντιέται χωρίς να «ξυπνήσει» το δωμάτιο
+    // respond to browser ping without waking the room
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     void ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get<RoomState>('room')) ?? null;
@@ -451,7 +520,7 @@ export class GameRoom extends DurableObject<Env> {
     });
   }
 
-  /** Νέο δωμάτιο· null αν το αναγνωριστικό υπάρχει ήδη. */
+  /** Create a new room; null if the ID already exists. */
   async create(id: string, name: string, color: Color, tc: RoomState['tc']): Promise<string | null> {
     if (this.room) return null;
     this.room = newRoom({ id, hostName: name, hostColor: color, tc }, Date.now());
@@ -465,7 +534,7 @@ export class GameRoom extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(Date.now() + DAY);
   }
 
-  /** Καθάρισμα: μία μέρα χωρίς κίνηση και κανείς συνδεδεμένος → το δωμάτιο σβήνει. */
+  /** Cleanup: one day with no moves and no one connected → delete the room. */
   async alarm(): Promise<void> {
     if (this.sockets().length) {
       await this.ctx.storage.setAlarm(Date.now() + DAY);
@@ -480,29 +549,46 @@ export class GameRoom extends DurableObject<Env> {
     return this.ctx.getWebSockets(tag).filter((w) => w.readyState === WebSocket.OPEN);
   }
 
-  private broadcast(): void {
-    if (!this.room) return;
-    const msg: ServerMsg = {
-      t: 'state',
-      state: this.room,
-      online: { host: this.sockets('host').length > 0, guest: this.sockets('guest').length > 0 },
-      now: Date.now(),
-    };
+  private broadcastMsg(msg: ServerMsg): void {
     const text = JSON.stringify(msg);
     for (const w of this.sockets()) {
       try {
         w.send(text);
       } catch {
-        // κλείνει ήδη
+        // already closing
       }
     }
+  }
+
+  private broadcast(): void {
+    if (!this.room) return;
+    const hosts = this.sockets('host');
+    const guests = this.sockets('guest');
+    const players = [...hosts, ...guests];
+    const viewers = this.sockets('spectator');
+    const online = { host: hosts.length > 0, guest: guests.length > 0 };
+    const now = Date.now();
+    // the chat stays between the two players: spectators get the game without it (PRIVACY.md)
+    const send = (list: WebSocket[], state: RoomState) => {
+      if (!list.length) return;
+      const text = JSON.stringify({ t: 'state', state, online, now } satisfies ServerMsg);
+      for (const w of list) {
+        try {
+          w.send(text);
+        } catch {
+          // already closing
+        }
+      }
+    };
+    send(players, this.room);
+    send(viewers, spectatorState(this.room));
   }
 
   private sendTo(ws: WebSocket, msg: ServerMsg): void {
     try {
       ws.send(JSON.stringify(msg));
     } catch {
-      // κλείνει ήδη
+      // already closing
     }
   }
 
@@ -521,10 +607,10 @@ export class GameRoom extends DurableObject<Env> {
     if (token && token === this.tokens.host) role = 'host';
     else if (token && token === this.tokens.guest) role = 'guest';
     else if (!this.tokens.guest) {
-      // ο πρώτος που ανοίγει το link χωρίς κλειδί είναι ο φίλος
+      // the first person opening the link without a key is the friend
       role = 'guest';
-      // ο καλεσμένος μπορεί να φέρει δικό του κλειδί (Ruru με πρόσκληση): έτσι και μια δεύτερη σύνδεση
-      // πριν φτάσει το welcome είναι ο ίδιος άνθρωπος, όχι θεατής ή νέος καλεσμένος
+      // guest may bring their own key (Ruru invite): so even a second connection
+      // before welcome arrives is the same person, not a spectator or new guest
       fresh = TOKEN_RE.test(token) ? token : randomId(24);
       this.tokens = { ...this.tokens, guest: fresh };
       this.room = { ...this.room, guestJoined: true, names: { ...this.room.names, guest: cleanName(url.searchParams.get('name'), 'Guest') } };
@@ -538,7 +624,7 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    if (typeof data !== 'string' || data.length > MAX_MSG || !this.room) return;
+    if (!this.flood.ok(ws) || typeof data !== 'string' || data.length > MAX_MSG || !this.room) return;
     let m: ClientMsg;
     try {
       m = JSON.parse(data) as ClientMsg;
@@ -581,15 +667,16 @@ export class GameRoom extends DurableObject<Env> {
         break;
       }
       case 'share': {
-        if (typeof m.analysisId !== 'string' || !ROOM_RE.test(m.analysisId) || !room.result) return;
+        if (typeof m.analysisId !== 'string' || !ROOM_RE.test(m.analysisId)) return;
         out = { ok: true, state: { ...room, analysisId: m.analysisId } };
         break;
       }
       case 'emote': {
-        if (!isOwlEmote(m.id) || now - (this.emoteAt.get(role) ?? 0) < EMOTE_RATE_MS) return;
+        if (!isOwlEmote(m.id)) return;
+        const last = this.emoteAt.get(role) ?? 0;
+        if (now - last < EMOTE_RATE_MS) return;
         this.emoteAt.set(role, now);
-        const event: ServerMsg = { t: 'emote', by: role, name: room.names[role] || (role === 'host' ? 'Host' : 'Guest'), id: m.id, at: now };
-        for (const socket of this.sockets()) this.sendTo(socket, event);
+        this.broadcastMsg({ t: 'emote', by: role, name: room.names[role] || (role === 'host' ? 'Host' : 'Guest'), id: m.id, at: now });
         return;
       }
       case 'flag': {
@@ -608,7 +695,7 @@ export class GameRoom extends DurableObject<Env> {
     }
     if (!out.ok) {
       this.sendTo(ws, { t: 'error', msg: out.error });
-      // ο browser είχε παλιά εικόνα (π.χ. ρολόι): ξαναστέλνουμε την κατάσταση
+      // browser had stale state (e.g. clock): resend full state
       this.broadcast();
       return;
     }
@@ -621,7 +708,7 @@ export class GameRoom extends DurableObject<Env> {
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
     } catch {
-      // ήδη κλειστό
+      // already closed
     }
     this.broadcast();
   }
@@ -632,23 +719,23 @@ export class GameRoom extends DurableObject<Env> {
 }
 
 // ---------------------------------------------------------------------------
-// Κοινή ανάλυση: ένα δωμάτιο ανά ανάλυση. Κρατά το τελευταίο PGN και το chat· η θέση όπου βρίσκεται ο καθένας
-// (για το «ίδια θέση») μένει στο WebSocket του, και η μηχανή του οικοδεσπότη μόνο στη μνήμη.
+// Shared analysis: one room per analysis. Holds latest PGN and chat; each participant's position
+// (for "same position") lives on their WebSocket, and the host's engine only in memory.
 
 interface ShareMeta {
   id: string;
   seq: number;
   names: Record<Pid, string>;
-  /** κλειδί → συμμετέχων */
+  /** key → participant */
   tokens: Record<string, Pid>;
   guests: number;
-  /** μόνο σε δωμάτια από KnightBase ≥ 2.4.0 (αλλιώς αλλάζουν όλοι) */
+  /** only in rooms from KnightBase ≥ 2.4.0 (otherwise everyone can edit) */
   rules?: ShareRules;
-  /** τρέχων οικοδεσπότης (προεπιλογή `'h'`) */
+  /** current host (default `'h'`) */
   host?: Pid;
-  /** σειρά εισόδου συμμετεχόντων (για αυτόματη μεταφορά host στον παλαιότερο) */
+  /** participant join order (for automatic host transfer to the longest-present) */
   order?: Pid[];
-  /** κλειδιά όσων έβγαλε ο οικοδεσπότης */
+  /** keys of participants kicked by the host */
   kicked?: string[];
 }
 interface ShareAttach {
@@ -656,32 +743,42 @@ interface ShareAttach {
   role: 'host' | 'guest';
   cursor?: string[];
   voice?: VoiceState;
+  /** timestamp when this participant raised their hand (FIFO queue, hibernation-safe) */
   hand?: number;
 }
 
 const UCI_RE = /^(?:[a-h][1-8][a-h][1-8][qrbn]?|0000)$/;
-/** η θέση του καθενός μένει στο WebSocket του (έως 2 KB) */
+/** each participant's position stays on their WebSocket (up to 2 KB) */
 const CURSOR_KEEP = 200;
+
+/** Instead of a hidden name (our page writes it in its own language). */
+const noName = (pid: Pid) => `Guest ${pid.slice(1)}`.trim();
+
+/** Messages that are only passed on to the others. The rest are also written to the storage, which costs more. */
+const PASSED_ON = new Set<string>(['cursor', 'rtc', 'engine', 'live', 'videoSync', 'voice', 'hand', 'emote'] satisfies ShareClientMsg['t'][]);
 
 export class AnalysisRoom extends DurableObject<Env> {
   private meta: ShareMeta | null = null;
   private pgn = '';
   private chat: ChatMsg[] = [];
-  private emoteAt = new Map<Pid, number>();
   private engine: EngineInfo | null = null;
   private live: ShareLiveInfo | null = null;
   private liveAt = 0;
   private video: string | null = null;
   private videoSync: VideoSyncState | null = null;
+  private quiz: Quiz | null = null;
+  private emoteAt = new Map<Pid, number>();
+  private flood = new Flood(1200, 60);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     void ctx.blockConcurrencyWhile(async () => {
-      const got = await ctx.storage.get<unknown>(['meta', 'pgn', 'chat']);
+      const got = await ctx.storage.get<unknown>(['meta', 'pgn', 'chat', 'quiz']);
       this.meta = (got.get('meta') as ShareMeta | undefined) ?? null;
       this.pgn = (got.get('pgn') as string | undefined) ?? '';
       this.chat = (got.get('chat') as ChatMsg[] | undefined) ?? [];
+      this.quiz = (got.get('quiz') as Quiz | null | undefined) ?? null;
     });
   }
 
@@ -696,16 +793,17 @@ export class AnalysisRoom extends DurableObject<Env> {
     return token;
   }
 
-  /** Ανήκει αυτό το κλειδί σε ενεργό συμμετέχοντα του δωματίου; (για έκδοση TURN credentials). */
+  /** Does this key belong to an active room participant? (for issuing TURN credentials). */
   async hasToken(token: string): Promise<boolean> {
     return Boolean(this.meta && token && this.meta.tokens[token]);
   }
 
-  private async save(parts: { meta?: boolean; pgn?: boolean; chat?: boolean }): Promise<void> {
+  private async save(parts: { meta?: boolean; pgn?: boolean; chat?: boolean; quiz?: boolean }): Promise<void> {
     const out: Record<string, unknown> = {};
     if (parts.meta) out.meta = this.meta;
     if (parts.pgn) out.pgn = this.pgn;
     if (parts.chat) out.chat = this.chat;
+    if (parts.quiz) out.quiz = this.quiz;
     await this.ctx.storage.put(out);
     await this.ctx.storage.setAlarm(Date.now() + DAY);
   }
@@ -720,13 +818,14 @@ export class AnalysisRoom extends DurableObject<Env> {
     this.pgn = '';
     this.chat = [];
     this.engine = null;
+    this.quiz = null;
   }
 
   private open(): WebSocket[] {
     return this.ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN);
   }
 
-  /** Υπόλοιπος χρόνος τώρα (με το ρολόι του relay, ανεξάρτητα από τυχόν απόκλιση ώρας host/guest). */
+  /** Remaining time right now (using the relay's clock, independent of host/guest clock skew). */
   private currentLive(): ShareLiveInfo | null {
     const l = this.live;
     if (!l) return null;
@@ -736,7 +835,7 @@ export class AnalysisRoom extends DurableObject<Env> {
     return { ...l, [l.turn]: v === null ? null : Math.max(0, v - elapsed), at: Date.now() };
   }
 
-  /** Τρέχουσα θέση συγχρονισμού βίντεο YouTube (χωρίς απόκλιση ώρας host/guest). */
+  /** Current YouTube video sync position (without host/guest clock skew). */
   private currentVideoSync(): VideoSyncState | null {
     const s = this.videoSync;
     if (!s || s.id !== this.video) return null;
@@ -747,8 +846,8 @@ export class AnalysisRoom extends DurableObject<Env> {
     return this.meta?.host ?? 'h';
   }
 
-  private presence(except?: WebSocket) {
-    const online = [
+  private online(except?: WebSocket): Pid[] {
+    return [
       ...new Set(
         this.open()
           .filter((w) => w !== except)
@@ -756,10 +855,21 @@ export class AnalysisRoom extends DurableObject<Env> {
           .filter((p): p is Pid => Boolean(p)),
       ),
     ];
-    return { online, names: this.meta?.names ?? {} };
   }
 
-  /** Η φωνή του καθενός (από το WebSocket του που είναι μέσα στη φωνή). */
+  /** While the host hides the names, a guest gets only the host's and their own. */
+  private maySee(viewer: Pid, who: Pid): boolean {
+    const host = this.hostPid();
+    return !this.meta?.rules?.hideNames || viewer === host || who === host || who === viewer;
+  }
+  private presence(viewer: Pid, online = this.online()): Presence {
+    return { online, names: Object.fromEntries(Object.entries(this.meta?.names ?? {}).map(([p, name]) => [p, this.maySee(viewer, p) ? name : noName(p)])) };
+  }
+  private chatFor(viewer: Pid, m: ChatMsg): ChatMsg {
+    return this.maySee(viewer, m.by) ? m : { ...m, name: noName(m.by) };
+  }
+
+  /** Each participant's voice state (from their WebSocket currently in voice). */
   private voices(except?: WebSocket): Record<Pid, VoiceState> {
     const out: Record<Pid, VoiceState> = {};
     for (const w of this.open()) {
@@ -770,7 +880,7 @@ export class AnalysisRoom extends DurableObject<Env> {
     return out;
   }
 
-  /** Σειρά συμμετεχόντων με σηκωμένο χέρι. */
+  /** Participants with a raised hand, ordered FIFO by earliest raise timestamp. */
   private hands(except?: WebSocket): Pid[] {
     const earliest = new Map<Pid, number>();
     for (const w of this.open()) {
@@ -780,14 +890,16 @@ export class AnalysisRoom extends DurableObject<Env> {
       const prev = earliest.get(a.pid);
       if (prev === undefined || a.hand < prev) earliest.set(a.pid, a.hand);
     }
-    return [...earliest.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], undefined, { numeric: true })).map(([pid]) => pid);
+    return [...earliest.entries()]
+      .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], undefined, { numeric: true }))
+      .map(([p]) => p);
   }
 
   private socketsOf(pid: Pid, except?: WebSocket): WebSocket[] {
     return this.open().filter((w) => w !== except && (w.deserializeAttachment() as ShareAttach | null)?.pid === pid);
   }
 
-  /** Ενημερώνει τον ρόλο σε όλα τα ανοιχτά WebSockets μετά από αλλαγή οικοδεσπότη. */
+  /** Updates the role on all open WebSockets after a host change. */
   private syncRoles(): void {
     const host = this.hostPid();
     for (const w of this.open()) {
@@ -798,7 +910,7 @@ export class AnalysisRoom extends DurableObject<Env> {
     }
   }
 
-  /** Μεταφορά ρόλου οικοδεσπότη στον `next` (χειροκίνητα ή αυτόματα κατά την αποχώρηση). */
+  /** Transfer host role to `next` (manually or automatically on leave). */
   private async transferHost(next: Pid, keepOldAsEditor: boolean, except?: WebSocket): Promise<void> {
     const meta = this.meta;
     if (!meta) return;
@@ -817,11 +929,13 @@ export class AnalysisRoom extends DurableObject<Env> {
     }
     await this.save({ meta: true });
     this.syncRoles();
+    // (first the names: everyone may see the new host's, and the new host sees them all)
+    if (meta.rules?.hideNames) this.tellPresence(except, except);
     this.broadcast({ t: 'host', pid: next }, except);
     if (meta.rules) this.broadcast({ t: 'rules', rules: meta.rules }, except);
   }
 
-  /** Τερματισμός της κοινής ανάλυσης για όλους: σβήνει το δωμάτιο και κλείνει όλα τα sockets. */
+  /** End shared analysis for everyone: deletes the room and closes all sockets. */
   private async endRoom(): Promise<void> {
     const sockets = this.open();
     this.meta = null;
@@ -832,17 +946,18 @@ export class AnalysisRoom extends DurableObject<Env> {
     this.liveAt = 0;
     this.video = null;
     this.videoSync = null;
+    this.quiz = null;
     await this.ctx.storage.deleteAll();
     for (const w of sockets) {
       try {
         w.close(SHARE_ENDED, 'ended');
       } catch {
-        // ήδη κλειστό
+        // already closed
       }
     }
   }
 
-  /** Κλείνει το μικρόφωνο ή την κάμερα κάποιου (σίγαση ή άδεια που πάρθηκε πίσω), και το λέει σε όλους. */
+  /** Turns off someone's mic or camera (mute or revoked permission) and notifies everyone. */
   private forceOff(pid: Pid, what: 'mic' | 'cam'): void {
     for (const w of this.socketsOf(pid)) {
       const a = w.deserializeAttachment() as ShareAttach;
@@ -857,7 +972,7 @@ export class AnalysisRoom extends DurableObject<Env> {
     try {
       ws.send(JSON.stringify(msg));
     } catch {
-      // κλείνει ήδη
+      // already closing
     }
   }
 
@@ -868,8 +983,32 @@ export class AnalysisRoom extends DurableObject<Env> {
       try {
         w.send(text);
       } catch {
-        // κλείνει ήδη
+        // already closing
       }
+    }
+  }
+
+  /** For what carries names: each one gets it as they may see it. */
+  private tell(make: (viewer: Pid) => ShareServerMsg, except?: WebSocket): void {
+    if (!this.meta?.rules?.hideNames) return this.broadcast(make(this.hostPid()), except);
+    for (const w of this.open()) {
+      const a = w.deserializeAttachment() as ShareAttach | null;
+      if (a && w !== except) this.send(w, make(a.pid));
+    }
+  }
+  private tellPresence(except?: WebSocket, gone?: WebSocket): void {
+    const online = this.online(gone);
+    this.tell((p) => ({ t: 'presence', presence: this.presence(p, online) }), except);
+  }
+
+  /** Everyone gets the question as they may see it. `only`: nothing changed for the others. */
+  private async setQuiz(quiz: Quiz | null, only?: Pid[]): Promise<void> {
+    this.quiz = quiz;
+    await this.save({ quiz: true });
+    const now = Date.now();
+    for (const w of this.open()) {
+      const a = w.deserializeAttachment() as ShareAttach | null;
+      if (a && (!only || only.includes(a.pid))) this.send(w, { t: 'quiz', quiz: quiz && quizView(quiz, a.pid, this.hostPid(), now) });
     }
   }
 
@@ -904,8 +1043,8 @@ export class AnalysisRoom extends DurableObject<Env> {
       }
       meta.guests++;
       pid = `g${meta.guests}`;
-      // ο καλεσμένος μπορεί να φέρει δικό του κλειδί (Ruru με πρόσκληση): έτσι και μια δεύτερη σύνδεση
-      // πριν φτάσει το welcome είναι ο ίδιος άνθρωπος, όχι θεατής ή νέος καλεσμένος
+      // guest may bring their own key (Ruru invite): so even a second connection
+      // before welcome arrives is the same person, not a spectator or new guest
       fresh = TOKEN_RE.test(token) ? token : randomId(24);
       meta.tokens[fresh] = pid;
       meta.names[pid] = cleanName(url.searchParams.get('name'), 'Guest');
@@ -922,20 +1061,20 @@ export class AnalysisRoom extends DurableObject<Env> {
     const cursors: Record<Pid, string[]> = {};
     for (const w of this.open()) {
       const a = w.deserializeAttachment() as ShareAttach | null;
-      // όποιος μόνο βλέπει δεν τραβά τους άλλους στη θέση του
+      // view-only participants cannot pull others to their position
       if (a?.cursor && canEdit(meta.rules, a.pid, host)) cursors[a.pid] = a.cursor;
     }
-    this.send(server, { t: 'welcome', pid, role, v: 3, ...(fresh ? { token: fresh } : {}) });
+    this.send(server, { t: 'welcome', pid, role, v: 5, ...(fresh ? { token: fresh } : {}) });
     const liveInit = this.currentLive();
     const syncInit = this.currentVideoSync();
-    this.send(server, { t: 'init', pgn: this.pgn, seq: meta.seq, chat: this.chat, presence: this.presence(), cursors, engine: this.engine, voice: this.voices(), hands: this.hands(), emotes: true, host, ...(liveInit ? { live: liveInit } : {}), ...(this.video ? { video: this.video } : {}), ...(syncInit ? { videoSync: syncInit } : {}), ...(meta.rules ? { rules: meta.rules } : {}) });
-    this.broadcast({ t: 'presence', presence: this.presence() }, server);
+    this.send(server, { t: 'init', pgn: this.pgn, seq: meta.seq, chat: this.chat.map((m) => this.chatFor(pid, m)), presence: this.presence(pid), cursors, engine: this.engine, voice: this.voices(), hands: this.hands(), host, ...(liveInit ? { live: liveInit } : {}), ...(this.video ? { video: this.video } : {}), ...(syncInit ? { videoSync: syncInit } : {}), ...(meta.rules ? { rules: meta.rules } : {}), ...(this.quiz ? { quiz: quizView(this.quiz, pid, host, Date.now()) } : {}) });
+    this.tellPresence(server);
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const meta = this.meta;
-    if (typeof data !== 'string' || data.length > SHARE_MAX_PGN + 1000 || !meta) return;
+    if (!this.flood.ok(ws) || typeof data !== 'string' || data.length > SHARE_MAX_PGN + 1000 || !meta) return;
     let m: ShareClientMsg;
     try {
       m = JSON.parse(data) as ShareClientMsg;
@@ -944,13 +1083,14 @@ export class AnalysisRoom extends DurableObject<Env> {
     }
     const at = ws.deserializeAttachment() as ShareAttach | null;
     if (!at || typeof m !== 'object' || !m) return;
+    if (!PASSED_ON.has(m.t) && !this.flood.ok(ws, 3)) return;
     const host = this.hostPid();
     const isHost = at.pid === host;
     switch (m.t) {
       case 'pgn': {
         if (typeof m.pgn !== 'string' || m.pgn.length > SHARE_MAX_PGN || m.pgn === this.pgn) return;
         if (!canEdit(meta.rules, at.pid, host)) {
-          // χωρίς άδεια: η αλλαγή δεν περνά, και ο ίδιος γυρίζει στην ανάλυση όπως είναι
+          // without permission: reject the edit and revert the sender to the current analysis state
           this.send(ws, { t: 'pgn', pgn: this.pgn, seq: meta.seq, by: host });
           return;
         }
@@ -973,15 +1113,17 @@ export class AnalysisRoom extends DurableObject<Env> {
         const msg: ChatMsg = { by: at.pid, name: meta.names[at.pid] ?? at.pid, text, at: Date.now() };
         this.chat = [...this.chat, msg].slice(-SHARE_CHAT_KEEP);
         await this.save({ chat: true });
-        this.broadcast({ t: 'chat', msg });
+        this.tell((p) => ({ t: 'chat', msg: this.chatFor(p, msg) }));
         return;
       }
       case 'emote': {
         if (!isOwlEmote(m.id)) return;
         const now = Date.now();
-        if (now - (this.emoteAt.get(at.pid) ?? 0) < EMOTE_RATE_MS) return;
+        const last = this.emoteAt.get(at.pid) ?? 0;
+        if (now - last < EMOTE_RATE_MS) return;
         this.emoteAt.set(at.pid, now);
-        this.broadcast({ t: 'emote', by: at.pid, name: meta.names[at.pid] ?? at.pid, id: m.id, at: now });
+        const { id } = m;
+        this.tell((p) => ({ t: 'emote', by: at.pid, name: this.maySee(p, at.pid) ? (meta.names[at.pid] ?? at.pid) : '', id, at: now }));
         return;
       }
       case 'hand': {
@@ -1011,7 +1153,8 @@ export class AnalysisRoom extends DurableObject<Env> {
         return;
       }
       case 'engine': {
-        if (!isHost) return;
+        // (while a question waits for its answer, the host's engine would give it away)
+        if (!isHost || this.quiz?.phase === 'open' || this.quiz?.phase === 'closed') return;
         const info = m.info;
         this.engine = info && typeof info.fen === 'string' && Array.isArray(info.lines) ? { fen: info.fen, depth: Number(info.depth) || 0, lines: info.lines.slice(0, 5) } : null;
         this.broadcast({ t: 'engine', info: this.engine }, ws);
@@ -1056,11 +1199,13 @@ export class AnalysisRoom extends DurableObject<Env> {
         return;
       }
       case 'lock':
-      case 'hideMoves': {
+      case 'hideMoves':
+      case 'hideNames': {
         if (!isHost || !meta.rules || typeof m.on !== 'boolean') return;
         meta.rules = applyRule(meta.rules, m, []);
         await this.save({ meta: true });
         this.broadcast({ t: 'rules', rules: meta.rules });
+        if (m.t === 'hideNames') this.tellPresence();
         return;
       }
       case 'transfer': {
@@ -1077,7 +1222,7 @@ export class AnalysisRoom extends DurableObject<Env> {
           this.liveAt = 0;
           this.broadcast({ t: 'engine', info: null }, ws);
           this.broadcast({ t: 'live', info: null }, ws);
-          const next = pickNextHost(this.presence(ws).online, host, meta.order ?? []);
+          const next = pickNextHost(this.online(ws), host, meta.order ?? []);
           if (next) await this.transferHost(next, false, ws);
           else await this.save({ meta: true });
         } else {
@@ -1086,7 +1231,7 @@ export class AnalysisRoom extends DurableObject<Env> {
         try {
           ws.close(1000, 'left');
         } catch {
-          // ήδη κλειστό
+          // already closed
         }
         await this.left(ws, false);
         return;
@@ -1096,13 +1241,39 @@ export class AnalysisRoom extends DurableObject<Env> {
         await this.endRoom();
         return;
       }
+      case 'ask': {
+        const q = isHost ? cleanQuestion(m.q) : null;
+        if (!q) return;
+        this.engine = null;
+        this.broadcast({ t: 'engine', info: null }, ws);
+        await this.setQuiz(askQuiz(this.quiz, q, Date.now(), at.pid));
+        return;
+      }
+      case 'answer': {
+        if (isHost || !this.quiz || m.n !== this.quiz.n) return;
+        const players = this.online().filter((p) => p !== host);
+        const next = answerQuiz(this.quiz, at.pid, m.a, players, Date.now(), m.line);
+        if (next) await this.setQuiz(next);
+        return;
+      }
+      case 'note': {
+        if (isHost || !this.quiz || m.n !== this.quiz.n) return;
+        const next = noteQuiz(this.quiz, at.pid, m.text);
+        if (next) await this.setQuiz(next, [host, at.pid]);
+        return;
+      }
+      case 'quiz': {
+        if (!isHost || !this.quiz) return;
+        await this.setQuiz(m.to === 'shown' ? showQuiz(this.quiz) : m.to === 'over' ? { ...this.quiz, phase: 'over' } : null);
+        return;
+      }
       case 'perm':
       case 'silence':
       case 'cam':
       case 'kick': {
         if (!isHost || !meta.rules || typeof m.pid !== 'string' || m.pid === host) return;
         if ((m.t === 'perm' && typeof m.edit !== 'boolean') || ((m.t === 'silence' || m.t === 'cam') && typeof m.on !== 'boolean')) return;
-        const guests = this.presence().online.filter((p) => p !== host);
+        const guests = this.online().filter((p) => p !== host);
         meta.rules = applyRule(meta.rules, m, guests);
         if (m.t === 'kick') {
           const gone = Object.keys(meta.tokens).filter((k) => meta.tokens[k] === m.pid);
@@ -1119,19 +1290,19 @@ export class AnalysisRoom extends DurableObject<Env> {
             try {
               w.close(SHARE_KICKED, 'kicked');
             } catch {
-              // ήδη κλειστό
+              // already closed
             }
           }
           this.broadcast({ t: 'voice', by: m.pid, state: null });
           this.broadcast({ t: 'hands', hands: this.hands() });
-          this.broadcast({ t: 'presence', presence: this.presence() });
+          this.tellPresence();
         }
         return;
       }
       case 'name': {
         meta.names[at.pid] = cleanName(m.name, meta.names[at.pid] ?? 'Guest');
         await this.save({ meta: true });
-        this.broadcast({ t: 'presence', presence: this.presence() });
+        this.tellPresence();
         return;
       }
       default:
@@ -1143,7 +1314,7 @@ export class AnalysisRoom extends DurableObject<Env> {
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
     } catch {
-      // ήδη κλειστό
+      // already closed
     }
     await this.left(ws, code === 1000);
   }
@@ -1152,7 +1323,7 @@ export class AnalysisRoom extends DurableObject<Env> {
     await this.left(ws, false);
   }
 
-  /** Κάποιος έφυγε: ποιοι μένουν, η φωνή του, και αυτόματη μεταφορά host σε καθαρή αποχώρηση. */
+  /** Someone left: remaining participants, their voice state, and automatic host transfer on clean leave. */
   private async left(ws: WebSocket, clean = false): Promise<void> {
     const at = ws.deserializeAttachment() as ShareAttach | null;
     if (at?.voice) this.broadcast({ t: 'voice', by: at.pid, state: this.voices(ws)[at.pid] ?? null }, ws);
@@ -1165,10 +1336,225 @@ export class AnalysisRoom extends DurableObject<Env> {
       this.liveAt = 0;
       this.broadcast({ t: 'engine', info: null }, ws);
       this.broadcast({ t: 'live', info: null }, ws);
-      const next = pickNextHost(this.presence(ws).online, at.pid, meta.order ?? []);
+      const next = pickNextHost(this.online(ws), at.pid, meta.order ?? []);
       if (next) await this.transferHost(next, false, ws);
       else await this.save({ meta: true });
     }
-    this.broadcast({ t: 'presence', presence: this.presence(ws) }, ws);
+    this.tellPresence(ws, ws);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Night Flight with friends (tactics race room)
+
+interface RaceMeta {
+  /** token -> pid */
+  tokens: Record<string, string>;
+  nextGuest: number;
+}
+interface RaceAttach {
+  pid: string;
+}
+
+const RACE_MAX_MSG = 250_000;
+
+export class RaceRoom extends DurableObject<Env> {
+  private meta: RaceMeta | null = null;
+  private state: RaceRoomState | null = null;
+  /** what everyone answered in this round, for the host */
+  private log: RaceAnswer[] = [];
+  private flood = new Flood(120, 10);
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
+    void ctx.blockConcurrencyWhile(async () => {
+      const got = await ctx.storage.get<unknown>(['meta', 'state', 'log']);
+      this.meta = (got.get('meta') as RaceMeta | undefined) ?? null;
+      this.state = (got.get('state') as RaceRoomState | undefined) ?? null;
+      this.log = (got.get('log') as RaceAnswer[] | undefined) ?? [];
+    });
+  }
+
+  async create(id: string, hostName: string, level: RaceLevel, puzzles: RacePuzzle[], spare: RacePuzzle[]): Promise<string | null> {
+    if (this.meta || this.state) return null;
+    const token = randomId(24);
+    this.meta = { tokens: { [token]: 'h' }, nextGuest: 1 };
+    this.state = createRaceState(id, hostName, level, puzzles, spare);
+    await this.save();
+    return token;
+  }
+
+  private async save(): Promise<void> {
+    await this.ctx.storage.put({ meta: this.meta, state: this.state, log: this.log });
+    await this.setAlarm();
+  }
+
+  /** Soon, when only someone who left has not reached the moon; else when the room expires. */
+  private async setAlarm(exclude?: WebSocket): Promise<void> {
+    const waiting = this.state?.phase === 'fly' && settleRace(this.current(exclude), 0, true).phase === 'over';
+    await this.ctx.storage.setAlarm(Date.now() + (waiting ? RACE_WAIT_MS : DAY));
+  }
+
+  async alarm(): Promise<void> {
+    const over = this.state && settleRace(this.current(), Date.now(), true);
+    if (over && over.phase !== this.state!.phase) {
+      this.state = over;
+      await this.save();
+      this.broadcastState();
+      return;
+    }
+    if (this.open().length > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + DAY);
+      return;
+    }
+    await this.ctx.storage.deleteAll();
+    this.meta = null;
+    this.state = null;
+  }
+
+  private open(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((w) => w.readyState === WebSocket.OPEN);
+  }
+
+  private send(ws: WebSocket, m: RaceServerMsg): void {
+    try {
+      ws.send(JSON.stringify(m));
+    } catch {
+      // closed in the meantime
+    }
+  }
+
+  /** The race, with who is here now. */
+  private current(exclude?: WebSocket): RaceRoomState {
+    const on = new Set<string>();
+    for (const w of this.open()) {
+      const a = w === exclude ? null : (w.deserializeAttachment() as RaceAttach | null);
+      if (a) on.add(a.pid);
+    }
+    return { ...this.state!, players: this.state!.players.map((p) => ({ ...p, online: on.has(p.pid) })) };
+  }
+
+  /** `puzzles`: they are new to everyone; otherwise only `to` gets them. */
+  private broadcastState({ puzzles = false, to, exclude }: { puzzles?: boolean; to?: WebSocket; exclude?: WebSocket } = {}): void {
+    if (!this.state) return;
+    const all = raceStateView(this.current(exclude));
+    const { puzzles: _way, spare: _spare, ...rest } = all;
+    const now = Date.now();
+    for (const w of this.open()) if (w !== exclude) this.send(w, { t: 'state', state: puzzles || w === to || all.phase === 'lobby' ? all : rest, now });
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    const meta = this.meta;
+    const state = this.state;
+    if (!meta || !state) {
+      this.ctx.acceptWebSocket(server);
+      server.close(4404, 'gone');
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    const url = new URL(req.url);
+    const tok = url.searchParams.get('t') ?? '';
+    let pid = tok ? meta.tokens[tok] : undefined;
+    let fresh: string | undefined;
+    if (!pid) {
+      if (this.current().players.filter((p) => p.online).length >= RACE_MAX_PLAYERS) {
+        this.ctx.acceptWebSocket(server);
+        server.close(4409, 'full');
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      pid = `g${meta.nextGuest++}`;
+      fresh = TOKEN_RE.test(tok) ? tok : randomId(24);
+      meta.tokens[fresh] = pid;
+    }
+    const known = state.players.find((p) => p.pid === pid)?.name ?? 'Friend';
+    this.state = joinRace(state, pid, cleanName(url.searchParams.get('name'), known));
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ pid } satisfies RaceAttach);
+    await this.save();
+    this.send(server, { t: 'welcome', pid, role: pid === state.host ? 'host' : 'guest', ...(fresh ? { token: fresh } : {}) });
+    this.broadcastState({ to: server });
+    if (pid === state.host) this.send(server, { t: 'log', log: this.log, all: true });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** To the host, who may have more than one window here. */
+  private toHost(m: RaceServerMsg): void {
+    for (const w of this.open()) if ((w.deserializeAttachment() as RaceAttach | null)?.pid === this.state?.host) this.send(w, m);
+  }
+
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    if (!this.flood.ok(ws) || !this.state || !this.meta) return;
+    if (typeof raw !== 'string' || raw.length > RACE_MAX_MSG) return;
+    let m: RaceClientMsg;
+    try {
+      m = JSON.parse(raw) as RaceClientMsg;
+    } catch {
+      return;
+    }
+    if (!m || typeof m !== 'object') return;
+    const pid = (ws.deserializeAttachment() as RaceAttach | null)?.pid;
+    if (!pid) return;
+    if (m.t === 'ping') return this.send(ws, { t: 'pong' });
+    const cur = this.current();
+    const next = this.play(cur, pid, m);
+    if (!next) return;
+    this.state = next;
+    if (m.t === 'start' || m.t === 'again') {
+      this.log = [];
+      this.toHost({ t: 'log', log: [], all: true });
+    }
+    const answer = m.t === 'solve' || m.t === 'miss' ? raceAnswer(cur, pid, m, Date.now()) : null;
+    if (answer && this.log.length < RACE_LOG_MAX) {
+      this.log.push(answer);
+      this.toHost({ t: 'log', log: [answer] });
+    }
+    await this.save();
+    this.broadcastState({ puzzles: m.t === 'start' });
+  }
+
+  /** The race after a message of `pid`; null when it changes nothing. */
+  private play(cur: RaceRoomState, pid: string, m: RaceClientMsg): RaceRoomState | null {
+    const now = Date.now();
+    const isHost = pid === cur.host;
+    switch (m.t) {
+      case 'owl':
+        return cur.phase === 'lobby' && isRaceOwl(m.owl) ? { ...cur, players: cur.players.map((p) => (p.pid === pid ? { ...p, owl: m.owl } : p)) } : null;
+      case 'start':
+        return isHost ? startRace(cur, now) : null;
+      case 'solve':
+        return recordRaceSolve(cur, pid, Number(m.round), Number(m.idx), now);
+      case 'miss':
+        return recordRaceMiss(cur, pid, Number(m.round), Number(m.idx), now);
+      case 'end':
+        return isHost ? finishRace(cur, now) : null;
+      case 'again': {
+        const puzzles = cleanRacePuzzles(m.puzzles, RACE_MIN_PUZZLES, RACE_MAX_PUZZLES);
+        const spare = cleanRacePuzzles(m.spare, 1, RACE_MAX_SPARE);
+        return isHost && isRaceLevel(m.level) && puzzles && spare ? resetRaceRound(cur, m.level, puzzles, spare) : null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
+    } catch {
+      // already closed
+    }
+    await this.gone(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.gone(ws);
+  }
+
+  private async gone(ws: WebSocket): Promise<void> {
+    if (!this.state) return;
+    this.broadcastState({ exclude: ws });
+    await this.setAlarm(ws);
   }
 }

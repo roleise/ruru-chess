@@ -1,8 +1,4 @@
 /**
- * Εκπαίδευση ανοιγμάτων: δέντρο ρεπερτορίου από τις παρτίδες μιας βάσης (μαζί με
- * τις βαριάντες), επανάληψη σε διαστήματα ανά θέση (σύστημα Leitner) και επιλογή
- * της κίνησης του αντιπάλου. Το δέντρο το φτιάχνει ο server, την εκπαίδευση την
- * τρέχει ο browser.
  * Opening training: repertoire tree built from a database's games (including
  * variations), spaced repetition per position (Leitner system), and opponent move
  * selection. The server builds the tree; the browser runs the training.
@@ -13,24 +9,18 @@ import type { Shape } from './game.ts';
 import { NAG_SYMBOLS } from './nag.ts';
 import { parseComment } from './pgn.ts';
 
-// Κίνηση του δέντρου εκπαίδευσης.
 /** A move edge in the training tree. */
 export interface TrainMove {
   uci: string;
   san: string;
-  // εμφανίσεις (παρτίδες και βαριάντες)
   /** occurrences (games and variations) */
   n: number;
-  // πόσες φορές ήταν η κύρια συνέχεια (όχι βαριάντα)
   /** how many times this was the main line (not a variation) */
   main: number;
-  // πόσες φορές σημειώθηκε με ?, ?? ή ?!
   /** how many times annotated with ?, ??, or ?! */
   q: number;
-  // κλειδί της θέσης μετά την κίνηση
   /** position key after the move */
   to: string;
-  // σχόλιο μετά την κίνηση (το πρώτο που βρέθηκε)
   /** comment after the move (first one found) */
   c?: string;
   /** annotation symbols (NAGs such as !, !?, +=, N) */
@@ -40,21 +30,16 @@ export interface TrainMove {
 }
 
 export interface TrainTree {
-  // κλειδί (hashKey) και FEN της αρχικής θέσης
   /** hashKey and FEN of the starting position */
   root: string;
   rootFen: string;
-  // θέση → κινήσεις, πρώτη η κύρια (μόνο θέσεις με συνέχεια)
   /** position -> moves, main line first (only positions with continuations) */
   nodes: Record<string, TrainMove[]>;
-  // από τις παρτίδες (με βαριάντες) ή από το ευρετήριο θέσεων (μεγάλες βάσεις)
   /** built from games (with variations) or from the position index (large databases) */
   source: 'games' | 'index';
   games: number;
-  // κόπηκε στο όριο θέσεων
   /** truncated at the node limit */
   truncated: boolean;
-  // κρατήθηκαν μόνο οι γραμμές με πιθανότητα ≥ MIN_P
   /** kept only lines with probability >= MIN_P */
   pruned?: boolean;
 }
@@ -62,20 +47,17 @@ export interface TrainTree {
 const BAD_NAGS = new Set([2, 4, 6]);
 const byMain = (a: TrainMove, b: TrainMove) => b.main - a.main || b.n - a.n;
 
-// Συλλέγει τις κινήσεις όλων των παρτίδων μιας βάσης ανά θέση (μεταθέσεις μέσω hash).
 /** Collects moves from all games in a database per position (transpositions merged by hash). */
 export class TrainTreeBuilder {
   readonly nodes = new Map<string, Map<string, TrainMove>>();
   games = 0;
   private pos = new Position();
 
-  // Προσθέτει μία παρτίδα: κύρια γραμμή και βαριάντες, έως `maxPly` ημικινήσεις από την αρχή της.
   /** Adds one game: main line and variations, up to `maxPly` half-moves from the start. */
   addGame(tokens: Uint16Array, comments: string[] | null, startFen: string | null, maxPly: number): void {
     const pos = this.pos;
     pos.setFen(startFen ?? START_FEN);
     this.games++;
-    // κινήσεις της τρέχουσας γραμμής (και οι ακμές τους), βαριάντες σε στοίβα
     // moves of the current line (and their edges), variations pushed onto a stack
     const moves: number[] = [];
     const edges: Array<TrainMove | null> = [];
@@ -96,7 +78,6 @@ export class TrainTreeBuilder {
         lastMarked = false;
         alt = false;
       } else if (tk === TK_VSTART) {
-        // η βαριάντα είναι εναλλακτική της τελευταίας κίνησης
         // the variation is an alternative to the last move
         if (!moves.length) break;
         const move = moves.pop()!;
@@ -161,9 +142,6 @@ export class TrainTreeBuilder {
   }
 
   /**
-    * Το υποδέντρο από τη θέση `rootFen` έως `depth` ημικινήσεις (κατά πλάτος, έως
-    * `maxNodes` θέσεις). Αν δεν χωρά (π.χ. βάση με ολόκληρες παρτίδες), κρατιούνται
-    * μόνο οι γραμμές με πιθανότητα ≥ MIN_P.
    * Extracts the subtree from `rootFen` up to `depth` plies (breadth-first, up to
    * `maxNodes` positions). If it overflows (e.g. a full-game database), keeps only
    * lines with probability >= MIN_P.
@@ -211,14 +189,10 @@ export class TrainTreeBuilder {
   }
 }
 
-// Ελάχιστη πιθανότητα γραμμής στα μεγάλα δέντρα.
 /** Minimum line probability for large trees. */
 export const MIN_P = 0.005;
 
 /**
- * Πιθανότητα κάθε συνέχειας: του αντιπάλου ανάλογη με τη συχνότητά της· του χρήστη
- * η κύρια απάντηση κρατά την πιθανότητα της θέσης, οι άλλες μοιράζονται με τη συχνότητα.
- * Επιστρέφει όσες φτάνουν το `minP`.
  * Probability of each continuation: opponent moves are weighted by frequency; for the user,
  * the main reply keeps the position's probability and alternatives share weight by frequency.
  * Returns moves meeting `minP`.
@@ -229,25 +203,20 @@ export function pruneByChance(list: TrainMove[], p: number, user: boolean, minP:
   return list.map((e) => ({ e, p: e === main ? p : (p * e.n) / total })).filter((k) => k.p >= minP);
 }
 
-// Κίνηση σημειωμένη ως λάθος (?, ??, ?!) στις περισσότερες εμφανίσεις της.
 /** Move annotated as a mistake (?, ??, ?!) in most of its occurrences. */
 export const isBadMove = (m: TrainMove): boolean => m.q * 2 > m.n;
 
-// Οι σωστές απαντήσεις σε μια θέση (χωρίς τις σημειωμένες ως λάθος), πρώτη η κύρια.
 /** Valid replies in a position (excluding those marked as mistakes), main line first. */
 export function answers(tree: TrainTree, key: string): TrainMove[] {
   return (tree.nodes[key] ?? []).filter((m) => !isBadMove(m));
 }
 
 // ---------------------------------------------------------------------------
-// Επανάληψη σε διαστήματα
 // Spaced repetition
 
 export interface CardStat {
-  // κουτί Leitner (0 = ξανά σύντομα)
   /** Leitner box (0 = again soon) */
   box: number;
-  // πότε ξαναρωτιέται (ms)
   /** when it is next quizzed (ms) */
   due: number;
   ok: number;
@@ -258,11 +227,9 @@ export interface CardStat {
 export type CardStats = Record<string, CardStat>;
 
 const DAY = 86_400_000;
-// Διάστημα ανά κουτί, σε ημέρες.
 /** Interval per box, in days. */
 export const BOX_DAYS = [0, 1, 3, 7, 16, 35, 80, 180];
 
-// Νέα κατάσταση μιας θέσης μετά από απάντηση. Σωστή απάντηση πριν τη λήξη δεν ανεβάζει κουτί.
 /** New state of a position after an answer. A correct answer before due does not advance the box. */
 export function review(s: CardStat | undefined, correct: boolean, now: number): CardStat {
   if (correct && s && s.due > now) return { ...s, ok: s.ok + 1, last: now };
@@ -279,8 +246,6 @@ export function cardState(s: CardStat | undefined, now: number): CardState {
 }
 
 /**
- * Επίσκεψη των θέσεων ανά επίπεδο έως `depth` ημικινήσεις. Στις θέσεις του χρήστη
- * ακολουθείται μόνο η κύρια απάντηση· στου αντιπάλου όλες οι κινήσεις.
  * Breadth-first traversal up to `depth` plies. On user turns, only the main
  * reply is followed; on opponent turns, all moves are followed.
  */
@@ -305,7 +270,6 @@ function walk(tree: TrainTree, start: string, userTurn: boolean, depth: number, 
 }
 
 export interface TrainSummary {
-  // θέσεις όπου παίζει ο χρήστης
   /** positions where the user is to move */
   total: number;
   fresh: number;
@@ -328,7 +292,6 @@ export function summarize(tree: TrainTree, userFirst: boolean, depth: number, st
   return out;
 }
 
-// Πόσες θέσεις του χρήστη (νέες ή για επανάληψη) υπάρχουν έως `depth` ημικινήσεις από το `key`.
 /** Number of user positions (new or due for review) within `depth` plies of `key`. */
 export function needIn(tree: TrainTree, key: string, userTurn: boolean, depth: number, stats: CardStats, now: number): number {
   let n = 0;
@@ -343,8 +306,6 @@ export function needIn(tree: TrainTree, key: string, userTurn: boolean, depth: n
 export type TrainMode = 'learn' | 'review' | 'random';
 
 /**
- * Κίνηση του αντιπάλου, με βάρος τη συχνότητά της. Στην «επανάληψη» προτιμώνται οι
- * γραμμές με θέσεις νέες ή για επανάληψη· οι μαθημένες βγαίνουν σπάνια.
  * Opponent move weighted by frequency. In "review" mode, lines with new or due
  * positions are preferred; mastered lines appear rarely. In "learn" mode, branches
  * with unlearned or due positions are strongly preferred, prioritizing main lines.

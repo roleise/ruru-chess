@@ -451,7 +451,3 @@
   0%, 100% { transform: rotate(-5deg) scale(1); }
   50% { transform: rotate(5deg) scale(1.06); }
 }
-
-/* Η κοινή ανάλυση έχει το κουμπί πάνω: η παλέτα ανοίγει προς τα κάτω. */
-.sa-head .owl-cr-deck { bottom: auto; top: calc(100% + 10px); transform-origin: top left; }
-.sa-head .owl-cr-tail { bottom: auto; top: -8px; border: 0; border-top: 2.5px solid var(--owl-cr-border); border-left: 2.5px solid var(--owl-cr-border); }

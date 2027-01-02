@@ -1,0 +1,20 @@
+.toby-moments {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+.toby-moments small { color: var(--muted); }
+.toby-moments table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.toby-moments :is(th, td) {
+  padding: 4px 2px;
+  text-align: right;
+  white-space: nowrap;
+}
+.toby-moments :is(th, td):first-child { text-align: left; }
+.toby-moments th { border-bottom: 1px solid var(--border); }
+.toby-moments td:nth-child(2) { color: var(--accent); font-weight: 600; }

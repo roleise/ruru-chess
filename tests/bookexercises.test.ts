@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findDiagrams, type Item } from '../src/server/books/diagrams.ts';
 import { parseBook, type BookDiagram, type BookParagraph } from '../src/core/bookparse.ts';
 
-// Σκακιέρα σε γραμματοσειρά Alpha/Merida όπως τη δίνει το pdf.js: χαρακτήρες U+F0xx, χωρίς τα κενά (λευκά τετράγωνα)
+// Board in Alpha/Merida font as returned by pdf.js: U+F0xx characters, without spaces (light squares)
 const pua = (s: string) => [...s].map((c) => String.fromCharCode(0xf000 + c.charCodeAt(0))).join('');
 function boardItems(rows: string[], x: number, top: number, cell = 18): Item[] {
   const items: Item[] = [];
@@ -11,7 +11,7 @@ function boardItems(rows: string[], x: number, top: number, cell = 18): Item[] {
   });
   return items;
 }
-// 6k1/5ppp/8/8/8/8/8/R5K1: πλαίσιο, συντεταγμένες (À…Ç, È…Ï), κομμάτια σε λευκά (πεζά) και μαύρα (κεφαλαία) τετράγωνα
+// 6k1/5ppp/8/8/8/8/8/R5K1: frame, coordinates (À…Ç, È…Ï), pieces on light (lowercase) and dark (uppercase) squares
 const ROWS = ['1222222223', 'Ç + + +l+5', 'Æ+ + +oOo5', 'Å + + + +5', 'Ä+ + + + 5', 'Ã + + + +5', 'Â+ + + + 5', 'Á + + + +5', 'ÀR + + K 5', '7ÈÉÊËÌÍÎÏ9'];
 
 const text = (t: string, x: number, y: number): Item => ({ str: t, x, y, w: t.length * 5, size: 10, font: 'text' });
@@ -106,14 +106,14 @@ describe('Βιβλία ασκήσεων', () => {
   });
 
   it('οι βαριάντες της λύσης (κύρια γραμμή σε έντονα): «x» στη σωστή θέση, κίνηση πιο πίσω που ξεκινά γραμμή, «a)/b)» μέσα στην παράγραφο', () => {
-    // κομμάτια με εναλλάξ απλά / έντονα γράμματα
+    // pieces with alternating regular / bold letters
     const sol = (...parts: string[]): BookParagraph => ({ ...para(''), runs: parts.map((text, i) => ({ text, main: i % 2 === 1 })), text: parts.join('') });
     const res = parseBook(
       [
         diagram({ placement: '6k1/5ppp/5q2/8/8/5N2/5PPP/3Q2K1', label: '1', caption: 'Example – Sample, Athens 2001', turn: 'b' }),
         diagram({ placement: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR', label: '2', caption: 'Test – Trial, Volos 2002', turn: 'w' }),
         para('Solutions', { heading: true }),
-        // «2.Nxh4» μετά το 1...Qh4 (κομμάτι στο h4), όχι μετά το 1...Qh6 που διαβάστηκε πιο πρόσφατα
+        // "2.Nxh4" after 1...Qh4 (piece on h4), not after 1...Qh6 which was read more recently
         sol('1. Ann Example – Bob Sample, Athens 2001 ', '1...Qh4!', ' 1...Qh6 defends the h-pawn. However, Black should avoid: 1...Qa1? 2.Qxa1', ' 2.Qe2', ' Simple. 2.Nxh4 wins the queen.', ' 2...Qe4'),
         sol(
           '2. Carl Test – Dan Trial, Volos 2002 ',
@@ -153,9 +153,9 @@ describe('βιβλία ασκήσεων: διαγράμματα δίπλα δί�
         diagram({ placement: '6k1/5ppp/8/8/8/8/8/R5K1', label: '2', turn: 'w' }),
         para('Solutions', { heading: true }),
         para('1. Anna Bell 1950', { heading: true }),
-        // το πλαίσιο του περιθωρίου ενωμένο με την πρώτη παράγραφο της λύσης
+        // margin box merged with the first paragraph of the solution
         { ...sol('There is 1 extra exercise. 1) After ', '1.Kf1?', ' h5: go to Exercise 9. ', '1.Ra8#', ' The back rank.'), indent: 150 },
-        // αριθμημένη επικεφαλίδα που δεν είναι τίτλος άσκησης: όχι λύση
+        // numbered heading that is not an exercise title: not a solution
         para('2. Rook endgames', { heading: true }),
         sol('', '1.Kf1', ' A quiet move.'),
       ],
@@ -183,5 +183,223 @@ describe('βιβλία ασκήσεων: διαγράμματα δίπλα δί�
     expect(res.games).toHaveLength(1);
     const moves = res.pgn.replace(/^\[.*\n/gm, '').replace(/\{[^}]*\}\s*/g, '').replace(/\s+/g, ' ').replace(/ \)/g, ')').trim();
     expect(moves).toBe('1. e4 e5 2. Nf3 (2. Nc3 Nf6 3. f4 d5 4. fxe5) 2... Nc6 *');
+  });
+});
+
+describe('ασκήσεις με ετικέτα «Ex. 1-1» και σελίδα λύσεων', () => {
+  const book = () =>
+    parseBook(
+      [
+        para('Ex. 1-1', { page: 1 }),
+        diagram({ placement: '6k1/5ppp/8/8/8/8/8/R5K1', turn: 'w' }),
+        para('>Ex. 1-2<', { page: 1 }),
+        diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', turn: 'b' }),
+        para('Ex. 1-3 ★', { page: 1 }),
+        diagram({ placement: '7k/8/6K1/8/8/8/8/R7', turn: 'w' }),
+        para('Ex. 1-4', { page: 1 }),
+        diagram({ placement: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR', turn: 'w' }),
+        para('Solutions', { heading: true }),
+        para('Ex. 1-1'),
+        para('A.Smith-B.Jones London 1900', { lineStarts: [16] }),
+        para('1.Ra8# (1 point)'),
+        para('Ex.1-2 1...Ra1# Mate. Ex. 1-3 C.Brown-D.Green Paris 1910 1.Ra8#'),
+        para('Ex. 1-4'),
+        para('E.White-F.Black Rome 1950'),
+        para('1.e4 e5 2.Nf3 Nc6'),
+      ],
+      { title: 'Test', author: '' },
+    );
+
+  it('κάθε λύση πάει στο διάγραμμα με την ίδια ετικέτα, με παίκτες, τόπο και χρονιά· και όταν είναι κολλημένη στην προηγούμενη', () => {
+    const ex = book().games.filter((g) => g.headers.Exercise);
+    expect(ex.map((g) => [g.headers.Exercise, g.headers.White, g.headers.Black, g.headers.Site, g.headers.Date])).toEqual([
+      ['1-1', 'A.Smith', 'B.Jones', 'London', '1900.??.??'],
+      ['1-2', '?', '?', '?', '????.??.??'],
+      ['1-3', 'C.Brown', 'D.Green', 'Paris', '1910.??.??'],
+      ['1-4', '?', '?', '?', '????.??.??'],
+    ]);
+    expect(ex.map((g) => g.mainline().map((n) => n.san).join(' '))).toEqual(['Ra8#', 'Ra1#', 'Ra8#', '']);
+  });
+
+  it('λύση που είναι ολόκληρη η παρτίδα από την κίνηση 1 δεν παίζεται στο διάγραμμα: χωριστή παρτίδα με την κεφαλίδα της', () => {
+    const res = book();
+    const game = res.games.find((g) => g.mainline().map((n) => n.san).join(' ') === 'e4 e5 Nf3 Nc6');
+    expect(game && [game.headers.Exercise, game.headers.White, game.headers.Black, game.headers.Site, game.headers.Date]).toEqual([undefined, 'E.White', 'F.Black', 'Rome', '1950.??.??']);
+  });
+});
+
+describe('τάβλες μετά την τελευταία λύση, χωρίς επικεφαλίδα ανάμεσα', () => {
+  it('δεν είναι ασκήσεις: το κείμενο κάτω από την καθεμία μένει δικό της και οι παρτίδες δεν χάνονται', () => {
+    const res = parseBook(
+      [
+        diagram({ placement: '6k1/5ppp/8/8/8/8/8/R5K1', label: '1', caption: 'Smith – Jones, London 1900', turn: 'w' }),
+        diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', label: '2', caption: 'Brown – Green, Paris 1910', turn: 'b' }),
+        para('1. John Smith – Bill Jones, London 1900 30.Ra8 mate 1–0'),
+        para('2. Tom Brown – Joe Green, Paris 1910 25...Ra1 mate 0–1'),
+        para('Count one point for each correct answer.'),
+        diagram({ placement: '8/8/4k3/8/8/4K3/4P3/8', turn: 'w', id: 7 }, 3),
+        para('The king in front of its pawn wins.', { page: 3 }),
+        diagram({ placement: '8/8/8/3k4/8/8/3K4/R7', turn: 'w', id: 8 }, 3),
+        para('The rook mates alone.', { page: 3 }),
+      ],
+      { title: 'Test', author: '', trusted: () => true },
+    );
+    const comment = (fen: string) => res.games.find((g) => g.headers.FEN?.startsWith(fen))?.root.comment;
+    expect(comment('8/8/4k3/8/8/4K3/4P3/8')).toMatch(/in front of its pawn/);
+    expect(comment('8/8/8/3k4/8/8/3K4/R7')).toMatch(/mates alone/);
+  });
+});
+
+describe('λύσεις ενός τεστ με κωδικούς γράμματος («F-2 Tactics/Chapter 20 …»)', () => {
+  it('κάθε λύση πηγαίνει στην τάβλα με τον κωδικό της, και όταν αρχίζει μέσα στην προηγούμενη', () => {
+    const res = parseBook(
+      [
+        diagram({ placement: '6k1/5ppp/8/8/8/8/8/R5K1', label: 'F-1', turn: 'w' }),
+        diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', label: 'F-2', turn: 'b' }),
+        diagram({ placement: '8/8/4k3/8/8/4K3/4P3/8', label: 'F-3', turn: 'w' }),
+        para('Solutions', { heading: true }),
+        para('F-1 Tactics/Chapter 2 J.Smith - B.Jones London 1900 30.Ra8 mate (1 point) F-2 Strategy/Chapter 5 T.Brown - J.Green Paris 1910 25...Ra1 mate'),
+      ],
+      { title: 'Test', author: '' },
+    );
+    const game = (code: string) => res.games.find((g) => g.headers.Exercise === code);
+    expect(game('F-1')?.headers.White).toBe('J.Smith');
+    expect(game('F-1')?.root.children[0]?.san).toBe('Ra8#');
+    expect(game('F-2')?.headers.Black).toBe('J.Green');
+    expect(game('F-2')?.root.children[0]?.san).toBe('Ra1#');
+    expect(game('F-1')?.headers.White).not.toMatch(/Chapter/);
+  });
+});
+
+describe('τάβλες που ήρθαν με τον αριθμό της άσκησης («1-2»), χωρίς παράγραφο ετικέτας', () => {
+  it('οι λύσεις «Ex. 1-2 …» πηγαίνουν στις τάβλες τους', () => {
+    const res = parseBook(
+      [
+        diagram({ placement: '6k1/5ppp/8/8/8/8/8/R5K1', label: '1-1', turn: 'w' }),
+        diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', label: '1-2', turn: 'b' }),
+        diagram({ placement: '8/8/4k3/8/8/4K3/4P3/8', label: '1-3', turn: 'w' }),
+        para('Solutions', { heading: true }),
+        para('Ex. 1-1'),
+        para('J.Smith - B.Jones London 1900'),
+        para('1.Ra8 mate (1 point)'),
+        para('Ex. 1-2'),
+        para('T.Brown - J.Green Paris 1910'),
+        para('1...Ra1 mate (1 point)'),
+      ],
+      { title: 'Test', author: '' },
+    );
+    const game = (code: string) => res.games.find((g) => g.headers.Exercise === code);
+    expect(game('1-1')?.root.children[0]?.san).toBe('Ra8#');
+    expect(game('1-2')?.headers.White).toBe('T.Brown');
+    expect(game('1-2')?.root.children[0]?.san).toBe('Ra1#');
+  });
+});
+
+describe('άσκηση κεφαλαίου ανοιγμάτων: η λύση είναι όλη η παρτίδα από την αρχή', () => {
+  const book = (mark: string) =>
+    parseBook(
+      [
+        diagram({ placement: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R', label: '1-1', turn: 'w' }),
+        diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', label: '1-2', turn: 'b' }),
+        diagram({ placement: '8/8/4k3/8/8/4K3/4P3/8', label: '1-3', turn: 'w' }),
+        para('Solutions', { heading: true }),
+        para('Ex. 1-1'),
+        para('J.Smith - B.Jones London 1900'),
+        para(`1.e4 e5 2.Nf3 Nc6 ${mark} 3.Bb5! (2 points) 3...a6 4.Ba4`),
+        para('Ex. 1-2'),
+        para('T.Brown - J.Green Paris 1910'),
+        para('1...Ra1 mate (1 point)'),
+      ],
+      { title: 'Test', author: '' },
+    );
+
+  it('με «Diagram Ex. 1-1» εκεί που φτάνει στη θέση: η παρτίδα από την αρχική θέση, με τους παίκτες της', () => {
+    const g = book('Diagram Ex. 1-1').games.find((x) => x.headers.Exercise === '1-1')!;
+    expect(g.headers.White).toBe('J.Smith');
+    expect(g.headers.FEN).toBeUndefined();
+    expect(g.root.children[0]?.san).toBe('e4');
+    const sans: string[] = [];
+    for (let n = g.root.children[0]; n; n = n.children[0]) sans.push(n.san);
+    expect(sans).toEqual(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4']);
+  });
+
+  it('χωρίς το σημάδι: η άσκηση μένει χωρίς λύση, όπως πριν', () => {
+    const g = book('').games.find((x) => x.headers.Exercise === '1-1')!;
+    expect(g.root.children.length).toBe(0);
+  });
+});
+
+describe('παρτίδα ανοίγματος με χαλασμένο λάθος πριν από τη θέση της άσκησης', () => {
+  it('η λύση συνεχίζει από την τάβλα, στο «Diagram Ex. 1-1», και τα προηγούμενα μένουν ως σχόλιο', () => {
+    const res = parseBook(
+      [
+        diagram({ placement: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R', label: '1-1', turn: 'w' }),
+        diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', label: '1-2', turn: 'b' }),
+        diagram({ placement: '8/8/4k3/8/8/4K3/4P3/8', label: '1-3', turn: 'w' }),
+        para('Solutions', { heading: true }),
+        para('Ex. 1-1'),
+        para('J.Smith - B.Jones London 1900'),
+        // (ο αναγνώστης χάλασε το «3.Bc4»)
+        para('1.e4 e5 2.Nf3 Nc6 3..?c4 Nf6 Diagram Ex. 1-1 4.Ng5! (2 points) 4...d5 5.exd5 Na5 6.Bb5+ c6 7.dxc6 bxc6'),
+        para('Ex. 1-2'),
+        para('T.Brown - J.Green Paris 1910'),
+        para('1...Ra1 mate (1 point)'),
+      ],
+      { title: 'Test', author: '' },
+    );
+    const g = res.games.find((x) => x.headers.Exercise === '1-1')!;
+    expect(g.headers.White).toBe('J.Smith');
+    expect(g.root.children[0]?.san).toBe('Ng5');
+  });
+});
+
+describe('σημάδι «Diagram 1-1» χωρίς «Ex.» στη λύση που είναι όλη η παρτίδα', () => {
+  const others = [
+    diagram({ placement: '6k1/8/8/8/8/8/r4PPP/6K1', label: '1-2', turn: 'b' }),
+    diagram({ placement: '8/8/4k3/8/8/4K3/4P3/8', label: '1-3', turn: 'w' }),
+  ];
+  const rest = [para('Ex. 1-2'), para('T.Brown - J.Green Paris 1910'), para('1...Ra1 mate (1 point)')];
+  const line = (g: { root: { children: Array<{ san: string; children: unknown[] }> } }) => {
+    const sans: string[] = [];
+    for (let n = g.root.children[0] as { san: string; children: unknown[] } | undefined; n; n = n.children[0] as typeof n) sans.push(n.san);
+    return sans;
+  };
+
+  it('μόνο του σε κεντραρισμένη γραμμή, μετά από βαριάντα: η παρτίδα συνεχίζει από τη θέση της τάβλας', () => {
+    const res = parseBook(
+      [
+        diagram({ placement: 'r1bqkb1r/ppp2ppp/2n5/3np1N1/2B5/8/PPPP1PPP/RNBQK2R', label: '1-1', turn: 'w' }),
+        ...others,
+        para('Solutions', { heading: true }),
+        para('Ex. 1-1'),
+        para('J.Smith - B.Jones London 1900'),
+        para('1.e4 e5 2.Nf3 Nc6 3.Bc4 Nf6 4.Ng5 d5 5.exd5 Nxd5? (5...Na5)'),
+        para('Diagram 1-1', { centered: true }),
+        para('6.Nxf7! (2 points) 6...Kxf7 7.Qf3+ Ke6'),
+        ...rest,
+      ],
+      { title: 'Test', author: '' },
+    );
+    const g = res.games.find((x) => x.headers.Exercise === '1-1')!;
+    expect(g.headers.White).toBe('J.Smith');
+    expect(line(g)).toEqual(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7', 'Qf3+', 'Ke6']);
+  });
+
+  it('το πρώτο κίνημα παίζεται κατά τύχη και στην τάβλα: η λύση από την τάβλα, στο σημάδι', () => {
+    const res = parseBook(
+      [
+        diagram({ placement: 'rn1qkb1r/ppp1pppp/5n2/3pNb2/3P4/8/PPP1PPPP/RNBQKB1R', label: '1-1', turn: 'w' }),
+        ...others,
+        para('Solutions', { heading: true }),
+        para('Ex. 1-1'),
+        para('J.Smith - B.Jones London 1900'),
+        para('1.Nf3 d5 2.Ne5 Nf6 3.d4 Bf5 Diagram 1-1 4.c4! (1 point) 4...e6 5.Nc3 c6 6.Qb3'),
+        ...rest,
+      ],
+      { title: 'Test', author: '' },
+    );
+    const g = res.games.find((x) => x.headers.Exercise === '1-1')!;
+    expect(line(g)).toEqual(['c4', 'e6', 'Nc3', 'c6', 'Qb3']);
+    expect(g.root.comment).toMatch(/1\.Nf3 d5/);
   });
 });

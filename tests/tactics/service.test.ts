@@ -1,5 +1,9 @@
-/** Τεστ: FSRS, προσπάθειες και βαθμοί, τράπουλα «Αποτυχημένα», Woodpecker, γρήγοροι γύροι, πίνακας επιδόσεων, puzzle της ημέρας. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+/** Tests: FSRS, attempts and ratings, "Failed" deck, Woodpecker, speed rounds, leaderboard, puzzle of the day. */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FLIGHT } from '../../src/core/race.ts';
 import { Tactics } from '../../src/server/tactics/context.ts';
 import { dashboard, results, weakStrong } from '../../src/server/tactics/dashboard.ts';
 import { scheduleCard } from '../../src/server/tactics/fsrs.ts';
@@ -8,6 +12,24 @@ import { TacticsService } from '../../src/server/tactics/service.ts';
 import { addPuzzles, tempTactics } from './helpers.ts';
 
 const DAY = 86_400_000;
+
+describe('the folder of the puzzles', () => {
+  it('is named by the language the first time; one that is already there stays, whatever the language', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rcb-tactics-dir-'));
+    const folder = (sub: string, lang: 'el' | 'en' | 'pt') => {
+      const t = new Tactics(path.join(dir, sub), lang);
+      t.close();
+      return path.basename(t.dir);
+    };
+    expect([folder('a', 'en'), folder('a', 'el')]).toEqual(['Tactics', 'Tactics']);
+    // up to 4.2.0 it was Greek for everyone
+    expect([folder('b', 'el'), folder('b', 'en')]).toEqual(['Τακτική', 'Τακτική']);
+    expect(folder('c', 'pt')).toBe('Tactics');
+    fs.mkdirSync(path.join(dir, 'c', 'Τακτική'));
+    expect(folder('c', 'pt')).toBe('Τακτική');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
 
 describe('FSRS', () => {
   it('νέα κάρτα: Again ≤ Hard ≤ Good < Easy, διαστήματα σε ημέρες', () => {
@@ -45,7 +67,7 @@ describe('πίνακας επιδόσεων (μαθηματικά Lichess)', () 
     const themes = [th('fork', 10, 2, 1500), th('pin', 2, 0, 1500), th('skewer', 10, 8, 1600), th('sacrifice', 10, 9, 1400)];
     const { weak, strong } = weakStrong(themes, global);
     expect(weak.map((x) => x.key)).toEqual(['fork']);
-    // το pin έχει nb ≤ global.nb / 40 και δεν μετρά
+    // pin has nb ≤ global.nb / 40 and does not count
     expect(strong.map((x) => x.key)).toEqual(['skewer', 'sacrifice']);
   });
 });
@@ -75,7 +97,7 @@ describe('υπηρεσίες', () => {
     expect(b.firstTry).toBe(false);
     expect(svc.rating('standard').rating).toBe(r1.rating);
     expect(svc.rating('blitz').n).toBe(1);
-    // ο βαθμολογημένος τρόπος δεν ξαναδίνει το ίδιο puzzle
+    // rated mode does not serve the same puzzle again
     for (let k = 0; k < 20; k++) expect(svc.nextPuzzle({ mode: 'rated', diff: 0 })!.row.id).not.toBe(5);
   });
 
@@ -88,7 +110,7 @@ describe('υπηρεσίες', () => {
     expect(deck.cards.map((c) => c.id)).toEqual([puzzleKey(7)]);
     expect(deck.cards[0].due - now).toBeGreaterThanOrEqual(DAY - 5000);
     expect(svc.nextDue()).toBeNull();
-    // μετά από δύο μέρες είναι προς επανάληψη
+    // due for review after two days
     env.t.user.db.exec(`UPDATE card SET due = ${now - 1000}`);
     const due = svc.nextDue()!;
     expect(due.row.id).toBe(7);
@@ -111,7 +133,7 @@ describe('υπηρεσίες', () => {
     expect(w.total).toBe(10);
     const deck = w.id;
     const cycle = w.current.id;
-    // ο πρώτος κύκλος κράτησε 28 ημέρες
+    // the first cycle lasted 28 days
     env.t.user.db.exec(`UPDATE cycle SET started = ${Date.now() - 28 * DAY + 3600_000} WHERE id = ${cycle}`);
     const seen = new Set<number>();
     for (let k = 0; k < 10; k++) {
@@ -132,7 +154,7 @@ describe('υπηρεσίες', () => {
   });
 
   it('Woodpecker: η πρόοδος του κύκλου μετρά και όταν ο client στέλνει και την τράπουλα (ή μόνο την τράπουλα)', () => {
-    // μια άλλη τράπουλα πρώτα, ώστε τα ids τράπουλας και κύκλου να διαφέρουν (όπως σε πραγματική χρήση)
+    // another deck first, so deck and cycle ids differ (as in real usage)
     svc.failedDeck();
     const w = svc.createWoodpecker({ size: 6, min: 1300, max: 1700 }) as { id: number; current: { id: number } };
     const deck = w.id;
@@ -141,12 +163,12 @@ describe('υπηρεσίες', () => {
     const first = svc.woodpeckerNextId(deck, cycle)!;
     const r = svc.attempt({ id: puzzleKey(first), mode: 'woodpecker', win: true, ms: 3000, deck, cycle });
     expect((r.cycle as { solved: number }).solved).toBe(1);
-    // το επόμενο puzzle του κύκλου προχωρά (πριν: το ctx γινόταν η τράπουλα και ο κύκλος έμενε στο ίδιο puzzle)
+    // the next puzzle in the cycle advances (previously: ctx became the deck and the cycle stayed on the same puzzle)
     const second = svc.woodpeckerNextId(deck, cycle)!;
     expect(second).not.toBe(first);
-    // δεύτερη προσπάθεια στο ίδιο puzzle: δεν ξαναμετρά
+    // second attempt on the same puzzle: does not count again
     expect(((svc.attempt({ id: puzzleKey(first), mode: 'woodpecker', win: true, ms: 3000, deck, cycle }).cycle) as { solved: number }).solved).toBe(1);
-    // μόνο η τράπουλα: ο τρέχων κύκλος της
+    // deck only: its current cycle
     const r2 = svc.attempt({ id: puzzleKey(second), mode: 'woodpecker', win: false, ms: 3000, deck });
     expect((r2.cycle as { cycle: number; solved: number })).toMatchObject({ cycle, solved: 2 });
     expect(svc.woodpeckerNextId(deck, cycle)).not.toBe(second);
@@ -159,12 +181,51 @@ describe('υπηρεσίες', () => {
     const r2 = svc.saveRun({ mode: 'storm', score: 31 }) as { best: { score: number }; count: number };
     expect(r2.best.score).toBe(31);
     expect(r2.count).toBe(2);
+    svc.saveRun({ mode: 'rush', variant: '3', score: 7 });
+    expect(svc.records()).toMatchObject({ storm: { score: 31 }, 'rush:3': { score: 7 } });
     expect(() => svc.saveRun({ mode: 'blitz', score: 1 })).toThrow();
+  });
+
+  it('αγώνας: ρεκόρ είναι ο γρηγορότερος που τελείωσε, με τους χρόνους του για να ξαναπετάξει δίπλα', () => {
+    const race = (score: number, ms: number, splits?: number[]) => svc.saveRun({ mode: 'race', variant: 'easy', score, ms, puzzles: [{ id: puzzleKey(1), win: true }], splits }) as { best: { ms: number; info: string } };
+    // stopped halfway: faster, but not a record
+    race(5, 20_000);
+    const splits = Array.from({ length: FLIGHT }, (_, i) => (i + 1) * 5000);
+    race(FLIGHT, 60_000, splits);
+    const r = race(FLIGHT, 75_000);
+    expect(r.best.ms).toBe(60_000);
+    expect(JSON.parse(r.best.info)).toEqual({ n: 1, splits });
+    expect((dashboard(svc, 30) as { runs: Record<string, unknown> }).runs['race:easy']).toEqual({ best: FLIGHT, runs: 3, ms: 60_000 });
+  });
+
+  it('αγώνας: ο συνηθισμένος ρυθμός είναι ο μεσαίος από τις 3 τελευταίες πτήσεις του επιπέδου, μικρές ή μεγάλες', () => {
+    vi.useFakeTimers();
+    try {
+      let at = Date.parse('2026-12-30T12:00:00');
+      const fly = (variant: string, ms: number, count = 4) => {
+        vi.setSystemTime((at += 60_000));
+        svc.saveRun({ mode: 'race', variant, score: count, ms: ms * count, puzzles: [], splits: Array.from({ length: count }, (_, i) => (i + 1) * ms) });
+      };
+      expect(svc.racePace('easy')).toBeNull();
+      fly('easy', 9000);
+      expect(svc.racePace('easy')).toBe(9000);
+      fly('easy:5', 8000);
+      expect(svc.racePace('easy')).toBe(8500);
+      for (const [variant, ms] of [['easy:20', 6000], ['easy', 4000], ['easy:3', 5000]] as const) fly(variant, ms);
+      expect(svc.racePace('easy')).toBe(5000);
+      // too short to say anything, another level, and a flight without its moments
+      fly('easy', 1000, 2);
+      fly('medium', 20_000);
+      svc.saveRun({ mode: 'race', variant: 'hard', score: 12, ms: 60_000 });
+      expect(['easy', 'medium', 'hard'].map((level) => svc.racePace(level))).toEqual([5000, 20_000, null]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('πίνακας επιδόσεων από προσπάθειες: πρώτες νίκες, διορθωμένα, επανάληψη ανά θέμα', () => {
     for (let i = 1; i <= 12; i++) svc.attempt({ id: puzzleKey(i), mode: 'casual', win: i % 3 !== 0, ms: 1000 * i });
-    // το 3 λύθηκε στη δεύτερη προσπάθεια (διορθώθηκε)
+    // 3 was solved on the second attempt (fixed)
     svc.attempt({ id: puzzleKey(3), mode: 'casual', win: true, ms: 3000 });
     const d = dashboard(svc, 30) as { global: ReturnType<typeof results>; themes: Array<{ key: string; replay: string[]; results: ReturnType<typeof results> }>; solveTime: { count: number } };
     expect(d.global.nb).toBe(12);
@@ -194,8 +255,8 @@ describe('puzzle της ημέρας: ντετερμινιστικό', () => {
   let env: ReturnType<typeof tempTactics>;
   beforeEach(() => {
     env = tempTactics();
-    // ζεύγη puzzles με ίδιο βαθμό· τα θέματα (th1) σε αντίθετη σειρά από τα ids, ώστε η σειρά του
-    // ευρετηρίου (βαθμός, th1, …) να διαφέρει από τη σειρά μιας σάρωσης του πίνακα
+    // pairs of puzzles with the same rating; themes (th1) in reverse order from ids, so the
+    // index order (rating, th1, …) differs from a table scan order
     const themes = ['fork', 'pin', 'skewer', 'sacrifice', 'deflection', 'attraction', 'clearance', 'interference'];
     addPuzzles(env.t, Array.from({ length: 400 }, (_, i) => ({ id: 1000 + i * 997, rating: 1500 + Math.floor(i / 2) * 2, themes: [themes[(400 - i) % themes.length]] })));
   });
@@ -208,7 +269,7 @@ describe('puzzle της ημέρας: ντετερμινιστικό', () => {
     env.t.puzzles.db.exec('DROP INDEX ix_puzzle_rating; DROP INDEX ix_puzzle_opening; DROP INDEX ix_puzzle_source;');
     const without = days.map((d) => svc.daily(d)!.row.id);
     expect(without).toEqual(withIndex);
-    // και αφού ξαναφτιαχτούν (με ANALYZE) σε νέα σύνδεση
+    // and after being rebuilt (with ANALYZE) on a new connection
     env.t.close();
     const t2 = new Tactics(env.dir);
     t2.puzzles.db.exec('CREATE INDEX IF NOT EXISTS ix_puzzle_rating ON puzzle(rating, th1, th2, flags); ANALYZE;');

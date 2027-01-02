@@ -1,7 +1,7 @@
 /** Test-only MCP bridge. Activated only in an explicitly isolated temporary home. */
 import {getGameSegment} from './game-segment.mjs';
 import {loadCatalogue} from './catalogue.ts';
-import { descriptions } from './tool-descriptions.ts';
+import { toolLabel, mcpText, mcpInputError } from './mcp-localization.ts';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -22,6 +22,8 @@ import { importNativeDatabase } from './native-import.ts';
 import { TestKibitzers } from './kibitzers.ts';
 import { makePlayConfig, setManualSide, isUnplayedStart, type PlayConfig } from './play-config.ts';
 import { waitForBackgroundIndex } from './wait-for-index.ts';
+import { createBotBoards } from './bot-board.ts';
+import { legalMovesFrom } from './position-response.ts';
 import type { Router } from '../src/server/http.ts';
 import type { AnalysisManager } from '../src/server/analysis.ts';
 import type { Library } from '../src/server/library.ts';
@@ -37,9 +39,12 @@ type Session = { focusedAt:number; id:string; white:string; black:string; event:
 type StagedImport = {status:'running'|'done'|'error';dbId:string|null;added:number;skipped:number;error:string|null;abort:AbortController};
 type Pending = { resolve:(x:any)=>void; reject:(e:Error)=>void; sid:string; timer:NodeJS.Timeout };
 export type NativeMcpOptions = {
+ readHelp?:(article:string,part?:number)=>unknown;
+ showHelp?:(article:string)=>unknown;
  port:number; token:string; onListening:()=>void; onError:(e:Error)=>void;
  listSync:()=>unknown; sync:(key:string)=>unknown;
  category:(id:string)=>string|null;
+ saveBotAnalysis?:(id:string,pgn:string,originalId?:number)=>{result:'added'|'existing';uri:string;persistent:boolean};
  view:(dbId:string,key:string,offset:number,limit:number)=>{total:number;ids:number[];filterSet:unknown}|undefined;
 };
 export function registerTestMcp(router:Router, analysis:AnalysisManager, defaultEngine:()=>string, lib:Library, invalidateViews:(dbId:string)=>void, myGames:ReturnType<typeof registerMyGames>, native?:NativeMcpOptions) {
@@ -85,6 +90,8 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
  }
  function guardNativeTarget(id:string) {if(native&&!nativeWriteAllowed(id))throw new Error('Registered read-only source: choose an editable database');}
  const sessions=new Map<string,Session>();
+ const bots=createBotBoards();
+ if(native)router.post('/api/mcp-board/bot',req=>{bots.update(req.body);return {ok:true};});
  const pending=new Map<string,Pending>();
  const importJobs=new Map<string,string>();
  const stagedImports=new Map<string,StagedImport>();
@@ -129,6 +136,7 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
  router.post(native?'/api/mcp-board/reply':'/api/mcp-test/reply',req=>{const b=req.body;const p=pending.get(b?.id);if(!p||p.sid!==b?.sid)return {ok:false};clearTimeout(p.timer);pending.delete(b.id);if(b.error)p.reject(new Error(String(b.error)));else p.resolve(b.result);return {ok:true};});
  const reap=setInterval(()=>{
   const cutoff=Date.now()-5000;
+  bots.reap(cutoff);
   for(const [id,s] of sessions){if(s.last>=cutoff)continue;sessions.delete(id);searchVersions.delete(id);selectedDbs.delete(id);importJobs.delete(id);stagedImports.get(id)?.abort.abort();stagedImports.delete(id);searchFilters.delete(id);const cfg=playConfigs.get(id);if(cfg?.scope)void analysis.closePlayScope(cfg.scope);playConfigs.delete(id);kibitzers.close(id);}
  },2000);reap.unref();
  const dbTitle=(id:string|null)=>id?lib.entries.find(e=>e.id===id)?.name??catalogue.entries.get(id)?.name??null:null;
@@ -143,7 +151,11 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
  }
  if(managedSave)process.on('message',receiveFilterSnapshot);
 
- function select(id?:string) {const list=valid();const s=id?list.find(x=>x.id===id):(list.find(x=>x.active)??(list.length===1?list[0]:undefined));if(!s)throw new Error('Ruru session unavailable; pass a valid sessionId');return s;}
+ function select(id?:string) {
+  if(id?.startsWith('bot:')||(!id&&bots.list().length))throw new Error('Bot board is read-only. Select a regular board explicitly.');
+  const list=valid();const s=id?list.find(x=>x.id===id):(list.find(x=>x.active)??(list.length===1?list[0]:undefined));
+  if(!s)throw new Error('Ruru session unavailable; pass a valid sessionId');return s;
+ }
  function command(sid:string,method:string,args:unknown={}) {const job=lib.jobs.get(importJobs.get(sid)??'');if((job?.status==='running'||stagedImports.get(sid)?.status==='running')&&method!=='get_position'&&method!=='valid_moves'&&method!=='render_diagram_svg')return Promise.reject(new Error('Ruru window busy: import'));return new Promise<any>((resolve,reject)=>{const id=crypto.randomUUID();const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Ruru window did not respond'));},2500);pending.set(id,{resolve,reject,sid,timer});router.broadcast(native?'mcp-board-command':'mcp-test-command',{id,sid,method,args});});}
  function validateNewLocation(location:string):string {
   if(!path.isAbsolute(location))throw new Error('path must be absolute.');const dir=path.resolve(location),parent=fs.realpathSync(path.dirname(dir));
@@ -165,6 +177,11 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
  async function start(s:Session) {await command(s.id,'guard',{operation:'analysis'});const pos=await command(s.id,'get_position',{});await command(s.id,'guard',{operation:'analysis'});await kibitzers.start(s.id,pos.fen);try{await command(s.id,'guard',{operation:'analysis'});}catch(e){await kibitzers.stop(s.id);throw e;}}
  async function engineAction<T>(s:Session,fn:(fen:string)=>Promise<T>|T):Promise<T>{await command(s.id,'guard',{operation:'analysis'});const pos=await command(s.id,'get_position',{});await command(s.id,'guard',{operation:'analysis'});const result=await fn(pos.fen);try{await command(s.id,'guard',{operation:'analysis'});}catch(e){await kibitzers.stop(s.id);throw e;}return result;}
 
+ function formatBoard(fen:string) {
+  const lines=String(fen).split(' ')[0].split('/').map((rank,i)=>`${8-i} | ${rank.replace(/[1-8]/g,n=>'.'.repeat(Number(n))).split('').join('  ')} |`);
+  const border='  +------------------------+';
+  return [border,...lines,border,'    a  b  c  d  e  f  g  h'].join('\n');
+ }
  function compatibleResponse(value:unknown):unknown {
   if(value&&typeof value==='object'&&Object.keys(value).length===1&&(value as {ok?:boolean}).ok===true)return {success:true};
   return value;
@@ -194,15 +211,24 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
  const catalogueTools=new Set(['list_databases','get_database_info','open_game','switch_database','search_games','get_games','search_players','search_tournaments','copy_games','save_game','import_file']);
  function factory(){
   const server=new McpServer({name:native?'ruru-chess':'ruru-chess-test',version:'0.2.0'});
+  const language = native ? lib.settings.language : 'de';
   function register(name:string,schema:z.ZodType,fn:(a:any)=>unknown|Promise<unknown>,image=false){
-   server.registerTool(name,{description:descriptions[name],inputSchema:compatibleToolInput(name,schema)},async(value)=>{
+   server.registerTool(name,{description:toolLabel(name,language),inputSchema:compatibleToolInput(name,schema)},async(value)=>{
     const input=value as ParsedInput;
-    if(!input.ok)return {isError:true,content:[{type:'text' as const,text:input.message}]};
+    if(!input.ok)return {isError:true,content:[{type:'text' as const,text:mcpInputError(input.message,language)}]};
     try{if(managedSave&&catalogueTools.has(name))catalogue.replace(await managedRequest('list-catalogue',{}));const result=await fn(input.args);return image?result as any:toolResponse(name,compatibleResponse(result));}
-    catch(e){return {isError:true,content:[{type:'text' as const,text:JSON.stringify({error:(e as Error).message})}]};}
+    catch(e){return {isError:true,content:[{type:'text' as const,text:JSON.stringify({error:mcpText((e as Error).message,language)})}]};}
    });
   }
   const tool=(name:string,schema:z.ZodType,fn:(a:any)=>unknown|Promise<unknown>)=>register(name,schema,fn);
+  tool('read_help', z.object({article:z.string().min(1),part:z.number().int().positive().optional()}).strict(), a=>{
+   if(!native?.readHelp)throw new Error('Ruru help requires the desktop application.');
+   return native.readHelp(a.article,a.part);
+  });
+  tool('show_help', z.object({article:z.string().min(1)}).strict(), a=>{
+   if(!native?.showHelp)throw new Error('Ruru help requires the desktop application.');
+   return native.showHelp(a.article);
+  });
   tool('list_engines',z.object({includeOptions:z.boolean().optional()}).strict(),a=>kibitzers.engineCatalogue(Boolean(a.includeOptions)));
   tool('list_opening_books',z.object({}),()=>listOpeningBooks(lib.settings.bookPath,home,Boolean(native)));
   tool('create_database',z.object({path:z.string(),title:z.string().min(1)}).strict(),a=>{const made=createIsolatedDatabase(a.path,a.title);return {dbId:made.entry.id,id:made.entry.id,title:made.entry.name,path:made.dir};});
@@ -223,17 +249,21 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
   });
   register('render_diagram_svg',z.object({fen:z.string(),flip:z.boolean().optional()}).strict(),async a=>{
    try{if(!validFenSyntax(a.fen))throw new Error('Invalid FEN');const s=select();const image=await command(s.id,'render_diagram_svg',a);const data=String(image.data);const previewUrl=diagramPreview(data);return {content:[{type:'image' as const,mimeType:'image/png',data}],_meta:{'ruru/diagram':{previewUrl}}};}
-   catch(e){return {isError:true,content:[{type:'text' as const,text:JSON.stringify({error:(e as Error).message})}]};}
+   catch(e){return {isError:true,content:[{type:'text' as const,text:JSON.stringify({error:mcpText((e as Error).message,language)})}]};}
   },true);
   tool('list_databases',z.object({}),()=>lib.entries.filter(e=>catalogue.entries.size===0||e.kind!=='mygames').map(e=>{
    let available=false;try{const file=fs.realpathSync(e.file);available=(Boolean(native)||file.startsWith(home+path.sep))&&fs.statSync(file).isFile();}catch{}
    return {id:e.id,title:e.name,category:native?.category(e.id)??null,role:e.id===defaultSessionDbId?'default':null,available,...(native?{readOnly:!nativeWriteAllowed(e.id),canSaveCopy:nativeWriteAllowed(e.id)}:{})};
   }).concat([...catalogue.entries.values()].map(e=>({id:e.id,title:e.name,category:e.category??null,role:e.role??null,available:catalogue.available(e.id),readOnly:true, ...(managedSave&&e.kind==='mygames'?{canSaveCopy:true}:{})}))));
   tool('get_database_info',z.object({...sid,dbId:z.string().optional()}).strict(),a=>{
-   const s=select(a.sessionId);const id=a.dbId??s.dbId;if(!id)throw new Error('No database selected');
+   // A registered database can be inspected without choosing or opening a board.
+   const s = native && a.dbId && !a.sessionId ? valid().find(session => session.dbId === a.dbId) : select(a.sessionId);
+   const id=a.dbId??s?.dbId;if(!id)throw new Error('No database selected');
    if(catalogue.entries.has(id)){const e=catalogue.entries.get(id)!;const available=catalogue.available(id);return {id:e.id,title:e.name,category:e.category??null,role:e.role??null,available,readOnly:true, ...(managedSave&&e.kind==='mygames'?{canSaveCopy:true}:{}),open:false,gameCount:available?readDb(id,db=>Number((db.db.prepare('SELECT count(*) AS n FROM games WHERE (flags & 256)=0').get() as {n:number}).n)):null};}
    if(!lib.entries.some(e=>e.id===id))throw unknownDatabase(id);const e=lib.find(id);let available=false;try{const file=fs.realpathSync(e.file);available=(Boolean(native)||file.startsWith(home+path.sep))&&fs.statSync(file).isFile();}catch{}
-   const status=available?(s.dbId===id?{open:true,gameCount:readDb(id,db=>db.count(false))}:lib.inspectOpen(id)):{open:false,gameCount:null};
+   const status = !available ? {open:false,gameCount:null}
+    : native || s?.dbId === id ? {open:s?.dbId === id,gameCount:readDb(id,db=>db.count(false))}
+    : lib.inspectOpen(id);
    return {id:e.id,title:e.name,category:native?.category(e.id)??null,role:e.id===defaultSessionDbId?'default':null,available,...status,...(native?{readOnly:!nativeWriteAllowed(e.id),canSaveCopy:nativeWriteAllowed(e.id)}:{})};
   });
   function readDb<T>(id:string,fn:(db:GameDatabase)=>T):T {
@@ -241,8 +271,8 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
    const snapshot=openReadSnapshot(file);try{const result=fn(snapshot.db);snapshot.verify();return result;}finally{snapshot.close();}
   }
   const enginePlayer=z.object({engine:z.string().min(1),params:z.record(z.string(),z.string()).optional(),useBook:z.boolean().optional(),book:z.string().optional(),useTablebases:z.boolean().optional(),resigns:z.boolean().optional()}).strict();
-  tool('setup_game',z.object({...sid,white:z.union([z.literal('manual'),enginePlayer]),black:z.union([z.literal('manual'),enginePlayer]),timeSeconds:z.number().default(300),incrementSeconds:z.number().default(0),whiteTimeSeconds:z.number().optional(),whiteIncrementSeconds:z.number().optional(),blackTimeSeconds:z.number().optional(),blackIncrementSeconds:z.number().optional(),moveTimeSeconds:z.number().positive().max(3600).optional(),variant:z.enum(['standard','chess960']).optional(),startPosition:z.number().int().min(0).max(959).optional(),startMoves:z.array(z.string()).max(200).optional(),randomColor:z.boolean().optional()}).strict(),async a=>{
-   const s=select(a.sessionId);await command(s.id,'guard',{operation:'setup_game'});if(s.mode!=='play')throw new Error('setup_game requires play mode');const cfg=makePlayConfig(lib,a,Boolean(native));const old=playConfigs.get(s.id);const pos=await command(s.id,'get_position',{allMoves:true});const atStart=isUnplayedStart(old,pos);if(atStart&&!s.gameUri)await command(s.id,'configure_play_headers',{headers:playHeader(cfg)});if(old?.scope)await analysis.closePlayScope(old.scope);cfg.scope=crypto.randomUUID();cfg.started=old?.started||!atStart;playConfigs.set(s.id,cfg);
+  tool('setup_game',z.object({...sid,white:z.union([z.literal('manual'),enginePlayer]),black:z.union([z.literal('manual'),enginePlayer]),timeSeconds:z.number().default(300),incrementSeconds:z.number().default(0),whiteTimeSeconds:z.number().optional(),whiteIncrementSeconds:z.number().optional(),blackTimeSeconds:z.number().optional(),blackIncrementSeconds:z.number().optional(),moveTimeSeconds:z.number().positive().max(3600).optional(),variant:z.enum(['standard','chess960']).optional(),startPosition:z.number().int().min(0).max(959).optional(),startMoves:z.array(z.string()).max(200).optional(),randomColor:z.boolean().optional(),otherBook:z.string().min(1).nullable().optional()}).strict(),async a=>{
+   const s=select(a.sessionId);await command(s.id,'guard',{operation:'setup_game'});if(s.mode!=='play')throw new Error('setup_game requires play mode');const old=playConfigs.get(s.id);const cfg=makePlayConfig(lib,{...a,otherBook:a.otherBook===undefined?old?.otherBook:a.otherBook},Boolean(native));const pos=await command(s.id,'get_position',{allMoves:true});const atStart=isUnplayedStart(old,pos);if(atStart&&!s.gameUri)await command(s.id,'configure_play_headers',{headers:playHeader(cfg)});if(old?.scope)await analysis.closePlayScope(old.scope);cfg.scope=crypto.randomUUID();cfg.started=old?.started||!atStart;playConfigs.set(s.id,cfg);
    const headers=playHeader(cfg),previous=old?playHeader(old):undefined;
    const keptTags=[];
    if(s.gameUri&&!atStart&&(!previous||['White','Black','WhiteElo','BlackElo'].some(key=>previous[key]!==headers[key]))){
@@ -335,7 +365,53 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
    }
    if(changesSource)await waitForBridge(s.id,before);const current=sessions.get(s.id);if(current){current.dbId=source?.dbId??null;current.gameUri=source?`db://${source.dbId}/${source.gameId}`:null;}if(source)selectedDbs.set(s.id,source.dbId);else selectedDbs.delete(s.id);nextSearchVersion(s.id);searchFilters.delete(s.id);if(kibitzers.isRunning(s.id))await start(s);return sourceUri?{...result,sourceUri,uri:`db://${source!.dbId}/${source!.gameId}`,workingCopy:true}:true;
   });
-  tool('import_file',z.object({...sid,uri:z.string(),dbId:z.string().optional(),newDatabase:z.object({path:z.string(),title:z.string().min(1)}).strict().optional()}).strict(),async a=>{
+  tool('import_file',z.object({...sid,uri:z.string(),dbId:z.string().optional(),botOriginalId:z.number().int().positive().optional(),newDatabase:z.object({path:z.string(),title:z.string().min(1)}).strict().optional()}).strict(),async a=>{
+   const newCopy = native && a.newDatabase && (a.sessionId===undefined || a.sessionId.startsWith('bot:'));
+   if(newCopy || a.sessionId?.startsWith('bot:')||a.botOriginalId!==undefined){
+    const fromDatabase=a.botOriginalId!==undefined;
+    const board=a.sessionId?.startsWith('bot:')?bots.position(a.sessionId,true):null;
+    if(newCopy){
+     if(a.dbId||fromDatabase||(!a.sessionId&&(valid().length||bots.list().length)))
+      throw new Error('Das Brettfenster oder das Ziel hat sich geändert. Bitte erneut prüfen.');
+    }else if(!a.dbId||a.newDatabase||(fromDatabase&&(a.sessionId!==undefined||bots.list().length>0)))
+     throw new Error('Nur eine abgeschlossene Botpartie kann als Kopie in eine ausgewählte Datenbank importiert werden.');
+    if(!native?.saveBotAnalysis||(a.sessionId!==undefined&&(!board?.isGameOver||!board.ply)))
+     throw new Error('Nur eine abgeschlossene Botpartie kann als Kopie importiert werden.');
+    if(a.dbId)guardNativeTarget(a.dbId);
+    const uri=new URL(a.uri);
+    if(uri.protocol!=='file:'||uri.host)throw new Error('Ungültiger lokaler PGN-Pfad.');
+    const file=fs.realpathSync(fileURLToPath(uri));
+    const stat=fs.statSync(file);
+    if(!stat.isFile()||stat.size>8*1024*1024||!file.startsWith(home+path.sep)||!/\.pgn$/i.test(file))
+     throw new Error('Bitte eine lokale PGN-Datei mit genau einer Partie auswählen.');
+    const pgn=fs.readFileSync(file,'utf8');
+    const games=parseGames(pgn);
+    if(games.length!==1||games[0].error)throw new Error('Die PGN muss genau eine gültige Partie enthalten.');
+    const game=games[0].game;
+    const moves=game.mainline();
+    const identity=['White','Black','Result','Date'] as const;
+    if(!moves.length||((!newCopy||board)&&!game.isStandardStart)|| (board && (moves.length!==board.ply||
+       moves.some((move,i)=>move.san!==board.moves[i].san)||moves.at(-1)?.fen!==board.fen||
+       identity.some(k=>game.headers[k]!==board.gameInfo.standard[k]))))
+     throw new Error('Der Entwurf passt nicht zur abgeschlossenen Botpartie.');
+    if(newCopy){
+     const {path:dir,title}=a.newDatabase;
+     if(safeFileName(title)!==title||title.startsWith('.')||
+        lib.entries.some(e=>e.name.normalize('NFC').toLowerCase()===title.normalize('NFC').toLowerCase()))
+      throw new Error('Datenbankname ungültig oder bereits vergeben.');
+     const made=createIsolatedDatabase(dir,title);
+     try{
+      const saved=native.saveBotAnalysis(made.entry.id,pgn);
+      return {status:'complete',added:1,skipped:0,uri:saved.uri};
+     }catch(error){
+      lib.remove(made.entry.id,true);
+      if(made.created)fs.rmdirSync(made.dir);
+      throw error;
+     }
+    }
+    const saved=native.saveBotAnalysis(a.dbId,pgn,a.botOriginalId);
+    return {status:'complete',added:saved.result==='added'?1:0,skipped:0,existing:saved.result==='existing',uri:saved.uri};
+   }
    const s=select(a.sessionId);await command(s.id,'guard',{operation:'import'});if(Boolean(a.dbId)===Boolean(a.newDatabase))throw new Error('Pass exactly one of dbId or newDatabase.');
    let file:string;try{const u=new URL(a.uri);if(u.protocol!=='file:'||u.host)throw new Error();file=fs.realpathSync(fileURLToPath(u));}catch{throw new Error('Invalid local file URI');}
    if((!native&&!file.startsWith(home+path.sep))||!fs.statSync(file).isFile())throw new Error('Import file unavailable');
@@ -444,15 +520,23 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
    return {success:true};
   });
   tool('get_filter',z.object(sid).strict(),a=>{const s=select(a.sessionId);const f=searchFilters.get(s.id);if(f&&!f.exportable)throw new Error('Export of this filter is not yet supported');if(!f&&s.viewKey&&!selectedDbs.has(s.id)){if(!native)throw new Error('Existing Ruru database view is not yet supported');const view=s.dbId?native.view(s.dbId,s.viewKey,0,0):undefined;return {filterSet:view?.filterSet??null,activeFilterName:null};}return {filterSet:f?.filterSet??null,activeFilterName:f?.activeFilterName??null};});
-  tool('list_sessions',z.object({}),()=>{const list=valid();const focused=list.find(s=>s.active)??(list.length===1?list[0]:undefined);return list.map(s=>({id:s.id,gameMode:s.playing?'play':s.mode,white:s.white,black:s.black,event:s.event==='?'?null:s.event,gameUri:s.gameUri,dbId:s.dbId,...(native?{active:s.id===focused?.id,databaseName:dbTitle(s.dbId)}:{}),busy:lib.jobs.get(importJobs.get(s.id)??'')?.status==='running'||stagedImports.get(s.id)?.status==='running'?'import':s.busy,lastImport:(()=>{const staged=stagedImports.get(s.id);if(staged)return staged.status==='running'?null:{status:staged.status==='done'?'complete':staged.status,dbId:staged.dbId,added:staged.added,skipped:staged.skipped,...(staged.error?{error:staged.error}:{})};const j=lib.jobs.get(importJobs.get(s.id)??'');return j&&j.status!=='running'?{status:j.status==='done'?'complete':j.status,dbId:j.dbId,added:j.progress.games,skipped:j.progress.skipped??0,...(j.error?{error:j.error}:{})}:null;})() }));});
+  tool('list_sessions',z.object({}),()=>{const botList=bots.list().map(bot=>({...bot,canImportCopy:bot.finished&&Boolean(native?.saveBotAnalysis)}));const list=valid();const focused=botList.length?undefined:list.find(s=>s.active)??(list.length===1?list[0]:undefined);return [...botList,...list.map(s=>({id:s.id,gameMode:s.playing?'play':s.mode,white:s.white,black:s.black,event:s.event==='?'?null:s.event,gameUri:s.gameUri,dbId:s.dbId,...(native?{active:s.id===focused?.id,databaseName:dbTitle(s.dbId)}:{}),busy:lib.jobs.get(importJobs.get(s.id)??'')?.status==='running'||stagedImports.get(s.id)?.status==='running'?'import':s.busy,lastImport:(()=>{const staged=stagedImports.get(s.id);if(staged)return staged.status==='running'?null:{status:staged.status==='done'?'complete':staged.status,dbId:staged.dbId,added:staged.added,skipped:staged.skipped,...(staged.error?{error:staged.error}:{})};const j=lib.jobs.get(importJobs.get(s.id)??'');return j&&j.status!=='running'?{status:j.status==='done'?'complete':j.status,dbId:j.dbId,added:j.progress.games,skipped:j.progress.skipped??0,...(j.error?{error:j.error}:{})}:null;})() }))];});
   tool('validate_fen',z.object({...sid,fen:z.string()}).strict(),a=>{select(a.sessionId);return validFenSyntax(a.fen);});
-  tool('valid_moves',z.object({...sid,square:z.string()}).strict(),a=>command(select(a.sessionId).id,'valid_moves',a));
-  tool('get_game_segment',z.object({...sid,fromMove:z.number().int().min(1),toMove:z.number().int().min(1),unit:z.enum(['fullmove','halfmove']).optional(),analysis:z.boolean().optional()}).strict(),async a=>{const s=select(a.sessionId);const pos=await command(s.id,'get_position',{allMoves:true,includePgn:true});return getGameSegment(pos,a);});
+  tool('valid_moves',z.object({...sid,square:z.string()}).strict(),a=>{
+   const bot=bots.position(a.sessionId,false);
+   if(bot)return bot.isGameOver ? [] : legalMovesFrom(Position.fromFen(bot.fen), a.square);
+   return command(select(a.sessionId).id,'valid_moves',a);
+  });
+  tool('get_game_segment',z.object({...sid,fromMove:z.number().int().min(1),toMove:z.number().int().min(1),unit:z.enum(['fullmove','halfmove']).optional(),analysis:z.boolean().optional()}).strict(),async a=>{
+   const pos=bots.position(a.sessionId,true)??await command(select(a.sessionId).id,'get_position',{allMoves:true,includePgn:true});
+   return getGameSegment(pos,a);
+  });
   tool('get_position',z.object({...sid,allMoves:z.boolean().optional(),includePgn:z.boolean().optional(),includeVariations:z.boolean().optional()}).strict(),async a=>{
+   const bot=bots.position(a.sessionId,Boolean(a.includePgn));
+   if(bot)return {...bot,board:formatBoard(bot.fen)};
+   if(a.sessionId?.startsWith('bot:'))throw new Error('Das Botbrett ist nicht mehr geöffnet.');
    const s=select(a.sessionId),pos=await command(s.id,'get_position',a),cfg=playConfigs.get(s.id);
-   const lines=String(pos.fen).split(' ')[0].split('/').map((rank,i)=>`${8-i} | ${rank.replace(/[1-8]/g,n=>'.'.repeat(Number(n))).split('').join('  ')} |`);
-   const border='  +------------------------+';
-   const board=[border,...lines,border,'    a  b  c  d  e  f  g  h'].join('\n');
+   const board=formatBoard(pos.fen);
    const players={w:s.mode==='play'&&cfg?.whiteEngine?'engine':'manual',b:s.mode==='play'&&(cfg?.blackEngine||(!cfg&&Boolean(defaultEngine()||lib.settings.engines.length)))?'engine':'manual'};
    return {...pos,board,players,...(native?{sessionId:s.id,dbId:s.dbId,databaseName:dbTitle(s.dbId),gameUri:s.gameUri}: {})};
   });
@@ -468,8 +552,18 @@ export function registerTestMcp(router:Router, analysis:AnalysisManager, default
    if(s.mode==='play'){const cfg=playConfigs.get(s.id);if(cfg?.status!=='running')throw new Error('Game is not running');await command(s.id,'play_move',a);return true;}
    if(s.mode==='library'){const before=s.bridgeId,changesSource=Boolean(s.gameUri);await command(s.id,'library_move',a);if(changesSource)await waitForBridge(s.id,before);const current=sessions.get(s.id);if(current)current.gameUri=null;}else if(s.mode==='annotation')await command(s.id,'make_move',a);else throw new Error('Annotation mode required');if(kibitzers.isRunning(s.id))await start(s);return true;
   });
+  const boardSquare=z.string().regex(/^[a-h][1-8]$/);
+  const color=z.enum(['green','yellow','red','orange','blue','cyan']).optional();
+  tool('set_board_markup',z.object({...sid,pathKey:z.string(),
+    arrows:z.array(z.object({from:boardSquare,to:boardSquare,color}).strict()).max(256).optional(),
+    squares:z.array(z.object({square:boardSquare,color}).strict()).max(64).optional()
+  }).strict(),a=>{
+   const s=select(a.sessionId);
+   if(s.mode!=='annotation')throw new Error('Annotation mode required');
+   return command(s.id,'set_board_markup',a);
+  });
   tool('set_nags',z.object({...sid,pathKey:z.string(),nags:z.array(z.number().int().min(0).max(255))}).strict(),a=>{const s=select(a.sessionId);if(s.mode!=='annotation')throw new Error('Annotation mode required');return command(s.id,'set_nags',a);});
-  for(const name of ['delete_node','promote_variation','demote_variation'] as const){
+  for(const name of ['delete_node','promote_variation','demote_variation','promote_transposition'] as const){
    tool(name,z.object({...sid,pathKey:z.string()}).strict(),a=>{const s=select(a.sessionId);if(s.mode!=='annotation')throw new Error('Annotation mode required');return command(s.id,name,a);});
   }
   tool('save_game',z.object({...sid,dbId:z.string().optional()}).strict(),async a=>{

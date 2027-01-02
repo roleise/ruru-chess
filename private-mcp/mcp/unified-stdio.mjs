@@ -1,3 +1,4 @@
+import toolLocales from './tool-locales.json' with { type: 'json' };
 /** One compact chat-facing catalogue, preserving access to each native tool. */
 import {spawn} from 'node:child_process';
 import readline from 'node:readline';
@@ -6,7 +7,7 @@ import {compositeTools,executeComposite,vocabularyScore} from './composite-tools
 import {createSemanticSearch} from './semantic-tools.mjs';
 
 // The six previous manually approved operations and explicit annotation changes.
-export const manualTools=new Set(['create_database','sync_source','import_file','copy_games','save_game','save_kibitzer_options_as_default','set_comment','set_nags','delete_node','promote_variation','demote_variation']);
+export const manualTools=new Set(['create_database','sync_source','import_file','copy_games','save_game','save_kibitzer_options_as_default','set_comment','set_nags','delete_node','promote_variation','demote_variation','set_board_markup','promote_transposition']);
 // Keep the visible catalogue at eight tools so Cherry can expose them directly.
 const directNames=['get_game_segment'];
 const legacyDirectNames=['list_sessions','get_position','list_databases','list_sync_sources',...directNames];
@@ -17,7 +18,9 @@ const invokeTool={name:'call_chess_tool',description:'Führt eine native Funktio
 const writeTool={name:'call_chess_write',description:'Manuelle Freigabe: dauerhafte Speicherung, Import, Synchronisierung oder Kommentar-/Variantenänderung. Nur auf ausdrücklichen Auftrag.',inputSchema:schema({...invokeSchema.properties,allowClear:{type:'boolean'}},['name','arguments'])};
 const text=value=>({content:[{type:'text',text:JSON.stringify(value)}]});
 const failure=message=>({...text({error:String(message)}),isError:true});
-const norm=s=>s.toLowerCase().replace(/[^a-z0-9äöüß]/g,'');
+const norm=s=>s.toLowerCase().normalize('NFC').replace(/[^a-z0-9äöüß\p{Script=Greek}]/gu,'');
+const language = ['en','el'].includes(process.env.SCHACH_LANGUAGE) ? process.env.SCHACH_LANGUAGE : 'de';
+const description = (name, fallback) => language === 'de' ? fallback : toolLocales[name]?.[language] ?? fallback;
 
 // A language model may explicitly use a conventional focus alias in an optional session field.
 // This resolves the documented alias to the focused native session rather than guessing an ID.
@@ -52,11 +55,28 @@ function compactSchema(value){
 }
 export function makeUnifiedCatalogue(native){
  const direct=directNames.map(name=>name==='get_game_segment'?segmentTool:native.get(name)).filter(Boolean);
- return [...direct,...compositeTools,findTool,invokeTool,writeTool].map(t=>({...t,description:visibleDescriptions[t.name],inputSchema:compactSchema(t.inputSchema)}));
+ return [...direct,...compositeTools,findTool,invokeTool,writeTool].map(t=>({...t,description:description(t.name,visibleDescriptions[t.name]),inputSchema:compactSchema(t.inputSchema)}));
 }
 // Narrow combinations of action and object words distinguish similar embeddings.
 // A match only affects discovery: execution still uses the normal validated route.
 const intentRules = [
+ ['read_help', /(?:ανάγνωση|διάβασε|read)/, /(?:βοήθεια|οδηγ|help|guide)/],
+ ['show_help', /(?:εμφάνισε|άνοιξε|δείξε|open|show)/, /(?:βοήθεια|οδηγ|help|guide)/],
+ ['promote_transposition', /(?:μετάθεση|αντιμετάθεση|transposition)/, /(?:κύρια|προώθηση|προώθησε|promote|main line)/],
+ ['list_databases', /(?:λίστα|ποιες|όλες|δείξε|εμφάνισε)/, /(?:βάσεις|βάσεων)/],
+ ['list_sessions', /(?:ανοιχτ|ενεργ|όλες|λίστα|δείξε)/, /(?:σκακιέρ|παρτίδ|παράθυρ)/],
+ ['get_current_game', /(?:τρέχουσα παρτίδα|ποιος παίζει|ποιος έχει σειρά|τι παρτίδα|ποια παρτίδα)/],
+ ['get_position', /(?:τρέχουσα θέση|θέση στη σκακιέρα|δείξε τη θέση)/],
+ ['valid_moves', /(?:νόμιμες κινήσεις|επιτρεπτές κινήσεις|πού μπορεί να πάει)/],
+ ['get_analysis', /(?:τι λέει το stockfish|αξιολόγηση της θέσης|αποτελέσματα ανάλυσης)/],
+ ['search_database_games', /(?:βρες|αναζήτησε|αναζήτηση)/, /(?:παρτίδ|παιχνίδ)/],
+ ['get_database_summary', /(?:πόσες|πλήθος|αριθμός)/, /(?:παρτίδ|παιχνίδ)/, /(?:βάση|βάσεις)/],
+ ['list_engines', /(?:μηχανές|μηχανών)/, /(?:λίστα|εγκατεστημέν|ποιες|διαθέσιμες)/],
+ ['list_engines', /(?:list|available|installed)/, /engines/],
+ ['next_move', /(?:επόμενη κίνηση|επόμενο βήμα)/],
+ ['previous_move', /(?:προηγούμενη κίνηση|ένα βήμα πίσω)/],
+ ['go_to_start', /(?:αρχική θέση|αρχή της παρτίδας)/],
+ ['go_to_end', /(?:τελική θέση|τέλος της παρτίδας)/],
  ['get_database_summary', /\b(zähl\w*|anzahl|umfang|bestand|wie viele|how many|count)\b/, /\b(schachbibliothek\w*|partienarchiv\w*|partiensammlung\w*|library)\b/],
  ['get_database_summary', /\b(zähl\w*|anzahl|umfang|bestand|wie viele|how many|count)\b/, /\b(partien|spiele|games)\b/, /\b(datenbank\w*|database\w*|bibliothek\w*|megabase|mega database|my games)\b/],
  ['list_databases', /\b(wie viele|how many|welche|which|list)\b/, /\b(datenbanken|databases|bibliotheken)\b/],
@@ -67,6 +87,8 @@ const intentRules = [
  ['start_kibitzer', /\b(rechnerei|rechnen|analyse\w*|stockfish|engine|calculation|analysis)\b/, /\b(start\w*|beginn\w*|einschalt\w*|hochfahr\w*|begin|start)\b/],
  ['next_move', /\b(nächsten|folgenden|next|weiter)\b/, /\b(einzelzug\w*|halbzug\w*|zug|move)\b/],
  ['previous_move', /\b(vorigen|vorherigen|previous|zurück|back)\b/, /\b(einzelzug\w*|halbzug\w*|zug|move)\b/],
+ ['set_board_markup', /\b(setz\w*|zeichne\w*|markier\w*|lösche\w*|draw|mark)\b/, /\b(pfeil\w*|markierung\w*|feld\w*|arrow\w*|square\w*)\b/],
+ ['promote_transposition', /\b(mach\w*|tausche\w*|bevorzug\w*|promote)\b/, /\b(zugumstellung\w*|transposition\w*)\b/],
  ['set_comment', /\b(setz\w*|schreib\w*|füg\w*|trag\w*|add|write|insert)\b/, /\b(kommentar\w*|anmerkung\w*|notiz\w*|erklärenden satz|comment|annotation)\b/],
  ['promote_variation', /\b(alternativlinie\w*|nebenvariante\w*|side line|variation)\b.*\b(hauptstamm\w*|hauptlinie\w*|hauptvariante\w*|main line)\b/, /\b(in den|in die|zur|zum|als|make|promote|to the)\b/],
  ['demote_variation', /\b(hauptlinie\w*|hauptvariante\w*|main line)\b.*\b(alternativlinie\w*|nebenvariante\w*|side line)\b/, /\b(zur|zum|als|make|demote|to the)\b/],
@@ -85,17 +107,26 @@ function lexicalCandidates(native,query){
  const q=norm(query);if(!q)throw Error('Suchbegriff erforderlich.');
  return [...native.values(),...compositeTools].map(t=>{
   const lexical=vocabularyScore(t.name,query);
+  const el=norm(toolLocales[t.name]?.el??'');
+  const en=norm(toolLocales[t.name]?.en??'');
+  const translated = [el,en].some(value=>value===q) ? 90 : [el,en].some(value=>value.includes(q)) ? 10 : 0;
   const preferred=lexical>0&&compositeTools.some(c=>c.name===t.name)?4:0;
-  const score=Math.max(norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0,lexical+preferred);
+  const score=Math.max(norm(t.name)===q?100:norm(t.name).includes(q)?50:norm(t.description??'').includes(q)?10:0,lexical+preferred,translated);
   return {t,score};
  }).sort((a,b)=>b.score-a.score);
 }
 function renderCandidates(native,ranked,method){
- const found=ranked.slice(0,4).map(({t,similarity})=>({name:t.name,description:(t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool',...(similarity===undefined?{}:{semanticSimilarity:Number(similarity.toFixed(3))})}));
+ const found=ranked.slice(0,4).map(({t,similarity})=>({name:t.name,description:description(t.name,t.description??'').slice(0,250),inputSchema:t.inputSchema,invokeVia:(directNames.includes(t.name)||compositeTools.some(c=>c.name===t.name))?t.name:manualTools.has(t.name)?'call_chess_write':'call_chess_tool',...(similarity===undefined?{}:{semanticSimilarity:Number(similarity.toFixed(3))})}));
  return found.length?{firstCandidateDe:`Werkzeug: ${found[0].name}\nAufrufweg: ${found[0].invokeVia}`,tools:found,matchMethod:method}:{tools:[],matchMethod:method,availableNames:[...native.keys(),...compositeTools.map(t=>t.name)]};
 }
 export function lookupTools(native,query){
- return renderCandidates(native,lexicalCandidates(native,query).filter(row=>row.score),'lexical');
+ const candidates=lexicalCandidates(native,query);
+ const lexical=candidates.filter(row=>row.score);
+ if (candidates[0]?.score!==100) {
+  const intent=intentCandidates(candidates,query);
+  if (intent.length===1) return renderCandidates(native,intent,'intent');
+ }
+ return renderCandidates(native,lexical,'lexical');
 }
 export async function lookupToolsSemantic(native,query,semanticSearch){
  const candidates=lexicalCandidates(native,query);
@@ -104,7 +135,7 @@ export async function lookupToolsSemantic(native,query,semanticSearch){
  // Exact logical names always take precedence over natural-language rules.
  if(first?.score===100)return {...renderCandidates(native,lexical,'lexical'),needsClarification:false};
  const intents=intentCandidates(candidates,query);
- const negative=/\b(?:nicht|keine[nmr]?|niemals|never|don't|do not|no)\b/i.test(query);
+ const negative=/\b(?:nicht|keine[nmr]?|niemals|never|don't|do not|no)\b|(?:μην|χωρίς|όχι|ποτέ)/i.test(query);
  const uncertainIntent=negative&&intents[0]?.t.name!=='stop_kibitzer';
  if(intents.length===1){
   const target=intents[0];

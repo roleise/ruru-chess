@@ -1,13 +1,13 @@
+import { Worker } from 'node:worker_threads';
 /**
- * Μηχανές UCI (π.χ. Stockfish): εκκίνηση, επιλογές, ανάλυση με πολλές γραμμές
- * (MultiPV), μετατροπή των γραμμών σε SAN και ανάλυση ολόκληρης παρτίδας.
+ * UCI engines (e.g. Stockfish): startup, options, multi-line analysis
+ * (MultiPV), converting lines to SAN, and full-game analysis.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { Worker } from 'node:worker_threads';
 import { Position } from '../core/chess.ts';
 
 export interface UciOption {
@@ -23,7 +23,7 @@ export interface EngineIdentity {
   name: string;
   author: string;
   options: UciOption[];
-  /** το build του Stockfish (εντολή «compiler»), π.χ. «BMI2 / AVX2» */
+  /** Stockfish build ("compiler" command), e.g. "BMI2 / AVX2" */
   build?: string;
 }
 
@@ -31,11 +31,12 @@ export interface PvLine {
   multipv: number;
   depth: number;
   seldepth: number;
-  /** αξιολόγηση από την πλευρά των λευκών, σε εκατοστά πιονιού */
+  /** evaluation from White's perspective, in centipawns */
   cp: number | null;
-  /** ματ σε n (θετικό: κερδίζουν τα λευκά) */
+  /** checkmate in n (positive: White is winning) */
   mate: number | null;
-  /** Win/draw/loss probabilities in permille, from White’s perspective when provided by UCI. */
+  /** win/draw/loss permilles (0..1000) from White's perspective when UCI_ShowWDL is enabled */
+  wdl?: [number, number, number];
   wdlWhite?: { win: number; draw: number; loss: number };
   bound: '' | 'lower' | 'upper';
   nodes: number;
@@ -74,8 +75,8 @@ function parseOption(line: string): UciOption | null {
 }
 
 /**
- * Σύντομη ετικέτα από την απάντηση του Stockfish στο «compiler» (γραμμή «Compilation settings», π.χ.
- * «64bit BMI2 AVX2 SSE41 SSSE3 SSE2 POPCNT» → «BMI2 / AVX2»)· undefined αν η μηχανή δεν την έδωσε.
+ * Short label from Stockfish's "compiler" response ("Compilation settings" line, e.g.
+ * "64bit BMI2 AVX2 SSE41 SSSE3 SSE2 POPCNT" -> "BMI2 / AVX2"); undefined if not provided by the engine.
  */
 export function buildLabel(lines: string[]): string | undefined {
   const value = (key: string) => lines.find((l) => l.startsWith(key))?.slice(key.length).replace(/^\s*:/, '').trim();
@@ -96,7 +97,7 @@ export function buildLabel(lines: string[]): string | undefined {
   return arch && !arch.startsWith('(') ? arch : undefined;
 }
 
-/** Μία διεργασία μηχανής UCI. */
+/** A single UCI engine process. */
 export class UciEngine {
   readonly exe: string;
   private proc: ChildProcessWithoutNullStreams | null = null;
@@ -105,21 +106,21 @@ export class UciEngine {
   identity: EngineIdentity = { name: '', author: '', options: [] };
   private searching = false;
   private stopWaiters: Array<() => void> = [];
-  /** όσα περιμένουν απάντηση (request, analyse): απορρίπτονται αμέσως αν η μηχανή σταματήσει */
+  /** pending operations awaiting a response (request, analyse): rejected immediately if the engine stops */
   private waiting = new Set<(err: Error) => void>();
-  /** όσοι περιμένουν να κλείσει η διεργασία (quit) */
+  /** callers waiting for the process to exit (quit) */
   private exitWaiters: Array<() => void> = [];
-  /** γιατί σταμάτησε η μηχανή· από εκεί και πέρα κάθε request / analyse απορρίπτεται αμέσως */
+  /** reason the engine stopped; from this point on, every request / analyse is rejected immediately */
   private failure: Error | null = null;
   private exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
   private quitting = false;
   private killTimer: NodeJS.Timeout | null = null;
-  /** η τελευταία γραμμή στο stderr (για το μήνυμα σφάλματος) */
+  /** last line from stderr (for the error message) */
   private lastErr = '';
-  /** αυξάνεται σε κάθε stop() και analyse(): μια analyse που περιμένει ακόμα δεν στέλνει «go» μετά από αυτά */
+  /** incremented on every stop() and analyse(): a still-pending analyse skips sending "go" after these */
   private gen = 0;
   exited = false;
-  /** ορίσματα γραμμής εντολών (π.χ. Lc0: --weights=…, ώστε τα βάρη να υπάρχουν πριν από το isready) */
+  /** command-line arguments (e.g. Lc0: --weights=..., so weights are loaded before isready) */
   readonly args: string[];
 
   constructor(exe: string, args: string[] = []) {
@@ -127,7 +128,7 @@ export class UciEngine {
     this.args = args;
   }
 
-  /** Κάθε γραμμή της μηχανής (π.χ. τα «info string» του Lc0)· επιστρέφει τη συνάρτηση που σταματά την ακρόαση. */
+  /** Each line output by the engine (e.g. Lc0's "info string"); returns an unsubscribe function. */
   onLine(fn: (line: string) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -140,17 +141,17 @@ export class UciEngine {
     try {
       proc = spawn(this.exe, this.args, { cwd: path.dirname(this.exe), windowsHide: true });
     } catch (err) {
-      // στα Windows ένα αρχείο που δεν είναι πρόγραμμα πετάει εδώ («spawn UNKNOWN»), όχι με το event «error»
+      // on Windows, a non-executable file throws here ("spawn UNKNOWN") rather than emitting an "error" event
       this.fail(this.spawnError(err as NodeJS.ErrnoException));
       throw this.failure;
     }
     this.proc = proc;
-    // δεν ξεκίνησε (ENOENT, EACCES, όχι εκτελέσιμο): ό,τι περιμένει απορρίπτεται αμέσως
+    // failed to start (ENOENT, EACCES, not executable): reject all pending waiters immediately
     proc.on('error', (err: NodeJS.ErrnoException) => this.fail(this.spawnError(err)));
     proc.on('exit', (code, signal) => {
       this.exitInfo = { code, signal };
       this.markExited();
-      // οι τελευταίες γραμμές (π.χ. bestmove) διαβάζονται ως το «close»· αν αυτό αργήσει, απόρριψη σε 200 ms
+      // final lines (e.g. bestmove) are read until "close"; if that delays, reject after 200 ms
       setTimeout(() => this.fail(), 200).unref();
     });
     proc.on('close', () => this.fail());
@@ -177,9 +178,9 @@ export class UciEngine {
         if (o) id.options.push(o);
       }
       return line === 'uciok';
-    }, timeoutMs === undefined ? 10000 : Math.max(1, deadline! - Date.now()));
+    }, timeoutMs ?? 10000);
     this.identity = id;
-    if(waitReady)await this.ready(deadline === undefined ? 30000 : Math.max(1, deadline - Date.now()));
+    if (waitReady) await this.ready(deadline === undefined ? 30000 : Math.max(1, deadline - Date.now()));
     return id;
   }
 
@@ -207,7 +208,7 @@ export class UciEngine {
     if (this.quitting) return new Error(`Η μηχανή ${this.label} έκλεισε`);
     const code = this.exitInfo?.code ?? null;
     const signal = this.exitInfo?.signal ?? null;
-    // SIGILL στο Linux / macOS, STATUS_ILLEGAL_INSTRUCTION (0xC000001D) στα Windows
+    // SIGILL on Linux / macOS, STATUS_ILLEGAL_INSTRUCTION (0xC000001D) on Windows
     const illegal = signal === 'SIGILL' || (code !== null && code >>> 0 === 0xc000001d);
     const why = illegal ? 'ο επεξεργαστής δεν υποστηρίζει τις εντολές της (illegal instruction)' : signal ? `σήμα ${signal}` : `κωδικός ${code}`;
     return new Error(`Η μηχανή ${this.label} σταμάτησε απρόσμενα (${why})${this.lastErr ? `: ${this.lastErr}` : ''}`);
@@ -219,7 +220,7 @@ export class UciEngine {
     for (const w of this.stopWaiters.splice(0)) w();
   }
 
-  /** Η διεργασία τελείωσε (ή δεν ξεκίνησε): απορρίπτει ό,τι περιμένει και καθαρίζει ακροατές, readline και χρονόμετρα. */
+  /** Process exited (or failed to start): rejects all pending waiters and cleans up listeners, readline, and timers. */
   private fail(err?: Error): void {
     if (this.failure) return;
     this.markExited();
@@ -259,8 +260,8 @@ export class UciEngine {
   }
 
   /**
-   * Το build του Stockfish («compiler» → π.χ. «BMI2 / AVX2»). Αμέσως μετά πάει «isready» και οι γραμμές μαζεύονται ως
-   * το «readyok»: μια μηχανή που αγνοεί το «compiler» δεν κάνει κανέναν να περιμένει. undefined αν δεν υπάρχει.
+   * Stockfish build ("compiler" -> e.g. "BMI2 / AVX2"). Immediately followed by "isready", collecting lines until
+   * "readyok": an engine that ignores "compiler" won't block anything. Returns undefined if unavailable.
    */
   async buildInfo(): Promise<string | undefined> {
     const lines: string[] = [];
@@ -297,23 +298,22 @@ export class UciEngine {
   }
 
   /**
-   * Ανάλυση θέσης. Το onUpdate καλείται (με περιορισμό συχνότητας) με όλες τις
-   * γραμμές· επιστρέφει όταν τελειώσει η αναζήτηση.
+   * Analyze a position. Calls onUpdate (throttled) with all lines;
+   * resolves when the search finishes.
    */
   async analyse(
     fen: string,
-    limits: { infinite?: boolean; movetime?: number; depth?: number; nodes?: number; searchMoves?: string[] },
+    limits: { infinite?: boolean; movetime?: number; depth?: number; nodes?: number; searchmoves?: string[] },
     multipv: number,
     onUpdate: (u: AnalysisUpdate) => void,
     throttleMs = 150,
-    /** η παρτίδα ως εδώ (αρχική θέση και κινήσεις UCI): η μηχανή βλέπει τις επαναλήψεις */
+    /** game history so far (initial position and UCI moves) so the engine sees repetitions */
     history?: { startFen: string; moves: string[] },
   ): Promise<AnalysisUpdate> {
     if (this.failure) throw this.failure;
     const gen = ++this.gen;
     await this.halt();
     const pos = Position.fromFen(fen);
-    if (limits.searchMoves?.some(u => !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u) || !pos.parseUci(u))) throw new Error('Invalid search move');
     const whiteToMove = pos.turn === 0;
     const lines = new Map<number, PvLine>();
     let hashfull = 0;
@@ -331,10 +331,10 @@ export class UciEngine {
     };
     this.setOption('MultiPV', multipv);
     await this.ready();
-    // ενδιάμεσα ήρθε stop() ή νεότερη analyse (π.χ. «Στάση» ενώ άλλαζε η θέση): χωρίς «go», αλλιώς η μηχανή τρέχει αθέατη
+    // stop() or a newer analyse arrived in between (e.g. "Stop" while changing position): skip "go" so the engine doesn't run invisibly
     if (gen !== this.gen) return snapshot(true);
     if (this.failure) throw this.failure;
-    // Chess960: η μηχανή θέλει X-FEN και δίνει το ροκέ ως «βασιλιάς πάνω στον πύργο»
+    // Chess960: the engine expects X-FEN and outputs castling as king-takes-rook
     this.setOption('UCI_Chess960', pos.chess960);
     this.send(history?.moves.length ? `position fen ${history.startFen} moves ${history.moves.join(' ')}` : `position fen ${fen}`);
     let resolveDone!: (u: AnalysisUpdate) => void;
@@ -343,7 +343,7 @@ export class UciEngine {
       resolveDone = res;
       rejectDone = rej;
     });
-    // η μηχανή σταμάτησε πριν από το bestmove (κρασάρισμα, quit): αμέσως reject, όχι Promise που δεν τελειώνει ποτέ
+    // engine stopped before bestmove (crash, quit): reject immediately instead of leaving a hanging Promise
     const abort = (err: Error) => {
       if (pending) clearTimeout(pending);
       this.listeners.delete(listener);
@@ -355,7 +355,7 @@ export class UciEngine {
         if (!pv) return;
         if (pv.bound && lines.has(pv.multipv)) return;
         lines.set(pv.multipv, pv);
-        // όταν αλλάζει το βάθος, οι γραμμές με μεγαλύτερο multipv είναι παλιές· κρατιούνται ως έχουν
+        // when depth changes, lines with a higher multipv are stale; keep them as is
         if (Date.now() - last > throttleMs) emit();
         else if (!pending) pending = setTimeout(emit, throttleMs);
       } else if (line.startsWith('info ')) {
@@ -380,22 +380,22 @@ export class UciEngine {
       if (limits.nodes) go += ` nodes ${limits.nodes}`;
       if (go === 'go') go += ' infinite';
     }
-    if (limits.searchMoves?.length) go += ` searchmoves ${limits.searchMoves.join(' ')}`;
+    if (limits.searchmoves?.length) go += ` searchmoves ${limits.searchmoves.join(' ')}`;
     this.searching = true;
     this.send(go);
     return done;
   }
 
-  /** «quit» και, αν η μηχανή δεν κλείσει σε 1,5″, τερματισμός· το Promise τελειώνει όταν κλείσει η διεργασία. */
+  /** Sends "quit" and force-kills if the engine does not exit within 1.5s; resolves when the process closes. */
   quit(): Promise<void> {
     if (!this.proc || this.failure) return Promise.resolve();
     const closed = new Promise<void>((r) => this.exitWaiters.push(r));
-    // ήδη τερματίστηκε (ή κλείνει): μόνο αναμονή, ώστε να μείνει ο πραγματικός λόγος στο μήνυμα
+    // already exited (or closing): just wait so the original reason stays in the error message
     if (this.quitting || this.exited) return closed;
     this.quitting = true;
     this.send('quit');
     const p = this.proc;
-    // αγνόησε το «quit» για 1,5″: τερματισμός χωρίς δεύτερη ευκαιρία (το χρονόμετρο δεν κρατά ζωντανό τον server)
+    // ignored "quit" for 1.5s: force-kill with no second chance (timer does not keep the server alive)
     this.killTimer = setTimeout(() => {
       if (!this.exited) p.kill('SIGKILL');
     }, 1500);
@@ -441,11 +441,15 @@ export function parseInfo(line: string, pos: Position, whiteToMove: boolean): Pv
         break;
       }
       case 'wdl': {
-        const values = t.slice(i + 1, i + 4).map(Number);
-        if (values.length === 3 && values.every(v => Number.isInteger(v) && v >= 0 && v <= 1000) && values.reduce((a,b) => a+b, 0) === 1000) {
-          const [win, draw, loss] = values;
-          pv.wdlWhite = whiteToMove ? {win, draw, loss} : {win:loss, draw, loss:win};
-          i += 3;
+        const w = Number(t[++i]);
+        const d = Number(t[++i]);
+        const l = Number(t[++i]);
+        if (Number.isFinite(w) && Number.isFinite(d) && Number.isFinite(l) && w >= 0 && d >= 0 && l >= 0) {
+          pv.wdl = whiteToMove ? [w, d, l] : [l, d, w];
+          if (pv.wdl.every(Number.isInteger) && w + d + l === 1000) {
+            const [win, draw, loss] = pv.wdl;
+            pv.wdlWhite = { win, draw, loss };
+          }
         }
         break;
       }
@@ -458,7 +462,7 @@ export function parseInfo(line: string, pos: Position, whiteToMove: boolean): Pv
     }
   }
   if (!pv.uci.length) return null;
-  // μετατροπή σε SAN
+  // convert to SAN
   let k = 0;
   for (const u of pv.uci) {
     const m = pos.parseUci(u);
@@ -471,12 +475,12 @@ export function parseInfo(line: string, pos: Position, whiteToMove: boolean): Pv
   return pv;
 }
 
-/** Ονόματα αρχείων που δεν είναι προγράμματα (κείμενο, κώδικας, δεδομένα, αρχειοθήκες, manpage), για Linux / macOS. */
+/** Non-executable filenames (text, source, data, archives, manpages) for Linux / macOS. */
 export const NOT_PROGRAM = /\.(txt|md|rst|1|c|cc|cpp|h|hpp|nnue|pb|onnx|bin|json|ya?ml|toml|ini|cfg|pdf|html?|xml|csv|log|sh|py|bat|cmd|ps1|zip|7z|rar|tar|gz|tgz|xz|bz2|zst|exe|dll|so|dylib|png|jpe?g|svg|ico)$/i;
 
 const ENGINE_NAME = /^(stockfish|lc0|komodo|berserk|dragon|obsidian|torch)/i;
 
-/** Οι φάκελοι όπου ψάχνει η `discoverEngines` σε κάθε λειτουργικό. */
+/** Directories searched by `discoverEngines` on each OS. */
 function engineRoots(platform: NodeJS.Platform): string[] {
   if (platform === 'win32') {
     const home = process.env.USERPROFILE || os.homedir();
@@ -493,9 +497,9 @@ function engineRoots(platform: NodeJS.Platform): string[] {
 }
 
 /**
- * Εύρεση μηχανών UCI που υπάρχουν ήδη στον υπολογιστή. Windows: `.exe` με γνωστό όνομα. Linux / macOS: εκτελέσιμα
- * (X_OK) με γνωστό όνομα, χωρίς κείμενα / κώδικα / αρχειοθήκες, και μέσω συνδέσμων (Homebrew)· ένα αρχείο μία φορά
- * (realpath: π.χ. /bin ↔ /usr/bin). `roots`: άλλοι φάκελοι (τεστ).
+ * Discover existing UCI engines on the system. Windows: `.exe` with a known name. Linux / macOS: executables
+ * (X_OK) with a known name, excluding text / source / archives, following symlinks (Homebrew); deduplicated
+ * by realpath (e.g. /bin <-> /usr/bin). `roots`: extra directories (for tests).
  */
 export function discoverEngines(platform: NodeJS.Platform = process.platform, roots: string[] = engineRoots(platform)): string[] {
   const win = platform === 'win32';
@@ -514,7 +518,7 @@ export function discoverEngines(platform: NodeJS.Platform = process.platform, ro
       if (it.isDirectory() && depth > 0) walk(p, depth - 1);
       else if ((it.isFile() || it.isSymbolicLink()) && isEngine(it.name)) {
         try {
-          // ο σύνδεσμος πρέπει να δείχνει σε αρχείο (όχι σπασμένος, όχι φάκελος)
+          // symlink must point to a regular file (not broken, not a directory)
           if (!fs.statSync(p).isFile()) continue;
           if (!win) fs.accessSync(p, fs.constants.X_OK);
           const real = fs.realpathSync(p);
@@ -523,7 +527,7 @@ export function discoverEngines(platform: NodeJS.Platform = process.platform, ro
           seen.add(key);
           out.push(p);
         } catch {
-          // σπασμένος σύνδεσμος ή όχι εκτελέσιμο
+          // broken symlink or not executable
         }
       }
     }
@@ -532,9 +536,6 @@ export function discoverEngines(platform: NodeJS.Platform = process.platform, ro
   return out;
 }
 
-
-// Directory scans can block on network volumes or macOS filesystem prompts.
-// Keep the HTTP event loop responsive and coalesce concurrent discovery requests.
 let engineDiscovery: Promise<string[]> | undefined;
 export async function discoverEnginesAsync(): Promise<string[]> {
   if (!engineDiscovery) {

@@ -1,4 +1,4 @@
-/** Ο τοπικός server δέχεται μόνο την ίδια την εφαρμογή (DNS rebinding, CSRF, clickjacking) και τα εισαγωγικά του PowerShell. */
+/** The local server accepts only the app itself (DNS rebinding, CSRF, clickjacking) and PowerShell quoting. */
 import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
@@ -39,6 +39,10 @@ describe('τοπικός server: μόνο η ίδια η εφαρμογή', () =
     for (const h of [{}, { host: `localhost:${port}`, origin: `http://localhost:${port}` }, { origin: self, 'sec-fetch-site': 'same-origin' }, { 'sec-fetch-site': 'none' }] as Array<Record<string, string>>) {
       for (const m of ['GET', 'POST']) expect(await send(h, m)).toMatchObject({ status: 200, ran: true });
     }
+  });
+
+  it('δεν κλείνει σε λίγα δευτερόλεπτα τη σύνδεση όπου ίσως περιμένει ήδη ένα αίτημα', () => {
+    expect(server.keepAliveTimeout).toBeGreaterThanOrEqual(60_000);
   });
 
   it('απορρίπτει ξένο Host (DNS rebinding), και στα στατικά και στα events', async () => {

@@ -1,19 +1,30 @@
-/** Μικρά κοινά στοιχεία: διάλογος, μενού περιβάλλοντος, μηνύματα. */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+/** Small shared UI elements: dialog, context menu, messages. */
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useApp } from '../store.ts';
 import { L } from '../i18n.ts';
 
-export function Dialog({ title, onClose, children, footer, width }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+/** The dialogs that are open, the top one last. Esc belongs to that one: the search under the position setup stays. */
+const openDialogs: symbol[] = [];
+
+/** `dirty`: something was written in it. Then a click outside does not close it, and Esc asks first. */
+export function Dialog({ title, onClose, children, footer, width, dirty = false }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number; dirty?: boolean }) {
+  const [me] = useState(() => Symbol());
+  useEffect(() => {
+    openDialogs.push(me);
+    return () => void openDialogs.splice(openDialogs.indexOf(me), 1);
+  }, [me]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape' || openDialogs.at(-1) !== me) return;
+      e.stopImmediatePropagation();
+      if (!dirty || window.confirm(L('Να κλείσει χωρίς να κρατηθούν οι αλλαγές;', 'Close without keeping your changes?'))) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [me, onClose, dirty]);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !dirty && onClose()}>
       <div className="modal" style={width ? { width } : undefined} role="dialog" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
@@ -28,9 +39,12 @@ export function Dialog({ title, onClose, children, footer, width }: { title: str
   );
 }
 
+/** Is a small window open on top? Then the keys are its own. (One that waits in a hidden tab does not count.) */
+export const dialogOnTop = () => [...document.querySelectorAll('.modal-backdrop')].some((el) => el.getClientRects().length > 0);
+
 /**
- * Μικρό παράθυρο διαλόγου σαν των Windows (ερωτήσεις αποθήκευσης, επιλογή βάσης):
- * μπλε γραμμή τίτλου, περιεχόμενο, κουμπιά κάτω δεξιά. Esc = κλείσιμο.
+ * Small Windows-style dialog window (save prompts, database picker):
+ * blue title bar, content, buttons bottom-right. Esc = close.
  */
 export function WinDialog({ title, onClose, children, footer, width = 380 }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; width?: number }) {
   useEffect(() => {
@@ -67,19 +81,19 @@ export interface MenuItem {
   danger?: boolean;
   separator?: boolean;
   shortcut?: string;
-  /** σύμβολο σε δική του στήλη αριστερά (π.χ. «!?» στα υπομενού συμβόλων) */
+  /** symbol in its own left column (e.g. "!?" in symbol submenus) */
   symbol?: string;
-  /** σημάδι ✓ (π.χ. το σύμβολο που έχει ήδη η κίνηση) */
+  /** checkmark ✓ (e.g. the symbol already assigned to the move) */
   checked?: boolean;
-  /** υπομενού: ανοίγει με το ποντίκι από πάνω, με κλικ ή με → */
+  /** submenu: opens on hover, click, or → */
   submenu?: MenuItem[];
-  /** επικεφαλίδα ενότητας (δεν πατιέται) */
+  /** section header (not clickable) */
   heading?: boolean;
 }
 
 const usable = (it: MenuItem) => !it.separator && !it.heading && !it.disabled;
 
-/** Το επόμενο / προηγούμενο ενεργό στοιχείο (κυκλικά), για τα βελάκια. */
+/** Next / previous enabled item (wrapping), for arrow-key navigation. */
 function stepItem(items: MenuItem[], from: number, dir: 1 | -1): number {
   const n = items.length;
   const start = from < 0 ? (dir === 1 ? -1 : n) : from;
@@ -92,7 +106,7 @@ function stepItem(items: MenuItem[], from: number, dir: 1 | -1): number {
 
 interface OpenSub {
   index: number;
-  /** επιλεγμένο στοιχείο του υπομενού (-1: η εστίαση είναι ακόμη στο κύριο μενού) */
+  /** selected submenu item (-1: focus is still on the main menu) */
   hot: number;
   left: number;
   top: number;
@@ -103,7 +117,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const [hot, setHot] = useState(-1);
   const [sub, setSub] = useState<OpenSub | null>(null);
-  // μικρή καθυστέρηση στην αλλαγή υπομενού, για να φτάνει το ποντίκι σε αυτό διαγώνια
+  // short delay before switching submenus so the pointer can reach it diagonally
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const subItems = sub ? (items[sub.index].submenu ?? []) : [];
@@ -112,7 +126,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
     onClose();
     it.onClick?.();
   };
-  // το υπομενού ανοίγει δεξιά από το στοιχείο, ή αριστερά αν δεν χωράει
+  // submenu opens to the right of the item, or to the left if there is not enough room
   const openSub = (index: number, keyboard: boolean) => {
     const it = items[index];
     const r = buttons.current[index]?.getBoundingClientRect();
@@ -159,7 +173,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
       default:
         return;
     }
-    // το μενού έχει προτεραιότητα: τα βελάκια δεν κινούν και την παρτίδα από πίσω
+    // menu takes priority: arrow keys do not also navigate the game behind it
     e.preventDefault();
     e.stopPropagation();
   };
@@ -169,8 +183,8 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
     const key = (e: KeyboardEvent) => keyRef.current(e);
-    // (αν το effect ξανατρέξει πριν από το setTimeout, π.χ. νέα σχεδίαση αμέσως μετά το άνοιγμα, ο παλιός ακροατής
-    // δεν πρέπει να μπει ποτέ: αλλιώς μένει και κλείνει το επόμενο μενού μόλις πατηθεί το ποντίκι πάνω του)
+    // (if the effect re-runs before setTimeout, e.g. re-render right after opening, the old listener
+    // must never be registered: otherwise it lingers and closes the next menu as soon as it is clicked)
     const t = setTimeout(() => window.addEventListener('mousedown', close), 0);
     window.addEventListener('keydown', key, true);
     return () => {
@@ -204,7 +218,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
       </button>
     );
 
-  // να μη βγαίνει έξω από το παράθυρο
+  // keep inside the window bounds
   const left = Math.min(x, window.innerWidth - 260);
   const top = Math.max(4, Math.min(y, window.innerHeight - items.length * 30 - 20));
   const subSymbols = subItems.some((it) => it.symbol);
@@ -274,6 +288,36 @@ export function Field({ label, children, wide }: { label: string; children: Reac
       <span>{label}</span>
       {children}
     </label>
+  );
+}
+
+type NumberInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange' | 'onBlur'> & { value: number; min: number; max?: number; onChange: (n: number) => void };
+
+/**
+ * A whole number within limits. While it is typed the field keeps what was typed (an empty field, or the "4" of "45"
+ * when the least is 5); the value follows as soon as it is within the limits, and on leaving it is brought within them.
+ */
+export function NumberInput({ value, min, max = Infinity, onChange, ...rest }: NumberInputProps) {
+  const [text, setText] = useState<string | null>(null);
+  const read = (t: string) => (t.trim() === '' ? NaN : Math.round(Number(t)));
+  return (
+    <input
+      {...rest}
+      type="number"
+      min={min}
+      max={Number.isFinite(max) ? max : undefined}
+      value={text ?? value}
+      onChange={(e) => {
+        const n = read(e.target.value);
+        setText(e.target.value);
+        if (n >= min && n <= max && n !== value) onChange(n);
+      }}
+      onBlur={() => {
+        const n = text === null ? NaN : Math.min(max, Math.max(min, read(text)));
+        if (Number.isFinite(n) && n !== value) onChange(n);
+        setText(null);
+      }}
+    />
   );
 }
 

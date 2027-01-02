@@ -1,11 +1,11 @@
 /**
- * Φίλοι: όροι και ηλικία, αναφορά, διαγραφή λογαριασμού. Τα παράθυρα είναι στο App, γιατί ανοίγουν και από τα
- * chat, που φαίνονται σε όλες τις καρτέλες.
+ * Friends: terms and age, report, account deletion. The dialogs live in App because they also open from
+ * chats, which are visible across all tabs.
  */
 import { useState } from 'react';
 import { MIN_AGE, REPORT_MAX_TEXT, REPORT_REASONS, type ReportReason } from '../../core/social.ts';
 import { CONTACT_EMAIL } from '../../core/features.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { Dialog } from '../components/ui.tsx';
 import { LegalText, legalTitle } from '../components/LegalText.tsx';
@@ -24,13 +24,13 @@ function LegalLinks() {
   );
 }
 
-/** Τα δύο κουτάκια της εγγραφής (ποτέ προεπιλεγμένα). */
+/** The two signup checkboxes (never pre-checked). */
 export function ConsentChecks({ age, terms, onAge, onTerms }: { age: boolean; terms: boolean; onAge: (v: boolean) => void; onTerms: (v: boolean) => void }) {
   return (
     <div className="fr-consent small">
       <label>
         <input type="checkbox" name="age16" checked={age} onChange={(e) => onAge(e.target.checked)} />
-        <span>{LT("Είμαι {age} ετών ή μεγαλύτερος/η.", "I am {age} or older.", { age: MIN_AGE })}</span>
+        <span>{L(`Είμαι ${MIN_AGE} ετών ή μεγαλύτερος/η.`, `I am ${MIN_AGE} or older.`)}</span>
       </label>
       <label>
         <input type="checkbox" name="terms" checked={terms} onChange={(e) => onTerms(e.target.checked)} />
@@ -41,14 +41,17 @@ export function ConsentChecks({ age, terms, onAge, onTerms }: { age: boolean; te
   );
 }
 
-/** Λογαριασμός που δεν έχει δεχτεί τους τωρινούς όρους (και όσοι έμειναν από τη δοκιμή). */
+/** Account that has not accepted the current terms (including any left over from testing). */
 export function TermsGate({ acc }: { acc: SocialAccount }) {
   const [age, setAge] = useState(false);
   const [terms, setTerms] = useState(false);
   return (
     <div className="fr-signup tx fr-gate">
       <p className="small">
-        {LT("Για να συνεχίσει ο {name} στους Φίλους χρειάζεται επιβεβαίωση ηλικίας και αποδοχή των όρων.", "For {name} to continue in Friends, please confirm your age and accept the terms.", { name: fullName({ ...acc, id: acc.userId }) })}
+        {L(
+          `Για να συνεχίσει ο ${fullName({ ...acc, id: acc.userId })} στους Φίλους χρειάζεται επιβεβαίωση ηλικίας και αποδοχή των όρων.`,
+          `For ${fullName({ ...acc, id: acc.userId })} to continue in Friends, please confirm your age and accept the terms.`,
+        )}
       </p>
       <ConsentChecks age={age} terms={terms} onAge={setAge} onTerms={setTerms} />
       <button type="button" className="btn btn-primary" disabled={!age || !terms} onClick={acceptTerms}>
@@ -113,7 +116,10 @@ function ReportDialog() {
     >
       {done ? (
         <p className="small" role="status">
-          {LT("Η αναφορά καταχωρήθηκε με αριθμό {id}. Αν θέλεις απάντηση, γράψε στο {email} με αυτόν τον αριθμό. Μπορείς και να μπλοκάρεις κάποιον από το μενού του στους Φίλους ή στα μέλη της ομάδας.", "Report {id} was recorded. For an answer, write to {email} with this number. You can also block someone from their menu in Friends or in the team members.", { id: done, email: CONTACT_EMAIL })}
+          {L(
+            `Η αναφορά καταχωρήθηκε με αριθμό ${done}. Αν θέλεις απάντηση, γράψε στο ${CONTACT_EMAIL} με αυτόν τον αριθμό. Μπορείς και να μπλοκάρεις κάποιον από το μενού του στους Φίλους ή στα μέλη της ομάδας.`,
+            `Report ${done} was recorded. For an answer, write to ${CONTACT_EMAIL} with this number. You can also block someone from their menu in Friends or in the team members.`,
+          )}
         </p>
       ) : (
         <div className="tx fr-report">
@@ -174,7 +180,10 @@ function DeleteDialog({ acc }: { acc: SocialAccount }) {
       }
     >
       <p className="small">
-        {LT("Σβήνονται από τον server ο {name}, οι φιλίες, οι προσωπικές συνομιλίες (και για τον άλλον), τα μηνύματα και η συμμετοχή σου στις ομάδες, τα αρχεία που έστειλες και οι σχετικές αναφορές.", "The server deletes {name}, your friendships, private conversations (for the other person too), your messages and memberships in teams, the files you sent and related reports.", { name: fullName({ ...acc, id: acc.userId }) })}
+        {L(
+          `Σβήνονται από τον server ο ${fullName({ ...acc, id: acc.userId })}, οι φιλίες, οι προσωπικές συνομιλίες (και για τον άλλον), τα μηνύματα και η συμμετοχή σου στις ομάδες, τα αρχεία που έστειλες και οι σχετικές αναφορές.`,
+          `The server deletes ${fullName({ ...acc, id: acc.userId })}, your friendships, private conversations (for the other person too), your messages and memberships in teams, the files you sent and related reports.`,
+        )}
       </p>
       <p className="faint small">
         {L(

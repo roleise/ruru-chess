@@ -1,0 +1,182 @@
+{
+  "Cannot delete root": {
+    "de": "Die Ausgangsstellung kann nicht gelöscht werden.",
+    "el": "Δεν είναι δυνατή η διαγραφή της αρχικής θέσης.",
+    "en": "Cannot delete root"
+  },
+  "Copy was saved but the window changed during saving": {
+    "de": "Die Kopie wurde gespeichert. Das Fenster hat sich währenddessen geändert.",
+    "el": "Το αντίγραφο αποθηκεύτηκε. Το παράθυρο άλλαξε κατά την αποθήκευση.",
+    "en": "Copy was saved but the window changed during saving"
+  },
+  "Database unavailable": {
+    "de": "Datenbank nicht verfügbar.",
+    "el": "Η βάση δεδομένων δεν είναι διαθέσιμη.",
+    "en": "Database unavailable"
+  },
+  "Game changed during save": {
+    "de": "Die Partie hat sich beim Speichern geändert.",
+    "el": "Η παρτίδα άλλαξε κατά την αποθήκευση.",
+    "en": "Game changed during save"
+  },
+  "Game has no verified saved source": {
+    "de": "Für diese Partie gibt es keine bestätigte gespeicherte Quelle.",
+    "el": "Η παρτίδα δεν έχει επαληθευμένη αποθηκευμένη πηγή.",
+    "en": "Game has no verified saved source"
+  },
+  "Game is locked": {
+    "de": "Die Partie ist gesperrt.",
+    "el": "Η παρτίδα είναι κλειδωμένη.",
+    "en": "Game is locked"
+  },
+  "Illegal move": {
+    "de": "Unzulässiger Zug.",
+    "el": "Μη επιτρεπτή κίνηση.",
+    "en": "Illegal move"
+  },
+  "Illegal move \"{0}\". Call get_position for the legal moves.": {
+    "de": "Ungültiger Zug „{0}“. Die erlaubten Züge liefert get_position.",
+    "el": "Μη επιτρεπτή κίνηση «{0}». Χρησιμοποιήστε το get_position για τις νόμιμες κινήσεις.",
+    "en": "Illegal move \"{0}\". Call get_position for the legal moves."
+  },
+  "Illegal move in line": {
+    "de": "Unzulässiger Zug in dieser Variante.",
+    "el": "Μη επιτρεπτή κίνηση σε αυτή τη βαριάντα.",
+    "en": "Illegal move in line"
+  },
+  "Invalid TCP port": {
+    "de": "Ungültiger TCP-Port.",
+    "el": "Μη έγκυρη θύρα TCP.",
+    "en": "Invalid TCP port"
+  },
+  "Invalid board markup.": {
+    "de": "Ungültige Brettdarstellung.",
+    "el": "Μη έγκυρη απεικόνιση της σκακιέρας.",
+    "en": "Invalid board markup."
+  },
+  "Invalid game": {
+    "de": "Ungültige Partie.",
+    "el": "Μη έγκυρη παρτίδα.",
+    "en": "Invalid game"
+  },
+  "Invalid help part": {
+    "de": "Ungültiger Abschnitt der Hilfe.",
+    "el": "Μη έγκυρη ενότητα βοήθειας.",
+    "en": "Invalid help part"
+  },
+  "MCP error -32602: Input validation error: Invalid arguments for tool ": {
+    "de": "MCP-Fehler -32602: Ungültige Argumente für das Werkzeug ",
+    "el": "Σφάλμα MCP -32602: Μη έγκυρα ορίσματα για το εργαλείο ",
+    "en": "MCP error -32602: Input validation error: Invalid arguments for tool "
+  },
+  "MCP server stopped": {
+    "de": "Der MCP-Server wurde beendet.",
+    "el": "Ο διακομιστής MCP τερματίστηκε.",
+    "en": "MCP server stopped"
+  },
+  "Manual move is not available now": {
+    "de": "Derzeit ist kein manueller Zug möglich.",
+    "el": "Η χειροκίνητη κίνηση δεν είναι διαθέσιμη αυτή τη στιγμή.",
+    "en": "Manual move is not available now"
+  },
+  "Move is not in a variation": {
+    "de": "Der Zug gehört zu keiner Nebenvariante.",
+    "el": "Η κίνηση δεν ανήκει σε δευτερεύουσα βαριάντα.",
+    "en": "Move is not in a variation"
+  },
+  "Move not applied": {
+    "de": "Der Zug wurde nicht ausgeführt.",
+    "el": "Η κίνηση δεν εκτελέστηκε.",
+    "en": "Move not applied"
+  },
+  "New game would replace unsaved changes": {
+    "de": "Eine neue Partie würde ungespeicherte Änderungen überschreiben.",
+    "el": "Μια νέα παρτίδα θα αντικαταστήσει τις μη αποθηκευμένες αλλαγές.",
+    "en": "New game would replace unsaved changes"
+  },
+  "New position would replace unsaved changes": {
+    "de": "Die neue Stellung würde ungespeicherte Änderungen überschreiben.",
+    "el": "Η νέα θέση θα αντικαταστήσει τις μη αποθηκευμένες αλλαγές.",
+    "en": "New position would replace unsaved changes"
+  },
+  "Next move is not available": {
+    "de": "Kein nächster Zug verfügbar.",
+    "el": "Δεν υπάρχει επόμενη κίνηση.",
+    "en": "Next move is not available"
+  },
+  "No sibling variation": {
+    "de": "Keine weitere Variante auf dieser Ebene.",
+    "el": "Δεν υπάρχει άλλη βαριάντα στο ίδιο επίπεδο.",
+    "en": "No sibling variation"
+  },
+  "Not the manual player turn": {
+    "de": "Der menschliche Spieler ist nicht am Zug.",
+    "el": "Δεν έχει σειρά ο ανθρώπινος παίκτης.",
+    "en": "Not the manual player turn"
+  },
+  "Opening a scratch game would replace unsaved changes": {
+    "de": "Eine neue Analysepartie würde ungespeicherte Änderungen überschreiben.",
+    "el": "Μια νέα παρτίδα ανάλυσης θα αντικαταστήσει τις μη αποθηκευμένες αλλαγές.",
+    "en": "Opening a scratch game would replace unsaved changes"
+  },
+  "Position cannot be loaded by Ruru": {
+    "de": "Ruru kann die Stellung nicht laden.",
+    "el": "Το Ruru δεν μπορεί να φορτώσει τη θέση.",
+    "en": "Position cannot be loaded by Ruru"
+  },
+  "Previous move is not available": {
+    "de": "Kein vorheriger Zug verfügbar.",
+    "el": "Δεν υπάρχει προηγούμενη κίνηση.",
+    "en": "Previous move is not available"
+  },
+  "Registered read-only source: choose an editable database": {
+    "de": "Diese Quelle ist schreibgeschützt. Wähle eine bearbeitbare Datenbank.",
+    "el": "Η πηγή είναι μόνο για ανάγνωση. Επιλέξτε μια επεξεργάσιμη βάση δεδομένων.",
+    "en": "Registered read-only source: choose an editable database"
+  },
+  "Root has no move annotations": {
+    "de": "Die Ausgangsstellung hat keine Zugkommentare.",
+    "el": "Η αρχική θέση δεν έχει σχόλια κινήσεων.",
+    "en": "Root has no move annotations"
+  },
+  "Ruru help requires the desktop application.": {
+    "de": "Die Ruru-Hilfe benötigt die Desktop-App.",
+    "el": "Η βοήθεια του Ruru απαιτεί την εφαρμογή υπολογιστή.",
+    "en": "Ruru help requires the desktop application."
+  },
+  "Ruru operation rejected: ": {
+    "de": "Ruru hat den Vorgang abgelehnt: ",
+    "el": "Το Ruru απέρριψε την ενέργεια: ",
+    "en": "Ruru operation rejected: "
+  },
+  "Ruru window busy: ": {
+    "de": "Ruru-Fenster beschäftigt: ",
+    "el": "Το παράθυρο του Ruru είναι απασχολημένο: ",
+    "en": "Ruru window busy: "
+  },
+  "Ruru window busy: training": {
+    "de": "Im Ruru-Fenster läuft ein Training.",
+    "el": "Στο παράθυρο του Ruru εκτελείται προπόνηση.",
+    "en": "Ruru window busy: training"
+  },
+  "Unknown Ruru help article. Available: ": {
+    "de": "Unbekannter Hilfeartikel. Verfügbar: ",
+    "el": "Άγνωστο άρθρο βοήθειας. Διαθέσιμα άρθρα: ",
+    "en": "Unknown Ruru help article. Available: "
+  },
+  "Unknown pathKey": {
+    "de": "Unbekannter Zugpfad.",
+    "el": "Άγνωστη διαδρομή κινήσεων.",
+    "en": "Unknown pathKey"
+  },
+  "Unsupported command": {
+    "de": "Dieser Befehl wird nicht unterstützt.",
+    "el": "Η εντολή δεν υποστηρίζεται.",
+    "en": "Unsupported command"
+  },
+  "Variation already last": {
+    "de": "Die Variante steht bereits an letzter Stelle.",
+    "el": "Η βαριάντα είναι ήδη τελευταία.",
+    "en": "Variation already last"
+  }
+}

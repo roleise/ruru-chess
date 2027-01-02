@@ -1,4 +1,4 @@
-# Terms of use — Ruru Chess online functions
+# Terms of use: Ruru Chess online functions
 
 Version 2026-11-22
 
@@ -59,7 +59,7 @@ If these terms change significantly, the app asks you to accept them again befor
 
 <!-- el -->
 
-# Όροι χρήσης — online λειτουργίες του Ruru Chess
+# Όροι χρήσης: online λειτουργίες του Ruru Chess
 
 Έκδοση 2026-11-22
 

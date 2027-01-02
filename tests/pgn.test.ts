@@ -29,7 +29,7 @@ describe('PGN', () => {
       { color: 'R', from: 0x33, to: 0x33 },
       { color: 'G', from: 0x25, to: 0x44 },
     ]);
-    // βαριάντες μετά το 2.Nf3
+    // variations after 2.Nf3
     expect(main[2].children.map((c) => c.san)).toEqual(['Nc6', 'd6', 'Nf6']);
     const d6 = main[2].children[1];
     expect(d6.comment).toBe('Philidor');
@@ -76,7 +76,7 @@ describe('PGN', () => {
   it('θέση FEN και κολλητοί αριθμοί κινήσεων', () => {
     const r = parseGame('[FEN "8/8/8/8/8/5k2/8/4K2R w K - 0 40"]\n[SetUp "1"]\n\n40.O-O Kg4 41.Kh2 *');
     expect(r.error).toBeNull();
-    // ο πύργος στο f1 κάνει σαχ στον βασιλιά του f3
+    // the rook on f1 gives check to the king on f3
     expect(r.game.mainline().map((n) => n.san)).toEqual(['O-O+', 'Kg4', 'Kh2']);
     expect(writeGame(r.game)).toContain('40. O-O+ Kg4 41. Kh2 *');
   });
@@ -91,6 +91,24 @@ describe('PGN', () => {
     expect(game.headers.Result).toBe('1-0');
     expect(game.mainline().map((n) => n.san)).toEqual(['e4', 'e5']);
     expect(writeGame(game)).toContain('[Σχόλιο "x y"]');
+  });
+
+  it('καθαρίζει αόρατους και ειδικούς Unicode χαρακτήρες από επικόλληση (Lichess/web)', () => {
+    const dirty =
+      '\uFEFF\u200B[Event "Pasted"]\n[White "A"]\n[Black "B"]\n[Result "1-0"]\n\n' +
+      '\u200C1.\u00A0e4\u2800e5\u200B 2.\u00A0Nf\u200D3 Nc6 3. Bb5\u200B a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. d4\u2020 Bg4 10. h3 Bh5 1-0';
+    const { game, error } = parseGame(dirty);
+    expect(error).toBeNull();
+    expect(game.headers.Event).toBe('Pasted');
+    expect(game.mainline().map((n) => n.san)).toEqual([
+      'e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7',
+      'Re1', 'b5', 'Bb3', 'd6', 'c3', 'O-O', 'd4', 'Bg4', 'h3', 'Bh5',
+    ]);
+
+    const mateDagger = '1. f3\u00A0e5 2. g4\u2800Qh4\u2021 0-1';
+    const r2 = parseGame(mateDagger);
+    expect(r2.error).toBeNull();
+    expect(r2.game.mainline().map((n) => n.san)).toEqual(['f3', 'e5', 'g4', 'Qh4#']);
   });
 
   it('εντολές σχολίων', () => {
@@ -124,11 +142,11 @@ describe('codec', () => {
     const decoded = decodeGame(fast.tokens, fast.comments, START_FEN);
     decoded.headers = game.headers;
     expect(writeGame(decoded)).toBe(writeGame(game));
-    // ευρετήριο: θέσεις πριν από κάθε κίνηση + τελική
+    // index: positions before each move + final position
     expect(sink.count).toBe(18);
     const p = Position.start();
     expect([sink.hashHi[0], sink.hashLo[0]]).toEqual([p.hashHi, p.hashLo]);
-    // αναπαραγωγή κύριας γραμμής
+    // main line replay
     const seen: number[] = [];
     replayMainline(fast.tokens, new Position(), null, (_pos, ply) => {
       seen.push(ply);
@@ -143,5 +161,52 @@ describe('codec', () => {
     const g = decodeGame(r.tokens, r.comments);
     expect(g.mainline().map((n) => n.san)).toEqual(['e4', 'e5', 'Nf3']);
     expect(g.root.children.map((n) => n.san)).toEqual(['e4', 'd4']);
+  });
+});
+
+describe('moves copied from a page or a book', () => {
+  const moves = (text: string) => {
+    const [r] = parseGames(text);
+    return { sans: r.game.mainline().map((n) => n.san), error: r.error };
+  };
+
+  it('reads figurines as pieces, and never as pawn moves', () => {
+    expect(moves('1. ♘f3 d5 2. g3 ♞f6 3. ♗g2 e6 4. O-O ♝e7').sans).toEqual(['Nf3', 'd5', 'g3', 'Nf6', 'Bg2', 'e6', 'O-O', 'Be7']);
+    expect(moves('1.♙e4 ♟e5 2.♘\uFE0Ef3').sans).toEqual(['e4', 'e5', 'Nf3']);
+  });
+
+  it('reads a black move after dots without a number', () => {
+    expect(moves('1. d4 ...Nf6 2. c4 …e6').sans).toEqual(['d4', 'Nf6', 'c4', 'e6']);
+  });
+
+  it('ignores signs that are not seen, and takes thin spaces and long dashes for plain ones', () => {
+    const want = ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5', 'O-O', 'Nf6'];
+    const text = '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6 1-0';
+    for (const hidden of ['\u200B', '\u200E', '\u200F', '\u202A', '\u2060', '\u2066', '\uFEFF']) {
+      expect(moves(hidden + text + hidden)).toEqual({ sans: want, error: null });
+      expect(moves(text.replaceAll(' ', ` ${hidden}`))).toEqual({ sans: want, error: null });
+    }
+    for (const space of ['\u00A0', '\u2009', '\u202F', '\u3000']) expect(moves(text.replaceAll(' ', space))).toEqual({ sans: want, error: null });
+    for (const dash of ['\u2011', '\u2013', '\u2014', '\u2212']) {
+      const r = parseGames(text.replaceAll('-', dash))[0];
+      expect(r.error).toBeNull();
+      expect(r.game.headers.Result).toBe('1-0');
+      expect(r.game.mainline().map((n) => n.san)).toEqual(want);
+    }
+  });
+
+  it('reads a draw written with the sign for a half', () => {
+    for (const draw of ['½-½', '½\u2013½', '½', '1/2', '1/2-1/2']) {
+      const r = parseGames(`1. e4 e5 ${draw}`)[0];
+      expect([r.error, r.game.headers.Result]).toEqual([null, '1/2-1/2']);
+    }
+  });
+
+  it('stops at an unknown letter instead of playing a pawn move', () => {
+    for (const text of ['1. e4 e5 2. \u0399f3', '1. e4 e5 2. nf3', '1. e4 e5 2. zf3']) {
+      const r = moves(text);
+      expect(r.sans).toEqual(['e4', 'e5']);
+      expect(r.error).toContain('f3');
+    }
   });
 });

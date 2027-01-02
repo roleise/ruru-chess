@@ -13,6 +13,11 @@ export async function boardAction(action: string, body: unknown = {}): Promise<E
   const state = await api.post<EBoardState>(`/api/board/${action}`, body);
   updateBoard(state); return state;
 }
+/** Check the latest sample again when an asynchronous engine reply arrives. */
+export function engineMayPlay(owner: string, fen: string, active: boolean): boolean {
+  if (!cache || cache.phase === 'disconnected') return true;
+  return cache.phase === 'connected' && active && cache.owner === owner && cache.placement === fen.split(' ')[0];
+}
 export function useEBoard(): EBoardState | null {
   const [state, setState] = useState(cache);
   useEffect(() => {
@@ -33,6 +38,7 @@ export function usePhysicalBoard(opts: {
   active: boolean; fen: string; canMove: boolean; takebackFen: string;
   takebackFens?: string[];
   contextKey?: string;
+  playing?: boolean;
   botMove?: EBoardMoveHint;
   onMove: (uci: string) => void; onTakeback: (steps?: number) => void;
 }): string {
@@ -40,7 +46,7 @@ export function usePhysicalBoard(opts: {
   const [owner] = useState(() => `${WINDOW_ID}:${crypto.randomUUID()}`);
   const current = useRef(opts); current.current = opts;
   const rev = useRef({ signature: '', value: '', n: 0 });
-  const signature = JSON.stringify([opts.fen, opts.canMove, opts.takebackFen, opts.takebackFens, opts.botMove, opts.contextKey]);
+  const signature = JSON.stringify([opts.fen, opts.canMove, opts.takebackFen, opts.takebackFens, opts.botMove, opts.contextKey, opts.playing]);
   if (signature !== rev.current.signature) {
     rev.current = { signature, value: String(rev.current.n + 1), n: rev.current.n + 1 };
   }
@@ -59,7 +65,7 @@ export function usePhysicalBoard(opts: {
     const arm = () => {
       const o = current.current;
       if (stopped || !o.active) return;
-      void boardAction('arm', { owner, fen: o.fen, canMove: o.canMove, takebackFen: o.takebackFen, takebackFens: o.takebackFens, botMove: o.botMove, revision: rev.current.value }).catch(() => {});
+      void boardAction('arm', { owner, fen: o.fen, canMove: o.canMove, takebackFen: o.takebackFen, takebackFens: o.takebackFens, botMove: o.botMove, playing: o.playing, revision: rev.current.value }).catch(() => {});
     };
     arm();
     const heartbeat = setInterval(arm, 2000);

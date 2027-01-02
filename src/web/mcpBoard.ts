@@ -1,18 +1,38 @@
+import { language } from './i18n.ts';
+import { mcpText } from '../../private-mcp/mcp/mcp-localization.ts';
 /** Owner board bridge: dispatches authenticated native MCP commands to this actual tab. */
 import { useEffect, useRef } from 'react';
 import { api, onServerEvent, WINDOW_ID } from './api.ts';
 import type { GameController } from './gameModel.ts';
+import { promoteTransposition } from '../core/transposition.ts';
 import { Game, type GameNode } from '../core/game.ts';
 import type { PlayConfig } from '../../private-mcp/mcp/play-config.ts';
-import { Position, START_FEN, F_CAPTURE, F_EP, F_CASTLE, F_DOUBLE, moveFrom, moveTo, movePromo, parseSquare, squareName } from '../core/chess.ts';
+import { Position, START_FEN, parseSquare } from '../core/chess.ts';
 import {referencePathKey,pathIndices} from '../../private-mcp/mcp/path-keys.ts';
-import {orderedLegalMoves,terminalPositionResult} from '../../private-mcp/mcp/position-response.ts';
+import {legalMovesFrom,orderedLegalMoves,terminalPositionResult} from '../../private-mcp/mcp/position-response.ts';
 import { writeGame, parseGames } from '../core/pgn.ts';
 import {loadEco} from './eco.ts';
 import {classifySyncEco} from '../core/ecoSync.ts';
 import {renderDiagramPng} from '../../private-mcp/mcp/diagram-png.ts';
 import { useApp, newTabId } from './store.ts';
 import {BOARD_THEMES,DEFAULT_BOARD_THEME,pieceUrl} from './components/Board.tsx';
+
+const markupColors = { green: 'G', yellow: 'Y', red: 'R', orange: 'O', blue: 'B', cyan: 'C' } as const;
+type MarkupColor = keyof typeof markupColors;
+type Arrow = { from: string; to: string; color?: MarkupColor };
+type MarkedSquare = { square: string; color?: MarkupColor };
+
+export function boardMarkup(node: GameNode, arrows?: Arrow[], squares?: MarkedSquare[]) {
+  const shape = (from: string, to: string, color: MarkupColor = 'green') => ({
+    from: parseSquare(from), to: parseSquare(to), color: markupColors[color],
+  });
+  const retained = node.shapes.filter(s => s.from === s.to ? squares === undefined : arrows === undefined);
+  const marks = [...retained, ...(arrows ?? []).map(a => shape(a.from, a.to, a.color)),
+    ...(squares ?? []).map(s => shape(s.square, s.square, s.color))];
+  if (marks.some(s => s.from < 0 || s.to < 0 || !s.color) || arrows?.some(a => a.from === a.to))
+    throw new Error('Invalid board markup.');
+  return marks;
+}
 
 type Source = {dbId:string;gameId:number;viewKey?:string}|undefined;
 type GuardState={dialog:boolean;playing:boolean;training:boolean;live:boolean;shared:boolean;analysis:boolean;playColor:'white'|'black'|'both'|'none'|null;thinking:boolean};
@@ -65,6 +85,8 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
     if(terminalResult)standard.Result=terminalResult;
     if(generated)for(const key of ['Event','Site','Round'])if(standard[key]==='?')delete standard[key];
     const r:Record<string,unknown>={fen:n.fen,turn:p.turn===0?'w':'b',ply:n.ply,currentPathKey:pathKey(n),moves:main.map(x=>({ply:x.ply,san:x.san,pathKey:pathKey(x)})),mainlineLength:main.length,legalMoves:orderedLegalMoves(p).map(x=>p.san(x)),isGameOver:Boolean(terminalResult),gameInfo:generated?{standard,extra}:{standard,extra,custom,tags:[],...(ecoDerived?{ecoDerived:true}:{})},lastMove:n.isRoot?null:n.san};
+    if (current.playing && (current.playColor === 'white' || current.playColor === 'black'))
+      r.coachPlayer = current.playColor;
     if(args.includePgn){
      let pgn=ctrl.pgn().trimEnd();
      if(generated){
@@ -77,15 +99,7 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
     return r;
    }
    if(method==='valid_moves'){
-    const square=/^[a-h][1-8]$/.test(args.square)?parseSquare(args.square):-1;if(square<0)return [];
-    const p=ctrl.position(),pieces=' pnbrqk',color=p.turn===0?'w':'b';
-    return p.legalMoves().filter(m=>moveFrom(m)===square).map(m=>{
-     const from=squareName(moveFrom(m)),to=squareName(moveTo(m)),piece=pieces[p.board[moveFrom(m)]&7];
-     let flags=(m&F_EP)?'e':(m&F_CASTLE)?((moveTo(m)&7)===6?'k':'q'):(m&F_CAPTURE)?'c':(m&F_DOUBLE)?'b':'n';
-     const promo=movePromo(m);if(promo)flags+='p';
-     const captured=(m&F_EP)?'p':(m&F_CAPTURE)?pieces[p.board[moveTo(m)]&7]:undefined;
-     return {to,from,color,flags,piece,san:p.san(m),...(captured?{captured}:{}),...(promo?{promotion:pieces[promo]}:{})};
-    }).sort((a,b)=>a.to.localeCompare(b.to)||String(a.promotion??'').localeCompare(String(b.promotion??'')));
+    return legalMovesFrom(ctrl.position(), args.square);
    }
    if(method==='go_to_move'){ctrl.goTo(find(args.pathKey));return {ok:true};}
    if(method==='previous_move'){if(!ctrl.node.parent)throw new Error('Previous move is not available');ctrl.back();return {ok:true};}
@@ -120,6 +134,17 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
     const next=ctrl.play(move,{replaceMainline:args.variationMode==='overwrite'});
     if(next===parent)throw new Error('Move not applied');
     return {ok:true,san:next.san,pathKey:pathKey(next),fen:next.fen};
+   }
+   if(method==='set_board_markup'){
+    const node=find(args.pathKey);
+    const shapes=boardMarkup(node,args.arrows,args.squares);
+    ctrl.edit(()=>{node.shapes=shapes;});
+    return {ok:true,pathKey:pathKey(node)};
+   }
+   if(method==='promote_transposition'){
+    const promoted=promoteTransposition(ctrl.game,find(args.pathKey));
+    ctrl.edit(()=>{ctrl.game=promoted.game;ctrl.node=promoted.selected;});
+    return {ok:true,pathKey:pathKey(ctrl.node),fen:ctrl.node.fen};
    }
    if(method==='set_nags'){
     const n=find(args.pathKey);if(n.isRoot)throw new Error('Root has no move annotations');
@@ -209,7 +234,7 @@ export function useMcpBoard(ctrl:GameController, tabId:string, active:boolean, l
     if(done)return;
     off=onServerEvent('mcp-board-command',(c:any)=>{
      if(c.sid!==sid)return;
-     void run(c.method,c.args??{}).then(result=>api.post('/api/mcp-board/reply',{id:c.id,sid,result})).catch(e=>api.post('/api/mcp-board/reply',{id:c.id,sid,error:String(e?.message??e)})).catch(()=>{});
+     void run(c.method,c.args??{}).then(result=>api.post('/api/mcp-board/reply',{id:c.id,sid,result})).catch(e=>api.post('/api/mcp-board/reply',{id:c.id,sid,error:mcpText(String(e?.message??e),language())})).catch(()=>{});
     });
     await heartbeat();timer=setInterval(heartbeat,1000);
    }catch{/* MCP test backend is disabled */}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MENU_NAGS, NAG_GROUPS, NAG_QUALITY, isMoveNag, isNagTextPrefix, isPrefixNag, nagGroup, nagSymbol, qualityNag, sameNag, textToNag } from '../src/core/nag.ts';
+import { nagsOf, tokenize } from '../src/core/bookparse.ts';
+import { MENU_NAGS, NAG_GROUPS, NAG_QUALITY, NAG_SYMBOLS, TEXT_TO_NAG, isMoveNag, isNagTextPrefix, isPrefixNag, nagGroup, nagSymbol, qualityNag, sameNag, textToNag } from '../src/core/nag.ts';
 
 describe('σύμβολα (NAG)', () => {
   it('κάθε επιλογή του μενού ανήκει στη σωστή ομάδα και έχει σύμβολο', () => {
@@ -13,7 +14,7 @@ describe('σύμβολα (NAG)', () => {
   it('παραλλαγές λευκών/μαύρων λογίζονται ίδιο σύμβολο', () => {
     expect(sameNag(40, 41)).toBe(true);
     expect(sameNag(22, 23)).toBe(true);
-    expect(sameNag(10, 144)).toBe(false); // «=» αξιολόγηση ≠ «=» πρόθεμα
+    expect(sameNag(10, 144)).toBe(false); // "=" evaluation != "=" prefix
     expect(sameNag(1, 3)).toBe(false);
   });
 
@@ -36,7 +37,7 @@ describe('σύμβολα (NAG)', () => {
   it('ποιότητα κίνησης: μόνο τα !! ! !? ?! ? ??, το πρώτο που υπάρχει', () => {
     expect(qualityNag([])).toBe(0);
     expect(qualityNag([14, 146])).toBe(0);
-    expect(qualityNag([7])).toBe(0); // □ μοναδική: χωρίς χρώμα
+    expect(qualityNag([7])).toBe(0); // □ only move: no color
     expect(qualityNag([16, 4])).toBe(4);
     expect(qualityNag([3, 1])).toBe(3);
     for (const n of [1, 2, 3, 4, 5, 6]) expect(NAG_QUALITY[n]).toBeTruthy();
@@ -47,5 +48,23 @@ describe('σύμβολα (NAG)', () => {
     expect(isMoveNag(14)).toBe(false);
     expect(isPrefixNag(140)).toBe(true);
     expect(isPrefixNag(146)).toBe(false);
+  });
+
+  it('ό,τι δείχνει και ό,τι δέχεται το Ruru το διαβάζει και το βιβλίο (οι πίνακες δεν αποκλίνουν)', () => {
+    // each symbol attached to the move: belongs to the move, and `nagsOf` returns the same NAG (or the opposite-color variant)
+    const read = (sym: string, white: boolean) => {
+      const mv = tokenize([{ text: `12.${white ? '' : '..'}Nf3${sym} a6`, main: false }]).find((t) => t.k === 'move');
+      expect(mv?.k === 'move' && mv.nags, sym).toBe(sym);
+      return mv?.k === 'move' ? nagsOf(mv.nags, white) : [];
+    };
+    for (const [k, sym] of Object.entries(NAG_SYMBOLS)) {
+      const n = Number(k);
+      if (isPrefixNag(n)) continue;
+      for (const white of [true, false]) expect(read(sym, white).some((m) => sameNag(m, n)), `${sym} → $${n}`).toBe(true);
+    }
+    for (const [text, n] of Object.entries(TEXT_TO_NAG)) {
+      expect(textToNag(text)).toBe(n);
+      expect(read(text, true).some((m) => sameNag(m, n)), `${text} → $${n}`).toBe(true);
+    }
   });
 });

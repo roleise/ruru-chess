@@ -1,13 +1,110 @@
 /*
- * «Παίξε με bots»: στυλ του Ruru για το παιχνίδι με bots.
- * Χρησιμοποιούν τις μεταβλητές του `.tx` (tactics.css), άρα ακολουθούν το φωτεινό και το σκοτεινό θέμα.
+ * "Play vs bots": Ruru styles for playing against bots.
+ * Uses variables from `.tx` (tactics.css), so it follows both light and dark themes.
  */
 .tx.bots {
   height: 100%;
+  container-type: size;
   --txbar: 0px;
 }
 
-/* ---- επιλογή αντιπάλου ---- */
+/* ---- the owls ---- */
+.tx .owl-lobby .bots-list h1 {
+  margin: 0 0 14px;
+  font-size: 24px;
+  letter-spacing: var(--tracking-title);
+}
+/* at most five in a row */
+.tx .owl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(124px, 18%), 1fr));
+  row-gap: 14px;
+  margin-bottom: 20px;
+}
+.tx .owl-pick {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-self: center;
+  align-self: start;
+  width: 124px;
+  padding: 6px 4px 4px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.tx .owl-pick-face {
+  position: relative;
+  display: grid;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px var(--surface);
+  transition: transform var(--dur);
+}
+.tx .owl-pick .bot-av-face {
+  width: 80px;
+  height: 80px;
+}
+.tx .owl-pick:hover .owl-pick-face {
+  transform: translateY(-3px);
+}
+.tx .owl-pick.is-beaten .owl-pick-face {
+  box-shadow: 0 0 0 4px var(--ok);
+}
+.tx .owl-pick.is-sel .owl-pick-face {
+  box-shadow:
+    0 0 0 4px var(--accent),
+    0 0 0 9px var(--accent-soft);
+}
+.tx .owl-pick-won {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--ok);
+  color: #fff;
+}
+.tx .owl-pick-name {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: var(--fw-semibold);
+}
+.tx .owl-pick-elo {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* the settings stay beside the owls as long as they fit, and come first on a narrow screen */
+@media (max-width: 1100px) {
+  .tx .bots-lobby.owl-lobby {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 18px;
+    padding-inline: var(--sp-4);
+  }
+  .tx .owl-lobby .bots-setup {
+    position: sticky;
+  }
+}
+@media (max-width: 860px) {
+  .tx .bots-lobby.owl-lobby {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tx .owl-lobby .bots-setup {
+    position: static;
+    order: -1;
+  }
+}
+
+/* ---- opponent selection ---- */
 .tx .bots-lobby {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 380px;
@@ -15,7 +112,7 @@
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
-  /* όπως το .kb-page: ο τίτλος στην ίδια θέση με τις άλλες σελίδες */
+  /* like .kb-page: title in the same position as other pages */
   padding: var(--sp-10) var(--sp-8) 56px;
   min-height: 0;
   overflow: auto;
@@ -38,8 +135,7 @@
   font-size: 13px;
   color: var(--text-2);
 }
-.tx .bots-progress .ic,
-.tx .bot-won {
+.tx .bots-progress .ic {
   color: var(--warn);
 }
 .tx .bot-grid {
@@ -75,13 +171,6 @@
   box-shadow: 0 0 0 1px var(--accent);
   background: var(--accent-soft);
 }
-.tx .bot-level {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  font-size: 11px;
-  color: var(--text-3);
-}
 .tx .bot-av {
   flex: none;
   display: grid;
@@ -98,26 +187,6 @@
   width: 56px;
   height: 56px;
   font-size: 24px;
-}
-.tx .bot-av-beginner {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.tx .bot-av-balanced {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.tx .bot-av-aggressive {
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-.tx .bot-av-solid {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-.tx .bot-av-engine {
-  background: var(--surface-3);
-  color: var(--text);
 }
 .tx .bot-av-you {
   width: 32px;
@@ -144,9 +213,6 @@
   font-size: 13px;
   color: var(--text-2);
   line-height: 1.35;
-}
-.tx .bot-rec {
-  font-size: 12px;
 }
 .tx .bots-setup {
   position: sticky;
@@ -228,9 +294,14 @@
   font-size: 15px;
 }
 
-/* ---- η παρτίδα ---- */
+/* ---- the game ---- */
 .tx .bots-main {
-  --B: min(calc(100vh - var(--topbar-h) - var(--statusbar-h) - 2 * var(--pad) - 104px), 52vw);
+  /* Two 44px player bars and the gaps around the board and move input. */
+  --B: min(calc(100cqh - 2 * var(--pad) - 100px - var(--typed, 0px)), calc(100cqw - 2 * var(--pad) - 448px));
+}
+/* (room for the line where moves are typed) */
+.tx .bots-main:has(.typed-moves) {
+  --typed: 42px;
 }
 .tx .bots-board {
   display: grid;
@@ -251,6 +322,22 @@
   flex: 1;
   min-width: 0;
 }
+.tx .bots-board-guidance {
+  flex: 0 0 min(160px, 26%);
+  align-self: center;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 860px) {
+  .tx .bots-main {
+    --B: min(calc(100cqh - 2 * var(--pad) - 100px - var(--typed, 0px)), calc(100cqw - 2 * var(--pad)));
+    grid-template-columns: var(--B);
+    overflow-y: auto;
+  }
+  .tx .bots-main .bots-side {
+    overflow: visible;
+  }
+}
 .tx .play-bar {
   display: flex;
   align-items: center;
@@ -263,7 +350,7 @@
   height: 32px;
   font-size: 14px;
 }
-/* πρόσωπα των αντιπάλων (faces.tsx) */
+/* opponent faces (faces.tsx) */
 .tx .bot-av-face {
   width: 48px;
   height: 48px;
@@ -327,7 +414,7 @@
 }
 .tx .play-status.is-error {
   background: var(--danger-soft);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .tx .play-turn {
   font-weight: var(--fw-semibold);
@@ -385,7 +472,7 @@
   gap: 8px;
 }
 .tx .btn-danger {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .tx .play-sec {
   display: inline-flex;
@@ -431,7 +518,7 @@
   }
 }
 
-/* ---- Φινάλε: «Παίξε τη θέση» ---- */
+/* ---- Endgames: "Play the position" ---- */
 .tx .eg-list {
   width: 100%;
   max-width: 1120px;
@@ -513,10 +600,10 @@
   font-weight: var(--fw-semibold);
 }
 .tx .eg-goal.is-win {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 .tx .eg-goal.is-draw {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .tx .eg-goal.big {
   font-size: 18px;
@@ -541,7 +628,7 @@
   font-size: 12px;
 }
 .tx .eg-ok {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 .tx .eg-head {
   display: grid;
@@ -584,7 +671,7 @@
   color: var(--text-3);
 }
 
-/* ---- Λήψη Leela και Maia (Ρυθμίσεις → Μηχανές, bots, θέσεις) ---- */
+/* ---- Leela and Maia download (Settings -> Engines, bots, positions) ---- */
 .lc0-install {
   display: grid;
   gap: 6px;
@@ -611,20 +698,16 @@
   background: var(--surface);
 }
 
-.tx .bots-sub {
-  margin: 22px 0 0;
-  font-size: 16px;
-}
-.tx .maia-card {
-  cursor: default;
-}
-.tx .maia-chips {
+.tx .bots-engines {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 4px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+  color: var(--text-2);
+  font-size: 13.5px;
 }
-.tx .maia-chips .chip.is-on {
+.tx .bots-engines .chip.is-on {
   background: var(--accent-soft);
   color: var(--accent-text);
   border-color: var(--accent);
@@ -639,4 +722,363 @@
   padding: 0;
   border: 0;
   background: none;
+}
+
+/* ---- "Minigames" ---- */
+.tx .games {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--sp-8) var(--sp-8) 44px;
+  min-height: 0;
+  overflow: auto;
+}
+.tx .games-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+.tx .game-name {
+  font-size: 18px;
+  font-weight: var(--fw-semibold);
+}
+.tx .game-about {
+  color: var(--text-2);
+  font-size: 14px;
+}
+@media (max-width: 860px) {
+  .tx .games {
+    padding: var(--sp-6) var(--sp-4) var(--sp-8);
+  }
+}
+.tx .game-hero {
+  position: relative;
+  width: 100%;
+  height: 142px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: var(--r-lg);
+  background: none;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  transition:
+    box-shadow var(--dur),
+    transform var(--dur);
+}
+.tx .game-hero:hover {
+  box-shadow: 0 0 0 3px var(--accent);
+  transform: translateY(-1px);
+}
+.tx .game-hero.is-quiz {
+  background:
+    radial-gradient(circle at 84% 35%, rgb(52 211 153 / 0.24), transparent 52%),
+    linear-gradient(125deg, #06252c 0%, #0b464b 54%, #11665e 100%);
+}
+.tx .game-hero.is-blindfold {
+  background:
+    radial-gradient(circle at 82% 35%, rgb(192 132 252 / 0.25), transparent 52%),
+    linear-gradient(125deg, #161231 0%, #2b1f56 54%, #402c74 100%);
+}
+.tx .game-hero .sky {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+}
+.tx .game-hero .sky > * {
+  --moon: 56px;
+  --owl: 40px;
+}
+.tx .game-hero .sky-moon {
+  top: 10px;
+  left: 92%;
+}
+.tx .game-hero .sky-trees {
+  height: 30px;
+}
+.tx .game-hero .sky-lanes {
+  inset: 14px 16% 32px 58%;
+}
+.tx .game-hero .sky-lane {
+  background: none;
+}
+.tx .game-hero-txt {
+  position: absolute;
+  inset: 0 43% 0 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 16px 14px 28px;
+}
+.tx .game-hero .game-name {
+  font-size: 24px;
+  line-height: 1.15;
+  letter-spacing: var(--tracking-title);
+}
+.tx .game-hero .game-about {
+  color: rgb(255 255 255 / 0.86);
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+.tx .game-hero .owl-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  font-weight: var(--fw-semibold);
+  background: rgb(255 212 71 / 0.18);
+  color: #ffd447;
+  font-size: 12.5px;
+  padding: 3px 10px;
+}
+.tx .game-hero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.tx .game-art {
+  position: absolute;
+  inset: 0 24px 0 56%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  pointer-events: none;
+}
+.tx .game-art-owl {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 3px rgb(255 212 71 / 0.7),
+    0 8px 22px rgb(0 0 0 / 0.35);
+}
+.tx .game-art-owl.is-blind {
+  box-shadow:
+    0 0 0 3px rgb(216 180 254 / 0.72),
+    0 8px 22px rgb(0 0 0 / 0.4);
+}
+.tx .game-art-owl svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.tx .quiz-art-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(66px, 1fr));
+  gap: 6px;
+}
+.tx .quiz-art-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 8px;
+  background: rgb(4 24 28 / 0.55);
+  color: rgb(255 255 255 / 0.9);
+  font-size: 11.5px;
+  line-height: 1;
+}
+.tx .quiz-art-tile b {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.14);
+  font-size: 10px;
+}
+.tx .quiz-art-tile i {
+  font-style: normal;
+  font-weight: var(--fw-semibold);
+}
+.tx .quiz-art-tile.is-right {
+  border-color: rgb(74 222 128 / 0.75);
+  background: rgb(16 185 129 / 0.3);
+  color: #fff;
+  box-shadow: 0 0 14px rgb(52 211 153 / 0.25);
+}
+.tx .quiz-art-tile.is-right b {
+  background: #ffd447;
+  color: #092427;
+}
+.tx .quiz-art-board,
+.tx .blind-art-board {
+  flex: none;
+  width: 116px;
+  height: 116px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 0.3);
+}
+.tx .quiz-art-board .imp-corner {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.tx .quiz-art-board .imp-corner > span {
+  width: auto;
+}
+.tx .blind-art-waves {
+  flex: none;
+  width: 86px;
+  height: 56px;
+  filter: drop-shadow(0 0 8px rgb(216 180 254 / 0.35));
+}
+@media (max-width: 860px) {
+  .tx .game-hero {
+    height: auto;
+    min-height: 140px;
+  }
+  .tx .game-hero-txt {
+    position: relative;
+    inset: auto;
+    padding: 16px 20px;
+    max-width: 62%;
+  }
+  .tx .game-hero .sky-lanes {
+    left: 62%;
+    right: 6%;
+  }
+  .tx .game-art {
+    inset: 0 12px 0 68%;
+  }
+  .tx .quiz-art-opts,
+  .tx .blind-art-waves {
+    display: none;
+  }
+}
+.tx .quiz-launch {
+  max-width: 680px;
+  margin: 12px auto 0;
+  padding: 24px;
+  display: grid;
+  gap: 18px;
+}
+.tx .quiz-launch-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tx .quiz-launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.tx .quiz-launch-join {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.tx .blind-voice-ready {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+/* ---- Blindfold Chess ---- */
+.tx .blind-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.tx .play-blind-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tx .play-speech-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tx .blind-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  aspect-ratio: 1;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: radial-gradient(circle at 50% 25%, var(--accent-soft), var(--surface) 70%);
+  text-align: center;
+}
+.tx .blind-stage-badge {
+  padding: 4px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: var(--fw-semibold);
+}
+.tx .blind-stage-last {
+  font-size: clamp(32px, 5vw, 52px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.tx .blind-stage-input {
+  width: min(320px, 100%);
+}
+.tx .blind-stage-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.tx .blind-controls {
+  display: grid;
+  gap: 8px;
+}
+.tx .blind-controls-row,
+.tx .play-voice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tx .play-voice-row:empty {
+  display: none;
+}
+/* among buttons the microphone looks like one */
+.tx :is(.blind-controls-row, .blind-stage-tools, .play-voice-row) .voice-mic {
+  justify-content: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+}
+.tx :is(.blind-controls-row, .blind-stage-tools, .play-voice-row) .voice-mic.off {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.voice-cal-cta {
+  white-space: nowrap;
 }

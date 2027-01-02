@@ -168,7 +168,7 @@ describe('complex Ruru comments', () => {
   it('translates complete audit positions without losing tactical conditions', async () => {
     const cases: Array<[ReturnType<typeof coach>, string]> = [
       [coach('4k3/p7/1q6/8/8/1N6/3Q4/4K3 b - - 0 19', 'a7a5', { cls: 'mistake', reply: ['b3a5', 'e8e7', 'a5b3', 'b6d6'], best: ['b6b5'], after: { cp: 220, mate: null } }), 'Lässt den Bauern auf a5 unzureichend gedeckt: ⟨Nxa5⟩ gewinnt den Bauern. ⟨Qb5⟩ war besser.'],
-      [coach('3q1rk1/5p2/6pp/8/3Q4/8/2B5/6K1 b - - 0 16', 'g6g5', { cls: 'blunder', reply: ['d4e4', 'f7f5', 'e4e6'], best: ['d8d4'], before: { cp: 0, mate: null }, after: { cp: 838, mate: null } }), 'Erlaubt ⟨Qe4⟩, das Matt durch ⟨Qh7#⟩ androht. ⟨Qxd4+⟩ war besser.'],
+      [coach('3q1rk1/5p2/6pp/8/3Q4/8/2B5/6K1 b - - 0 16', 'g6g5', { cls: 'blunder', reply: ['d4e4', 'f7f5', 'e4e6'], best: ['d8d4'], before: { cp: 0, mate: null }, after: { cp: 838, mate: null } }), 'Erlaubt ⟨Qe4⟩, das Matt durch ⟨Qh7#⟩ androht. Du hast die Dame auf d4 übersehen: ⟨Qxd4+⟩ hätte die Dame gewonnen.'],
       [coach('7k/p6p/8/8/8/5Q2/7P/6RK b - - 0 1', 'a7a6', { cls: 'blunder', reply: ['f3f7', 'a6a5', 'f7g7'], best: ['h7h6'], before: { cp: 0, mate: null }, after: { cp: 1000, mate: null } }), 'Erlaubt ⟨Qf7⟩, das unaufhaltsames Matt durch ⟨Rg8#⟩ androht. ⟨h6⟩ war besser.'],
       [coach('6k1/8/3p4/8/4Pn2/8/6P1/6K1 b - - 0 29', 'd6d5', { cls: 'inaccuracy', reply: ['g2g3', 'f4e6', 'e4d5', 'g8f7'], best: ['g8f7'], after: { cp: 180, mate: null } }), 'Nach ⟨g3⟩ wird der Springer auf f4 vertrieben, und der Bauer auf d5 geht verloren. ⟨Kf7⟩ war besser.'],
     ];

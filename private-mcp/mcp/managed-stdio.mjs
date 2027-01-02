@@ -11,7 +11,7 @@ if(process.argv.includes('--unified')){
 const group=process.argv.find(arg=>arg.startsWith('--group='))?.slice(8);
 const allowedTools=group===undefined?undefined:groupTools(group);
 const compact=process.argv.includes('--compact');
-const control = 'http://127.0.0.1:4747/api/mcp/control';
+const control = 'http://127.0.0.1:4750/api/mcp/control';
 async function request(url, options = {}) {
   const response = await fetch(url, {redirect:'error',signal:AbortSignal.timeout(5000),...options});
   if (!response.ok) throw new Error('Ruru control returned HTTP '+response.status);

@@ -73,6 +73,114 @@ describe('ChessLink codec and synchronized game input', () => {
 });
 
 describe('Shared e-board service', () => {
+  it.each([false, true])('confirms only the final pawn square in a Bluetooth bot game (rotated=%s)', (rotated) => {
+    vi.useFakeTimers();
+    const t = new FakeTransport(), events: unknown[] = [];
+    const board = new EBoardService((type, data) => { if (type === 'eboardInput') events.push(data); }, () => t);
+    const base = after(after(START_FEN, 'd2d4'), 'd7d5');
+    const c3 = after(base, 'c2c3'), c4 = after(base, 'c2c4');
+    const physical = (fen: string) => {
+      const raw = frame(fen).slice(1, 65);
+      const scan = rotated ? raw.split('').reverse().join('') : raw;
+      t.receive({ type: 'data', hex: Buffer.from('s' + scan + checksum('s' + scan)).toString('hex') });
+    };
+    board.connect('bluetooth', '');
+    t.receive({ type: 'connected', name: 'MILLENNIUM CHESS' });
+    physical(base);
+    const arm = { owner: 'game', fen: base, revision: '1', playing: true, canMove: true };
+    board.arm(arm);
+    physical(c3); physical(c3);
+    vi.advanceTimersByTime(200);
+    physical(c4);
+    vi.advanceTimersByTime(400);
+    board.arm(arm);
+    expect(events).toEqual([]);
+    physical(c4);
+    physical(base); board.arm(arm); physical(c4);
+    vi.advanceTimersByTime(500);
+    physical(c4);
+    expect(events).toEqual([{ kind: 'move', uci: 'c2c4', owner: 'game', revision: '1', baseFen: base }]);
+    board.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('cancels a provisional input when the position, the active game or the connection changes', () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport(), events: unknown[] = [];
+    const board = new EBoardService((type, data) => { if (type === 'eboardInput') events.push(data); }, () => t);
+    board.connect('bluetooth', ''); t.receive({ type: 'connected', name: 'MILLENNIUM CHESS' });
+    const arm = { owner: 'game', fen: START_FEN, revision: '1', playing: true, canMove: true };
+    t.position(START_FEN); board.arm(arm);
+    t.position(e4); t.position(START_FEN);
+    vi.advanceTimersByTime(400); t.position(e4);
+    board.release('game'); board.arm({ ...arm, owner: 'next' });
+    vi.advanceTimersByTime(400); t.position(e4);
+    expect(events).toEqual([]);
+    t.position(START_FEN); t.position(e4);
+    board.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('waits for a confirmed black reply after a white bot move and ignores an old bot frame', () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport(), events: unknown[] = [];
+    const board = new EBoardService((type, data) => { if (type === 'eboardInput') events.push(data); }, () => t);
+    board.connect('bluetooth', ''); t.receive({ type: 'connected', name: 'MILLENNIUM CHESS' });
+    t.position(START_FEN);
+    const game = { owner: 'game', playing: true };
+    board.arm({ ...game, fen: START_FEN, revision: '1', canMove: false });
+    board.arm({ ...game, fen: e4, revision: '2', canMove: true, takebackFens: [START_FEN], botMove: { fen: START_FEN, uci: 'e2e4' } });
+    t.position(e4); t.position(START_FEN);
+    vi.advanceTimersByTime(1100);
+    t.position(START_FEN); t.position(e4);
+    t.position(e5);
+    vi.advanceTimersByTime(400);
+    expect(events).toEqual([]);
+    t.position(e5);
+    expect(events).toEqual([{ kind: 'move', uci: 'e7e5', owner: 'game', revision: '2', baseFen: e4 }]);
+    board.disconnect();
+  });
+  it.each([false, true])('accepts a single reply across a missing bot frame (reply before arm: %s)', (early) => {
+    const t = new FakeTransport(), events: unknown[] = [];
+    const board = new EBoardService((type, data) => { if (type === 'eboardInput') events.push(data); }, () => t);
+    board.connect('bluetooth', ''); t.receive({ type: 'connected', name: 'ChessLink' }); t.position(e4);
+    const prior = { owner: 'game', fen: e4, revision: '1', canMove: false };
+    const arm = { owner: 'game', fen: e5, revision: '2', canMove: true, botMove: { fen: e4, uci: 'e7e5' } };
+    board.arm(prior);
+    const nf3 = after(e5, 'g1f3');
+    if (early) t.position(nf3);
+    board.arm(arm);
+    board.arm(prior); // Delayed heartbeat.
+    t.position(nf3); t.position(nf3);
+    expect(events).toEqual([{ kind: 'move', uci: 'g1f3', owner: 'game', revision: '2', baseFen: e5 }]);
+    board.disconnect();
+  });
+  it('requires a verified bot base and a complete legal reply, without inferring a takeback', () => {
+    const t = new FakeTransport(), events: unknown[] = [];
+    const board = new EBoardService((type, data) => { if (type === 'eboardInput') events.push(data); }, () => t);
+    board.connect('bluetooth', ''); t.receive({ type: 'connected', name: 'ChessLink' }); t.position(e4);
+    const arm = { owner: 'game', fen: e5, revision: '2', canMove: true, takebackFens: [e4, START_FEN], botMove: { fen: e4, uci: 'e7e5' } };
+    const nf3 = after(e5, 'g1f3');
+    board.arm(arm); t.position(nf3);
+    expect(events).toEqual([]); // No previous confirmed position.
+    board.release('game'); t.position(e4);
+    board.arm({ owner: 'game', fen: e4, revision: '1', canMove: false });
+    board.arm(arm);
+    t.position(e4); t.position(START_FEN); t.position(after(e4, 'c7c5'));
+    t.position(after(nf3, 'b8c6'));
+    expect(events).toEqual([]);
+    t.position(nf3);
+    expect(events).toHaveLength(1);
+    board.disconnect();
+  });
+  it('accepts a black response after the first white bot move without the intermediate frame', () => {
+    const t = new FakeTransport(), events: unknown[] = [];
+    const board = new EBoardService((type, data) => { if (type === 'eboardInput') events.push(data); }, () => t);
+    board.connect('bluetooth', ''); t.receive({ type: 'connected', name: 'ChessLink' }); t.position(START_FEN);
+    board.arm({ owner: 'game', fen: START_FEN, revision: '1', canMove: false });
+    board.arm({ owner: 'game', fen: e4, revision: '2', canMove: true, botMove: { fen: START_FEN, uci: 'e2e4' } });
+    t.position(e5);
+    expect(events).toEqual([{ kind: 'move', uci: 'e7e5', owner: 'game', revision: '2', baseFen: e4 }]);
+    board.disconnect();
+  });
   it('detects near-start reversed orientation and guides a misplaced piece home before play', () => {
     vi.useFakeTimers();
     const t = new FakeTransport(), board = new EBoardService(() => {}, () => t);

@@ -11,6 +11,7 @@ import { Position, START_FEN } from '../src/core/chess.ts';
 import { snipPdf } from '../src/server/books/snip.ts';
 
 const useAir=process.argv.includes('--chessnut');
+const bluetooth = process.argv.includes('--bluetooth');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function frame(fen) {
   const text = 's' + fen.split(' ')[0].replace(/[1-8]/g, (n) => '.'.repeat(Number(n))).replaceAll('/', '');
@@ -79,7 +80,12 @@ try {
   const errors = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('dialog', (d) => d.accept());
   page.setDefaultTimeout(8000);
   await page.goto(base);
-  await page.locator('[data-guide="tab-bots"]').click();
+  await page.locator('[data-guide="tab-friend"]').click();
+  await page.locator('.imp-card.is-bots').click();
+  // The connection control is on the playing board in 5.0.
+  await page.locator('.bots-engines button').last().click();
+  await page.locator('.bots-setup').getByRole('button', { name: 'White', exact: true }).click();
+  await page.locator('.bots-start').click();
   await page.getByRole('button', { name: 'Connect board', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Connect board', exact: true });
   await dialog.getByLabel('Board', {exact:true}).selectOption('chessnut-air');
@@ -96,19 +102,16 @@ try {
   assert.equal(await dialog.getByLabel('Board',{exact:true}).inputValue(),'chessnut-air');
   assert.equal(await dialog.getByLabel('Connection',{exact:true}).inputValue(),'bluetooth');
   await dialog.getByLabel('Board', {exact:true}).selectOption(useAir?'chessnut-air':'chesslink');
-  if(!useAir)await dialog.getByLabel('Connection', {exact:true}).selectOption('usb');
+  if(!useAir)await dialog.getByLabel('Connection', {exact:true}).selectOption(bluetooth ? 'bluetooth' : 'usb');
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
   await dialog.getByText(useAir?'Connected: Simulated Chessnut Air':'Connected: Simulated ChessLink').waitFor();
   const screenshot = process.argv.find((arg) => arg.startsWith('--screenshot='))?.slice('--screenshot='.length);
   if (screenshot) await page.screenshot({ path: screenshot });
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
-  for (const name of ['Custom settings', 'Leela']) {
-    await page.locator('.bot-card').filter({ hasText: name }).click();
-    await page.locator('.bots-setup').getByRole('button', { name: 'Board connected', exact: true }).waitFor();
-  }
-  await page.locator('.maia-chips button').first().click();
-  await page.locator('.bots-setup').getByRole('button', { name: 'Board connected', exact: true }).waitFor();
-  await page.locator('.bot-card').filter({ hasText: 'Custom settings' }).click();
+  await page.getByRole('button', { name: 'All opponents', exact: true }).click();
+  await page.locator('.bots-setup').waitFor();
+  await wait(() => !board.session.owner, 'previous game released the board');
+  await page.locator('.bots-engines button').last().click();
   await page.locator('.bots-setup').getByRole('button', { name: 'Black', exact: true }).click();
   const misplacedStart = Position.fromFen(START_FEN); misplacedStart.makeMove(misplacedStart.parseUci('b1c3'));
   fake.position(misplacedStart.fen());
@@ -130,6 +133,13 @@ try {
   await page.locator('.bots-main').waitFor();
   await wait(() => board.session.owner && board.session.canMove, 'game owns board');
   const pos = Position.fromFen(START_FEN); pos.makeMove(pos.parseUci('e2e4')); const e4 = pos.fen();
+  if (bluetooth) {
+    const intermediate = Position.fromFen(START_FEN);
+    intermediate.makeMove(intermediate.parseUci('e2e3'));
+    fake.position(intermediate.fen());
+    fake.position(intermediate.fen());
+    assert.equal(pendingEngine, undefined, 'an intermediate square must not start the engine');
+  }
   fake.position(e4);
   await wait(() => board.session.fen === e4 && pendingEngine, 'physical e4 updates game and requests engine');
   const enginePos = Position.fromFen(e4), move = enginePos.legalMoves()[0], uci = enginePos.moveToUci(move);
@@ -138,12 +148,16 @@ try {
   await wait(() => board.session.fen === enginePos.fen() && board.session.canMove, 'bot reply updates expected physical position');
   const botLeds = Buffer.from(useAir?chessnutLedCommand([uci.slice(0,2),uci.slice(2,4)],false):encodeCommand(ledCommand([uci.slice(0, 2), uci.slice(2, 4)], false))).toString('hex');
   assert(fake.sent.some((m) => m.op === 'write' && m.hex === botLeds), 'bot origin and destination LEDs');
-  fake.position(enginePos.fen());
-  await wait(() => board.session.synchronized, 'physical bot reply only synchronizes');
-  assert.equal(fake.sent.at(-1).hex, Buffer.from(useAir?chessnutLedCommand([],false):encodeCommand('X')).toString('hex'), 'matching bot reply clears LEDs');
+  if (!process.argv.includes('--skip-bot-frame')) {
+    fake.position(enginePos.fen());
+    await wait(() => board.session.synchronized, 'physical bot reply only synchronizes');
+    assert.equal(fake.sent.at(-1).hex, Buffer.from(useAir?chessnutLedCommand([],false):encodeCommand('X')).toString('hex'), 'matching bot reply clears LEDs');
+  }
   const another = Position.fromFen(enginePos.fen()); another.makeMove(another.legalMoves()[0]);
+  const beforeReply = inputEvents.length;
   fake.position(another.fen());
   await wait(() => board.session.fen === another.fen(), 'second physical user move');
+  assert.equal(inputEvents.length, beforeReply + 1, 'one user move, never a second bot move');
   fake.position(START_FEN);
   await wait(() => board.session.fen === START_FEN, 'physical takeback follows game undo policy');
   assert.equal(inputEvents.at(-1).steps, 3, 'multi-ply physical takeback');
@@ -154,7 +168,7 @@ try {
   await page.locator('[data-guide="tab-library"]').click();
   await wait(() => !board.session.owner, 'hidden game releases board');
   assert.equal(board.state.phase, 'connected');
-  await page.locator('[data-guide="tab-bots"]').click();
+  await page.locator('[data-guide="tab-friend"]').click();
   await wait(() => Boolean(board.session.owner), 'game reattaches');
   await page.getByRole('button', { name: 'Board connected', exact: true }).click();
   await dialog.getByRole('button', { name: 'Copy diagnostic report', exact: true }).click();

@@ -1,4 +1,4 @@
-import {Position, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, F_CASTLE, moveFrom, moveTo, movePromo, pieceType} from '../src/core/chess.ts';
+import {Position, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, F_CASTLE, moveFrom, moveTo, movePromo, pieceType, parseSquare, squareName, F_EP, F_CAPTURE, F_DOUBLE} from '../src/core/chess.ts';
 
 // Enumerate the legal moves in rank/file order, then the king and castling.
 // Direction priorities apply to the API presentation only, independently of
@@ -37,4 +37,16 @@ export function terminalPositionResult(position: Pick<Position,'status'|'turn'>)
   const status = position.status();
   if (status === 'ongoing') return undefined;
   return status === 'checkmate' ? (position.turn === 0 ? '0-1' : '1-0') : '1/2-1/2';
+}
+
+export function legalMovesFrom(p: Pick<Position, 'board' | 'turn' | 'legalMoves' | 'san'>, field: string) {
+    const square=/^[a-h][1-8]$/.test(field)?parseSquare(field):-1;if(square<0)return [];
+    const pieces=' pnbrqk',color=p.turn===0?'w':'b';
+    return p.legalMoves().filter(m=>moveFrom(m)===square).map(m=>{
+     const from=squareName(moveFrom(m)),to=squareName(moveTo(m)),piece=pieces[p.board[moveFrom(m)]&7];
+     let flags=(m&F_EP)?'e':(m&F_CASTLE)?((moveTo(m)&7)===6?'k':'q'):(m&F_CAPTURE)?'c':(m&F_DOUBLE)?'b':'n';
+     const promo=movePromo(m);if(promo)flags+='p';
+     const captured=(m&F_EP)?'p':(m&F_CAPTURE)?pieces[p.board[moveTo(m)]&7]:undefined;
+     return {to,from,color,flags,piece,san:p.san(m),...(captured?{captured}:{}),...(promo?{promotion:pieces[promo]}:{})};
+    }).sort((a,b)=>a.to.localeCompare(b.to)||String(a.promotion??'').localeCompare(String(b.promotion??'')));
 }

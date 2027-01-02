@@ -1,6 +1,6 @@
 /**
- * Μενού «?» στην πάνω μπάρα: συντομεύσεις πληκτρολογίου & ποντικιού, επανεκκίνηση Οδηγού και
- * άνοιγμα Ρυθμίσεων / Σχετικά. Χωρίς επιπλέον μπάρα ή οπτικό θόρυβο.
+ * Top bar "?" menu: keyboard & mouse shortcuts, restarting the Guide, and
+ * opening Settings / About. No extra toolbar or visual clutter.
  */
 import { useState, type MouseEvent } from 'react';
 import { CircleHelp } from 'lucide-react';
@@ -8,7 +8,7 @@ import { L } from '../i18n.ts';
 import { ContextMenu, WinDialog, type MenuItem } from './ui.tsx';
 
 interface HelpButtonProps {
-  /** εμφάνιση της επιλογής «Δείξε ξανά τον Οδηγό» (μόνο στο κύριο παράθυρο) */
+  /** show the "Show Guide again" option (main window only) */
   canRestartGuide: boolean;
   onRestartGuide: () => void;
   onOpenReleaseNotes: () => void;
@@ -39,7 +39,10 @@ export function HelpButton({ canRestartGuide, onRestartGuide, onOpenReleaseNotes
         ['← / →', L('Προηγούμενη / επόμενη κίνηση (σε διακλάδωση: επιλογή βαριάντας)', 'Previous / next move (at a branch: choose variation)')],
         ['↑ / ↓', L('Πάνω / κάτω σειρά στη σημειογραφία (βαριάντες & γραμμές)', 'Up / down a line in notation (variations & wrapped lines)')],
         ['Home / End', L('Αρχή / τέλος παρτίδας', 'Start / end of game')],
+        ['Ctrl + ↑ / ↓ · PgUp / PgDn', L('Προηγούμενη / επόμενη παρτίδα στη βάση', 'Previous / next game in database')],
         ['F', L('Γύρισμα σκακιέρας', 'Flip board')],
+        ['/', L('Εντολές: σχόλιο, βαριάντα, διαγραφή…', 'Commands: comment, variation, delete…')],
+        ['Nf3 + Enter', L('Κίνηση με το πληκτρολόγιο (ανοίγει από το μενού «Προβολή»)', 'A move with the keyboard (turn it on in the View menu)')],
         ['Ctrl + Z / Y', L('Αναίρεση / επανάληψη', 'Undo / redo')],
       ],
     },

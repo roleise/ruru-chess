@@ -16,7 +16,8 @@ import { parseGames, writeGame } from '../core/pgn.ts';
 import { myGamesOf } from './mygames.ts';
 import { checkPgnFile, pgnForSending } from '../core/pgnFile.ts';
 import { FILE_MAX_GAMES } from '../core/social.ts';
-import { GF_DELETED, GameDatabase, type DictName, type GameRow, type SearchCriteria } from './db/store.ts';
+import { GF_DELETED, GameDatabase, type DictName, type SearchCriteria } from './db/store.ts';
+import { positionGames, newestFirst } from './db/positionGames.ts';
 import { HANDLED, type Req, type Router } from './http.ts';
 import { HttpError, Library, type EngineConfig } from './library.ts';
 import { AnalysisManager, addEngine, probeEngine, validHistory } from './analysis.ts';
@@ -1147,17 +1148,6 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
   });
 
   /** Πού είναι οι νεότερες παρτίδες μιας βάσης: στα μικρά id (π.χ. Lumbras, 2026 → 1950) ή στα μεγάλα. */
-  const newestFirst = new WeakMap<GameDatabase, boolean>();
-  const isNewestFirst = (gdb: GameDatabase): boolean => {
-    let v = newestFirst.get(gdb);
-    if (v === undefined) {
-      const avg = (where: string, ...args: number[]) => (gdb.db.prepare(`SELECT avg(date) AS d FROM games WHERE ${where} AND date > 0`).get(...args) as { d: number | null }).d ?? 0;
-      v = avg('id <= ?', gdb.minId() + 500) > avg('id >= ?', gdb.maxId() - 500);
-      newestFirst.set(gdb, v);
-    }
-    return v;
-  };
-
   /**
    * «Αναφορά»: παρτίδες μιας θέσης. Από τις 6.000 νεότερες
    * της θέσης, πρώτα όσες έχουν δυνατούς παίκτες (και οι δύο ≥2400) κατά ημερομηνία, μετά
@@ -1169,7 +1159,7 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
     const limit = Math.min(100, Math.max(1, num(req.body?.limit, 40)));
     const pos = Position.fromFen(fen);
     const ply = (pos.fullmove - 1) * 2 + pos.turn;
-    const fromEnd = !isNewestFirst(h.db);
+    const fromEnd = !newestFirst(h.db);
     let ids: Int32Array;
     let total: number;
     if (h.index && h.db.getMeta('indexStale') !== '1' && (ply < h.index.maxPly || h.index.count(pos.hashHi, pos.hashLo) > 0)) {
@@ -1179,27 +1169,7 @@ export function registerApi(r: Router, lib: Library, analysis: AnalysisManager):
       total = p.total;
       ids = fromEnd ? p.ids.subarray(Math.max(0, p.ids.length - 6000)) : p.ids.subarray(0, 6000);
     }
-    const strong = (g: GameRow) => Math.min(g.welo, g.belo) >= 2400;
-    const rows = h.db.rows(ids).filter((g) => !(g.flags & GF_DELETED));
-    rows.sort((a, b) => Number(strong(b)) - Number(strong(a)) || (strong(a) ? b.date - a.date : b.welo + b.belo - (a.welo + a.belo) || b.date - a.date));
-    const scratch = new Position();
-    const games = rows.slice(0, limit).map((g) => {
-      // οι επόμενες κινήσεις της παρτίδας από αυτή τη θέση
-      const next: string[] = [];
-      const md = h.db.moveData(g.id);
-      let found = false;
-      if (md) {
-        replayMainline(md.tokens, scratch, md.fen, (pp, _ply, tk) => {
-          if (!found && pp.hashHi === pos.hashHi && pp.hashLo === pos.hashLo) found = true;
-          if (!found) return false;
-          if (tk === 0xffff || next.length >= 4) return true;
-          next.push(pp.san(tokenToMove(pp, tk)));
-          return false;
-        });
-      }
-      return { id: g.id, white: g.white, black: g.black, welo: g.welo, belo: g.belo, result: g.result, date: g.date, event: g.event, next };
-    });
-    return { total, games };
+    return { total, games: positionGames(h.db, pos, ids, limit) };
   });
 
   /** Εύρεση διπλών παρτίδων (ίδιοι παίκτες, αποτέλεσμα και κινήσεις) — σημαδεύονται ως διαγραμμένες. */

@@ -427,7 +427,8 @@ export function registerMyGames(r: Router, lib: Library, opts: RegisterMyGamesOp
   // ένα λεπτό μετά τον προηγούμενο (ή ενώνεται με αυτόν που τρέχει): ποτέ περισσότερες κλήσεις σε Lichess / Chess.com
   // one minute after the previous sync (or coalesces with an active one): never excess requests to Lichess / Chess.com
   r.post('/api/mygames/sync', async () => {
-    if (!running && syncCooldownSec(lastStart, Date.now())) return { ...status(), added: 0, cooldown: true };
+    const changed = JSON.stringify(myGamesOf(lib.settings.myGames)) !== lastCfg;
+    if (!running && !changed && syncCooldownSec(lastStart, Date.now())) return { ...status(), added: 0, cooldown: true };
     const added = await run();
     return { ...status(), added };
   });

@@ -1,20 +1,25 @@
 /**
- * Η σκακιέρα της «Παρτίδας με φίλο»: την ίδια βλέπουν ο οικοδεσπότης μέσα στο Ruru και ο φίλος στη σελίδα
- * του link. Δείχνει ό,τι στέλνει ο server (κινήσεις, ρολόγια, προτάσεις ισοπαλίας, ρεβάνς) και στέλνει πίσω τις
- * κινήσεις μας. Χωρίς βοήθειες μηχανής: είναι παρτίδα ανάμεσα σε ανθρώπους.
+ * Board for "Play with a Friend": shared by the host inside Ruru and the friend on the invite link page.
+ * Displays server state (moves, clocks, draw offers, rematches) and sends our moves back.
+ * No engine assistance: this is a human-vs-human game.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Flag, FlipVertical2, Handshake, Radio, RotateCcw, Undo2, Wifi, WifiOff, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, EyeOff, Flag, FlipVertical2, Handshake, Radio, RotateCcw, Send, Undo2, Wifi, WifiOff, X } from 'lucide-react';
 import { Position, START_FEN } from '../../core/chess.ts';
 import { ONLINE_MAX_CHAT, colorOf, opposite, roomPgn, timeLeft, turnOf, type Color, type OnlineEnd } from '../../core/online.ts';
 import { Board } from '../components/Board.tsx';
-import { OwlEmoteBubble, OwlEmoteDock } from '../components/OwlEmotes.tsx';
-import { EmojiPicker } from '../share/SharePanel.tsx';
 import { useDrawnShapes } from '../components/drawnShapes.ts';
+import { OwlEmoteBubble, OwlEmoteDock } from '../components/OwlEmotes.tsx';
+import { TypedMovesButton, useTypedMoves } from '../components/TypedMoves.tsx';
 import type { Premove } from '../components/quickMove.ts';
-import { L, LT } from '../i18n.ts';
+import { shortcutKey } from '../commands.ts';
+import { L, Lv } from '../i18n.ts';
+import { BlindStage, BlindfoldChoice, PeekButton, blindfoldLabel } from '../play/Blindfold.tsx';
+import type { BlindfoldMode } from '../play/session.ts';
+import { EmojiPicker } from '../share/SharePanel.tsx';
 import { playMoveSound, playSound } from '../sounds.ts';
-import type { RoomConn } from './useRoom.ts';
+import { MoveInput } from '../tactics/common.tsx';
+import type { RoomConn, RoomEmote } from './useRoom.ts';
 
 export interface BoardLook {
   theme?: string;
@@ -23,28 +28,69 @@ export interface BoardLook {
   animationMs?: number;
   oneClick?: boolean;
   sounds?: boolean;
-  /** «♘f3» ή «Nf3» */
+  /** "♘f3" or "Nf3" */
   figurines?: boolean;
 }
+
+/** The game, as the voice needs it. */
+export interface VoicedGame {
+  active: boolean;
+  /** the friend is not here yet: the microphone stands in its place, and opens when they come */
+  waiting: boolean;
+  /** the moves so far (UCI, and as they are written), with the one that is on its way to the server */
+  moves: string[];
+  sans: string[];
+  me: Color | null;
+  blind: boolean;
+  /** false when it is not our move */
+  play: (uci: string) => boolean;
+  /** asks the friend for the last move back */
+  takeback: () => void;
+  back: () => void;
+  forward: () => void;
+  flip: () => void;
+  sanOf: (san: string) => string;
+}
+export type UseOnlineVoice = (game: VoicedGame) => {
+  /** the microphone, and what it heard */
+  button: ReactNode;
+  said: ReactNode;
+  /** squares of the numbers of a question, for the board */
+  numbers?: number[];
+  /** the buttons of the voice that says the moves */
+  speech: ReactNode;
+  /** says the last move again */
+  repeat: () => void;
+  /** a move of the friend has come */
+  onMove: (san: string) => void;
+};
 
 export interface OnlineGameProps {
   conn: RoomConn;
   look: BoardLook;
-  /** δέχεται πλήκτρα (← → Home End F) */
+  /** blindfold chess, only on this screen: each player chooses for themselves */
+  blind: BlindfoldMode;
+  onBlind: (mode: BlindfoldMode) => void;
+  /** a hook, only inside the program (onlineVoice.tsx): the page of the friend has no speech model */
+  useVoice?: UseOnlineVoice;
+  /** accepts keyboard shortcuts (← → Home End F) */
   active: boolean;
-  /** «Event» του PGN */
+  /** PGN "Event" tag */
   event: string;
-  /** πάνω στο πλάι: π.χ. το link για τον φίλο */
+  /** PGN "Site" tag (the relay's host) */
+  site?: string;
+  /** top of sidebar: e.g. the invite link for the friend */
   head?: ReactNode;
-  /** κουμπιά στο τέλος της παρτίδας (ανάλυση, κατέβασμα PGN…) */
+  /** end-of-game action buttons (analysis, download PGN...) */
   endActions?: (pgn: string) => ReactNode;
+  /** join a shared analysis room opened from this game */
   onJoinAnalysis?: (analysisId: string, pgn: string) => void;
 }
 
 const FIG: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
 const sanText = (san: string, fig: boolean) => (fig ? san.replace(/[KQRBN]/g, (c) => FIG[c] ?? c) : san);
 
-/** m:ss (δέκατα κάτω από 10 δευτ.) */
+/** m:ss (tenths shown below 10 seconds) */
 function fmtClock(ms: number): string {
   const s = Math.max(0, ms) / 1000;
   if (s < 10) return s.toFixed(1);
@@ -61,7 +107,7 @@ function materialDiff(fen: string): number {
   return d;
 }
 
-const moveCount = (n: number) => (n === 1 ? L('1 κίνηση', '1 move') : LT('{count} κινήσεις', '{count} moves', { count: n }));
+const moveCount = (n: number) => (n === 1 ? L('1 κίνηση', '1 move') : L(`${n} κινήσεις`, `${n} moves`));
 
 export function endText(r: OnlineEnd, loser: string): string {
   switch (r) {
@@ -76,17 +122,17 @@ export function endText(r: OnlineEnd, loser: string): string {
     case 'fifty':
       return L('Κανόνας των 50 κινήσεων', 'Fifty-move rule');
     case 'resign':
-      return LT('Εγκατέλειψε: {name}', '{name} resigned', { name: loser });
+      return L(`Εγκατέλειψε: ${loser}`, `${loser} resigned`);
     case 'agreement':
       return L('Ισοπαλία με συμφωνία', 'Draw by agreement');
     case 'flag':
-      return LT('Τελείωσε ο χρόνος: {name}', '{name} ran out of time', { name: loser });
+      return L(`Τελείωσε ο χρόνος: ${loser}`, `${loser} ran out of time`);
     case 'abort':
       return L('Η παρτίδα ακυρώθηκε πριν παίξουν και οι δύο', 'The game was aborted before both sides moved');
   }
 }
 
-/** Οι θέσεις και οι κωδικοί των κινήσεων της παρτίδας (για τη σκακιέρα και την πλοήγηση). */
+/** Positions and move keys for the game (used by the board and navigation). */
 function replay(moves: string[]): { fens: string[]; codes: number[] } {
   const p = Position.fromFen(START_FEN);
   const fens = [p.fen()];
@@ -101,21 +147,27 @@ function replay(moves: string[]): { fens: string[]; codes: number[] } {
   return { fens, codes };
 }
 
-export function OnlineGame({ conn, look, active, event, head, endActions, onJoinAnalysis }: OnlineGameProps) {
+export function OnlineGame({ conn, look, blind, onBlind, useVoice, active, event, site, head, endActions, onJoinAnalysis }: OnlineGameProps) {
   const s = conn.state;
   const role = conn.role;
   const me: Color | null = s && (role === 'host' || role === 'guest') ? colorOf(s, role) : null;
   const opp: 'host' | 'guest' | null = role === 'host' ? 'guest' : role === 'guest' ? 'host' : null;
 
-  // η κίνησή μας φαίνεται αμέσως, πριν απαντήσει ο server
+  // show our move immediately, before the server responds
   const [pending, setPending] = useState<{ uci: string; ply: number; game: number } | null>(null);
-  // προ-κίνηση όσο παίζει ο αντίπαλος (μόνο για εμάς, δεν τη βλέπει)
-  const [premove, setPremove] = useState<Premove | null>(null);
+  // premove while the opponent's turn is active (local only, hidden from opponent)
+  const [premove, setPremoveState] = useState<Premove | null>(null);
+  const premoveBase = useRef<{ game: number; n: number } | null>(null);
+  const setPremove = (pm: Premove | null) => {
+    premoveBase.current = pm && s ? { game: s.game, n: s.moves.length } : null;
+    setPremoveState(pm);
+  };
   const [chatText, setChatText] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const chatInputRef = useRef<HTMLInputElement>(null);
   const chatListRef = useRef<HTMLDivElement>(null);
-  const premoveBase = useRef<{ game: number; n: number } | null>(null);
+  const [topEmote, setTopEmote] = useState<RoomEmote | null>(null);
+  const [bottomEmote, setBottomEmote] = useState<RoomEmote | null>(null);
   const shown = s ? (pending && pending.game === s.game && pending.ply === s.moves.length && !s.result ? [...s.moves, pending.uci] : s.moves) : [];
   const key = `${s?.game ?? 0}:${shown.join(' ')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,13 +178,13 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
   const ply = view === null ? tipPly : Math.min(view, tipPly);
   const atTip = ply === tipPly;
   const fen = fens[ply];
-  // βέλη και κύκλοι (δεξί κλικ): μόνο για εμάς, δεν τα βλέπει ο αντίπαλος· μένουν όσο μένει η θέση
+  // arrows and circles (right-click): local only, hidden from opponent; kept while on the current position
   const drawn = useDrawnShapes(fen);
 
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const oriented = useRef<string>('');
   useEffect(() => {
-    // σε κάθε νέα παρτίδα (και στο ρεβάνς με αλλαγμένα χρώματα) η σκακιέρα γυρίζει από τη μεριά μας
+    // on each new game (and rematch with swapped colors), orient the board to our side
     const k = `${s?.game}:${me}`;
     if (!s || oriented.current === k) return;
     oriented.current = k;
@@ -140,7 +192,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     setView(null);
   }, [s, me]);
 
-  // καθάρισμα της κίνησης σε αναμονή όταν τη δει ο server (ή την απορρίψει)
+  // clear the pending move once the server confirms, rejects, or rewinds (takeback) it
   useEffect(() => {
     if (!pending || !s) return;
     if (s.game !== pending.game || s.moves.length !== pending.ply || s.result) setPending(null);
@@ -150,6 +202,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
       setPending(null);
       setPremove(null);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conn.error]);
 
   const sendMove = (p: Position, m: number) => {
@@ -161,8 +214,8 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     conn.send({ t: 'move', uci, ply: s.moves.length });
   };
 
-  // προ-κίνηση: μόλις παίξει ο αντίπαλος στέλνεται αμέσως, αν είναι νόμιμη (αλλιώς σβήνει αθόρυβα)·
-  // σβήνει και στο τέλος της παρτίδας ή αν φύγουμε από την τελευταία θέση
+  // premove: sent immediately as soon as the opponent moves, if legal (otherwise cleared silently);
+  // also cleared on game change, takeback (fewer moves), game end, or navigating away from the latest position
   useEffect(() => {
     if (!premove) return;
     if (!s || s.result || me === null || !atTip) {
@@ -184,16 +237,37 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [premove, s, pending, atTip]);
 
-  // ήχοι: σε κάθε νέα κίνηση (όχι στο πρώτο φόρτωμα)
+  // route incoming Owl Emotes to the top or bottom player bar
+  useEffect(() => {
+    const em = conn.lastEmote;
+    if (!em || !s) return;
+    const topColor: Color = orientation === 'white' ? 'b' : 'w';
+    const topRole = topColor === s.hostColor ? 'host' : 'guest';
+    if (em.by === topRole) setTopEmote(em);
+    else setBottomEmote(em);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conn.lastEmote]);
+
+  // keep chat scrolled to the latest message
+  const chatLen = s?.chat?.length ?? 0;
+  useEffect(() => {
+    const el = chatListRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [chatLen]);
+
+  // sounds: play on each new move (not on initial load)
   const heard = useRef<{ game: number; n: number } | null>(null);
   useEffect(() => {
     if (!s) return;
     const prev = heard.current;
     heard.current = { game: s.game, n: s.moves.length };
-    if (!prev || prev.game !== s.game || s.moves.length <= prev.n || !look.sounds) return;
-    // τη δική μας κίνηση την ακούσαμε ήδη όταν την παίξαμε
-    const last = s.moves.length - 1;
-    if (turnOf(s.fen) !== me) playMoveSound(s.sans[last]);
+    if (!prev || prev.game !== s.game || s.moves.length <= prev.n) return;
+    // our own move sound already played when we made it
+    if (me !== null && turnOf(s.fen) !== me) return;
+    const san = s.sans[s.moves.length - 1];
+    if (look.sounds) playMoveSound(san);
+    voice?.onMove(san);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s, me, look.sounds]);
   const ended = useRef<string>('');
   useEffect(() => {
@@ -205,7 +279,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     if (!first || s.moves.length) playSound('notify');
   }, [s, look.sounds]);
 
-  // ρολόι: ανανέωση της εμφάνισης και ειδοποίηση του server όταν πέσει μια σημαία
+  // clock: refresh display and notify the server when a flag falls
   const [, setTick] = useState(0);
   const flagged = useRef('');
   const sendRef = useRef(conn.send);
@@ -227,7 +301,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     return () => clearInterval(t);
   }, [s, offset]);
 
-  // πλήκτρα
+  // keyboard shortcuts
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
@@ -237,24 +311,76 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
       else if (e.key === 'ArrowRight') setView((v) => (v === null || v + 1 >= tipPly ? null : v + 1));
       else if (e.key === 'Home') setView(0);
       else if (e.key === 'End') setView(null);
-      else if (e.key === 'f' || e.key === 'F') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
-      else if (e.key === 'Escape' && premove) { premoveBase.current = null; setPremove(null); }
+      else if (shortcutKey(e) === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+      else if (e.key === 'Escape' && premove) setPremove(null);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, tipPly, premove]);
 
   const listRef = useRef<HTMLDivElement>(null);
-  const lastChat = s?.chat?.at(-1);
-  useEffect(() => {
-    const el = chatListRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [s?.chat?.length, lastChat?.at, lastChat?.by, lastChat?.text]);
   useEffect(() => {
     listRef.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   }, [ply]);
+
+  const playing = me !== null && Boolean(s?.guestJoined && !s.result);
+  // (while the friend is awaited the screen is already the one that was chosen for the game)
+  const seated = me !== null && Boolean(s && !s.result);
+  const canMove = playing && conn.status === 'open' && atTip && !pending && me === turnOf(fens[tipPly]);
+  const playUci = (uci: string): boolean => {
+    const p = Position.fromFen(fens[tipPly]);
+    const m = canMove ? p.parseUci(uci) : 0;
+    if (m) sendMove(p, m);
+    return m !== 0;
+  };
+  // (what is written while the friend is thinking is played with their move)
+  const typed = useTypedMoves({
+    active,
+    fen: fens[tipPly],
+    ready: canMove,
+    onMove: playUci,
+    resetKey: String(s?.game ?? 0),
+    hidden: !s || Boolean(s.result) || me === null || blind !== 'off',
+  });
+
+  const [peeking, setPeeking] = useState(false);
+  const [peeks, setPeeks] = useState(0);
+  useEffect(() => {
+    setPeeking(false);
+    setPeeks(0);
+  }, [s?.game, s?.guestJoined]);
+  const hidden = seated && blind !== 'off' && !peeking;
+  const changeBlind = (mode: BlindfoldMode) => {
+    setPeeking(false);
+    setPremove(null);
+    onBlind(mode);
+  };
+  const peek = () => {
+    if (!peeking && playing) setPeeks(peeks + 1);
+    setPeeking(!peeking);
+  };
+
+  const sans = s?.sans.length === tipPly ? s.sans : [...(s?.sans ?? []), ...(pending ? [Position.fromFen(fens[tipPly - 1]).san(codes[tipPly - 1])] : [])];
+  const sanOf = (san: string) => sanText(san, look.figurines ?? true);
+  const voice = useVoice?.({
+    active: active && playing,
+    waiting: seated && !playing,
+    moves: shown,
+    sans,
+    me,
+    blind: blind !== 'off',
+    play: playUci,
+    takeback: () => {
+      if (s && !s.takebackOffer && s.moves.length > (me === 'w' ? 0 : 1)) conn.send({ t: 'takeback' });
+    },
+    back: () => setView(Math.max(0, ply - 1)),
+    forward: () => setView(ply + 1 >= tipPly ? null : ply + 1),
+    flip: () => setOrientation((o) => (o === 'white' ? 'black' : 'white')),
+    sanOf,
+  });
 
   if (!s) {
     return (
@@ -268,7 +394,6 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
   const turn = turnOf(fens[tipPly]);
   const myTurn = me !== null && turn === me;
   const connected = conn.status === 'open';
-  const canMove = connected && !over && atTip && myTurn && !pending && s.guestJoined;
   const nameOf = (c: Color) => {
     const isHost = c === s.hostColor;
     const n = isHost ? s.names.host : s.names.guest;
@@ -285,7 +410,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
 
   const now = Date.now() + conn.offset;
   const diff = materialDiff(fen);
-  const bar = (side: Color) => {
+  const bar = (side: Color, isBottom: boolean) => {
     const c = s.clock;
     const t = c ? timeLeft(c, side, now) : 0;
     const running = Boolean(c && c.running && !over && c.side === side);
@@ -304,6 +429,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
           <span className="faint small">{side === 'w' ? L('λευκά', 'White') : L('μαύρα', 'Black')}</span>
           <span className="play-bar-mat tnum">{d > 0 ? `+${d}` : ''}</span>
         </span>
+        {isBottom && me !== null && <OwlEmoteDock onSend={(id) => conn.send({ t: 'emote', id })} disabled={!connected} align="right" />}
         {c && <span className={`play-clock tnum${running ? ' on' : ''}${running && t < 10_000 ? ' low' : ''}`}>{fmtClock(t)}</span>}
       </div>
     );
@@ -311,18 +437,18 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
   const top: Color = orientation === 'white' ? 'b' : 'w';
   const bottom: Color = opposite(top);
 
-  // κατάσταση
+  // status
   let status: ReactNode;
   if (conn.status === 'retrying') status = <span className="ol-warn">{L('Χάθηκε η σύνδεση· ξαναπροσπαθώ…', 'Connection lost; reconnecting…')}</span>;
   else if (conn.status === 'gone') status = <span className="ol-warn">{L('Η παρτίδα δεν υπάρχει πια.', 'This game no longer exists.')}</span>;
   else if (!connected) status = <span>{L('Σύνδεση…', 'Connecting…')}</span>;
   else if (!s.guestJoined) status = <span className="play-turn">{L('Περιμένουμε τον φίλο σου να ανοίξει το link…', 'Waiting for your friend to open the link…')}</span>;
   else if (me === null) status = <span>{turn === 'w' ? L('Θεατής · παίζουν τα λευκά', 'Spectating · White to move') : L('Θεατής · παίζουν τα μαύρα', 'Spectating · Black to move')}</span>;
-  else if (opp && !conn.online[opp]) status = <span className="ol-warn">{LT('{name}: αποσυνδέθηκε· περιμένουμε να επιστρέψει…', '{name} disconnected; waiting for them to return…', { name: nameOf(opposite(me)) })}</span>;
+  else if (opp && !conn.online[opp]) status = <span className="ol-warn">{L(`${nameOf(opposite(me))}: αποσυνδέθηκε· περιμένουμε να επιστρέψει…`, `${nameOf(opposite(me))} disconnected; waiting for them to return…`)}</span>;
   else if (myTurn) status = <span className="play-turn">{atTip ? L('Σειρά σου', 'Your move') : L('Σειρά σου· γύρνα στην τελευταία θέση (End) για να παίξεις.', 'Your move; go to the last position (End) to play.')}</span>;
-  else status = <span className="muted">{LT('Σειρά του αντιπάλου: {name}', '{name} to move', { name: nameOf(opposite(me)) })}</span>;
+  else status = <span className="muted">{L(`Σειρά του αντιπάλου: ${nameOf(opposite(me))}`, `${nameOf(opposite(me))} to move`)}</span>;
 
-  // τέλος
+  // end
   const score = s.result ? (s.result === '*' ? '–' : s.result.replace('1/2-1/2', '½–½').replace('-', '–')) : '';
   let overTitle = '';
   let overClass = 'is-draw';
@@ -330,7 +456,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     const winner: Color | null = s.result === '1-0' ? 'w' : s.result === '0-1' ? 'b' : null;
     if (s.result === '*') overTitle = L('Ακυρώθηκε', 'Aborted');
     else if (!winner) overTitle = L('Ισοπαλία', 'Draw');
-    else if (me === null) overTitle = LT('Νίκη: {name}', '{name} won', { name: nameOf(winner) });
+    else if (me === null) overTitle = L(`Νίκη: ${nameOf(winner)}`, `${nameOf(winner)} won`);
     else if (winner === me) {
       overTitle = L('Κέρδισες!', 'You won!');
       overClass = 'is-win';
@@ -348,7 +474,6 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
     if (i % 2 === 0) rows.push({ num: i / 2 + 1, w: i + 1 });
     else rows[rows.length - 1].b = i + 1;
   }
-  const sans = s.sans.length === tipPly ? s.sans : [...s.sans, ...(pending ? [Position.fromFen(fens[tipPly - 1]).san(codes[tipPly - 1])] : [])];
 
   const resign = () => {
     if (over || me === null) return;
@@ -360,89 +485,92 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
   };
   const drawOffered = s.drawOffer !== null && s.drawOffer === (me ? opposite(me) : null);
   const iOffered = me !== null && s.drawOffer === me;
-  // Ένα παλαιότερο relay δεν ανακοινώνει υποστήριξη αναίρεσης.
-  const supportsTakeback = s.takebackOffer !== undefined;
   const takebackOffered = Boolean(s.takebackOffer) && s.takebackOffer === (me ? opposite(me) : null);
   const iAskedTakeback = me !== null && s.takebackOffer === me;
   const canTakeback = me !== null && (me === 'w' ? s.moves.length >= 1 : s.moves.length >= 2);
-  const supportsEmotes = s.emotes === true || (s.emotes === undefined && s.analysisId !== undefined);
-  const topEmote = conn.lastEmote?.by === roleOf(top) ? conn.lastEmote : null;
-  const bottomEmote = conn.lastEmote?.by === roleOf(bottom) ? conn.lastEmote : null;
+  const chat = s.chat ?? [];
+
+  const addEmoji = (em: string) => {
+    const el = chatInputRef.current;
+    const at = el?.selectionStart ?? chatText.length;
+    const end = el?.selectionEnd ?? at;
+    const next = (chatText.slice(0, at) + em + chatText.slice(end)).slice(0, ONLINE_MAX_CHAT);
+    setChatText(next);
+    requestAnimationFrame(() => {
+      el?.focus();
+      const pos = Math.min(next.length, at + em.length);
+      el?.setSelectionRange(pos, pos);
+    });
+  };
+
+  const sendChat = () => {
+    const t = chatText.trim();
+    if (!t || !connected || me === null) return;
+    conn.send({ t: 'chat', text: t });
+    setChatText('');
+    setEmojiOpen(false);
+  };
+
+  const moveInput = <MoveInput fen={fens[tipPly]} ready={canMove} onMove={playUci} resetKey={String(s.game)} />;
 
   return (
     <div className="tx-main bots-main ol-main">
       <section className="tx-board bots-board" aria-label={L('Σκακιέρα', 'Board')}>
-        {bar(top)}
+        {bar(top, false)}
         <OwlEmoteBubble emote={topEmote} side="top" sound={Boolean(look.sounds)} />
         <div className="bots-boardwrap">
           <div className="bots-boardbox">
-            <Board
-              fen={fen}
-              orientation={orientation}
-              movable={canMove && me ? (me === 'w' ? 'white' : 'black') : 'none'}
-              lastMove={ply > 0 ? codes[ply - 1] : undefined}
-              shapes={drawn.shapes}
-              onShape={drawn.onShape}
-              premovable={connected && !over && atTip && me && s.guestJoined ? (me === 'w' ? 'white' : 'black') : undefined}
-              premove={atTip ? premove : null}
-              onPremove={(pm) => {
-                premoveBase.current = pm && s ? { game: s.game, n: s.moves.length } : null;
-                setPremove(pm);
-              }}
-              theme={look.theme}
-              pieceSet={look.pieceSet}
-              coordinates={look.coordinates ?? true}
-              animationMs={look.animationMs ?? 200}
-              oneClick={false}
-              onMove={onMove}
-            />
+            {hidden && blind === 'full' ? (
+              <BlindStage ply={tipPly} san={sanOf(sans[tipPly - 1] ?? '')} input={moveInput} onHear={voice?.repeat}>
+                {voice?.button}
+                {voice?.said}
+                <PeekButton onClick={peek} />
+              </BlindStage>
+            ) : (
+              <Board
+                fen={fen}
+                orientation={orientation}
+                movable={canMove && me ? (me === 'w' ? 'white' : 'black') : 'none'}
+                lastMove={ply > 0 ? codes[ply - 1] : undefined}
+                shapes={drawn.shapes}
+                onShape={drawn.onShape}
+                hintArrows={typed.arrows}
+                numbers={voice?.numbers}
+                blindfold={hidden}
+                premovable={connected && !over && atTip && me && s.guestJoined && !hidden ? (me === 'w' ? 'white' : 'black') : undefined}
+                premove={atTip && !hidden ? premove : null}
+                onPremove={setPremove}
+                theme={look.theme}
+                pieceSet={look.pieceSet}
+                coordinates={look.coordinates ?? true}
+                animationMs={look.animationMs ?? 200}
+                oneClick={false}
+                onMove={onMove}
+              />
+            )}
           </div>
         </div>
         <OwlEmoteBubble emote={bottomEmote} side="bottom" sound={Boolean(look.sounds)} />
-        {bar(bottom)}
+        {bar(bottom, true)}
+        {typed.box}
         {premove && atTip && !over && (
           <div className="ol-premove" role="status">
             <span>{L('Premove · δεξί κλικ ή Esc για ακύρωση', 'Premove · right-click or Esc to cancel')}</span>
-            <button type="button" className="ol-premove-x" onClick={() => { premoveBase.current = null; setPremove(null); }} title={L('Ακύρωση premove', 'Cancel premove')} aria-label={L('Ακύρωση premove', 'Cancel premove')}>
+            <button
+              type="button"
+              className="ol-premove-x"
+              onClick={() => setPremove(null)}
+              title={L('Ακύρωση premove', 'Cancel premove')}
+              aria-label={L('Ακύρωση premove', 'Cancel premove')}
+            >
               <X size={13} aria-hidden />
             </button>
           </div>
         )}
-        {supportsEmotes && me !== null && <OwlEmoteDock onSend={(id) => conn.send({ t: 'emote', id })} disabled={!connected} align="right" />}
       </section>
 
       <aside className="tx-side bots-side">
         {head}
-
-        {s.chat !== undefined && (
-          <div className="ol-chat">
-            <div className="faint small">{L('Συνομιλία', 'Chat')}</div>
-            <div className="ol-chat-list" ref={chatListRef} aria-live="polite">
-              {s.chat.map((message, i) => <div key={i}><b>{message.name}:</b> {message.text}</div>)}
-            </div>
-            {me !== null && emojiOpen && <EmojiPicker onPick={(emoji) => {
-              const input = chatInputRef.current;
-              const start = input?.selectionStart ?? chatText.length;
-              const end = input?.selectionEnd ?? start;
-              // Μην κόβεις στη μέση ένα πολυμονάδικο emoji ή το υπάρχον κείμενο.
-              if (chatText.length - (end - start) + emoji.length > ONLINE_MAX_CHAT) return;
-              setChatText(chatText.slice(0, start) + emoji + chatText.slice(end));
-              requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(start + emoji.length, start + emoji.length); });
-            }} />}
-            {me !== null && <form className="ol-chat-form" onSubmit={(e) => {
-              e.preventDefault();
-              const text = chatText.trim();
-              if (!text || !connected) return;
-              conn.send({ t: 'chat', text });
-              setChatText('');
-              setEmojiOpen(false);
-            }}>
-              <button type="button" className={`sa-icon-btn sa-emoji-btn${emojiOpen ? ' on' : ''}`} title="Emoji" aria-label="Emoji" aria-pressed={emojiOpen} onClick={() => setEmojiOpen((open) => !open)}>😊</button>
-              <input ref={chatInputRef} aria-label={L('Μήνυμα', 'Message')} placeholder={L('Μήνυμα…', 'Message…')} value={chatText} maxLength={ONLINE_MAX_CHAT} onChange={(e) => setChatText(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') setEmojiOpen(false); }} />
-              <button type="submit" disabled={!connected || !chatText.trim()}>{L('Αποστολή', 'Send')}</button>
-            </form>}
-          </div>
-        )}
 
         {!over && (
           <div className={`play-status${conn.status === 'retrying' || conn.status === 'gone' ? ' is-error' : ''}`} role="status" aria-live="polite">
@@ -454,7 +582,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
         {!over && drawOffered && (
           <div className="ol-offer" role="alert">
             <Handshake className="ic" aria-hidden />
-            <span>{LT('{name} προτείνει ισοπαλία.', '{name} offers a draw.', { name: nameOf(opposite(me!)) })}</span>
+            <span>{L(`${nameOf(opposite(me!))} προτείνει ισοπαλία.`, `${nameOf(opposite(me!))} offers a draw.`)}</span>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => conn.send({ t: 'draw' })}>
               {L('Αποδοχή', 'Accept')}
             </button>
@@ -467,16 +595,42 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
         {!over && takebackOffered && (
           <div className="ol-offer" role="alert">
             <Undo2 className="ic" aria-hidden />
-            <span>{LT('Ο/Η {name} ζητά να πάρει πίσω την κίνηση.', '{name} requests a takeback.', { name: nameOf(opposite(me!)) })}</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => conn.send({ t: 'takeback' })}>{L('Αποδοχή', 'Accept')}</button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => conn.send({ t: 'declineTakeback' })}>{L('Όχι', 'Decline')}</button>
+            <span>{L(`Ο/Η ${nameOf(opposite(me!))} ζητά να πάρει πίσω την κίνηση.`, `${nameOf(opposite(me!))} requests a takeback.`)}</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => conn.send({ t: 'takeback' })}>
+              {L('Αποδοχή', 'Accept')}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => conn.send({ t: 'declineTakeback' })}>
+              {L('Όχι', 'Decline')}
+            </button>
           </div>
         )}
 
+        {seated && blind !== 'off' && (
+          <>
+            <div className="play-blind-bar">
+              {voice?.speech}
+              <BlindfoldChoice value={blind} onChange={changeBlind} />
+            </div>
+            {(blind === 'board' || peeking) && (
+              <div className="blind-controls">
+                {blind === 'board' && moveInput}
+                <div className="blind-controls-row">
+                  <PeekButton peeking={peeking} onClick={peek} />
+                  {voice?.button}
+                  {voice?.said}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
         {s.analysisId && onJoinAnalysis && (
-          <div className="ol-offer" role="status"><Radio className="ic" aria-hidden />
+          <div className="ol-offer ol-share-ready" role="status">
+            <Radio className="ic" aria-hidden />
             <span>{L('Κοινή ανάλυση έτοιμη', 'Shared analysis ready')}</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => onJoinAnalysis(s.analysisId!, roomPgn(s, event))}>{L('Μπες μαζί', 'Join together')}</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onJoinAnalysis(s.analysisId!, roomPgn(s, event, undefined, site))}>
+              {L('Μπες μαζί', 'Join together')}
+            </button>
           </div>
         )}
 
@@ -489,6 +643,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
             <div className="muted small">
               {s.reason ? endText(s.reason, loser) : ''}
               {s.moves.length ? ` · ${moveCount(Math.ceil(s.moves.length / 2))}` : ''}
+              {me !== null && blind !== 'off' ? ` · ${L('Στα τυφλά', 'Blindfold')} (${Lv('ματιές: {n}', 'peeks: {n}', { n: peeks })})` : ''}
             </div>
             <div className="play-over-actions">
               {me !== null && (
@@ -497,7 +652,7 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
                   {myRematch ? L('Περιμένουμε τον φίλο σου…', 'Waiting for your friend…') : oppRematch ? L('Δέξου το ρεβάνς', 'Accept the rematch') : L('Ρεβάνς', 'Rematch')}
                 </button>
               )}
-              {endActions?.(roomPgn(s, event))}
+              {endActions?.(roomPgn(s, event, undefined, site))}
             </div>
           </div>
         )}
@@ -508,11 +663,11 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
             <div key={r.num} className="bots-move-row tnum">
               <span className="bots-move-num">{r.num}.</span>
               <button type="button" className={`bots-move${r.w === ply ? ' on' : ''}`} onClick={() => setView(r.w! === tipPly ? null : r.w!)}>
-                {sanText(sans[r.w! - 1] ?? '', look.figurines ?? true)}
+                {sanOf(sans[r.w! - 1] ?? '')}
               </button>
               {r.b && (
                 <button type="button" className={`bots-move${r.b === ply ? ' on' : ''}`} onClick={() => setView(r.b! === tipPly ? null : r.b!)}>
-                  {sanText(sans[r.b - 1] ?? '', look.figurines ?? true)}
+                  {sanOf(sans[r.b - 1] ?? '')}
                 </button>
               )}
             </div>
@@ -534,16 +689,28 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
           <button type="button" className="btn btn-ghost btn-sm" title={L('Αναστροφή σκακιέρας (F)', 'Flip board (F)')} onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}>
             <FlipVertical2 className="ic" aria-hidden />
           </button>
+          {!over && me !== null && blind === 'off' && <TypedMovesButton typed={typed} />}
+          {seated && (
+            <button type="button" className={`btn btn-ghost btn-sm${blind === 'off' ? '' : ' is-on'}`} aria-pressed={blind !== 'off'} title={blindfoldLabel()} aria-label={blindfoldLabel()} onClick={() => changeBlind(blind === 'off' ? 'board' : 'off')}>
+              <EyeOff className="ic" aria-hidden />
+            </button>
+          )}
+          {seated && blind === 'off' && voice?.button}
         </div>
+        {seated && blind === 'off' && voice && <div className="play-voice-row">{voice.said}</div>}
 
         {!over && me !== null && s.guestJoined && (
           <div className="play-actions">
-            {supportsTakeback && <button type="button" className="btn btn-secondary btn-sm"
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
               disabled={!connected || takebackOffered || (!iAskedTakeback && !canTakeback)}
               onClick={() => conn.send(iAskedTakeback ? { t: 'declineTakeback' } : { t: 'takeback' })}
-              title={iAskedTakeback ? L('Ακύρωση αιτήματος επιστροφής κίνησης', 'Cancel takeback request') : L('Αίτημα επιστροφής κίνησης', 'Request a takeback')}>
-              <Undo2 className="ic ic-sm" aria-hidden /> {iAskedTakeback ? L('Αναμονή…', 'Waiting…') : L('Πίσω κίνηση', 'Takeback')}
-            </button>}
+              title={iAskedTakeback ? L('Ακύρωση αιτήματος επιστροφής κίνησης', 'Cancel takeback request') : L('Αίτημα επιστροφής κίνησης', 'Request a takeback')}
+            >
+              <Undo2 className="ic ic-sm" aria-hidden />
+              {iAskedTakeback ? L('Αναμονή…', 'Waiting…') : L('Πίσω κίνηση', 'Takeback')}
+            </button>
             <button type="button" className="btn btn-secondary btn-sm" disabled={!connected || iOffered || drawOffered || s.moves.length < 2} onClick={() => conn.send({ t: 'draw' })} title={L('Πρόταση ισοπαλίας', 'Offer a draw')}>
               <Handshake className="ic ic-sm" aria-hidden />
               {iOffered ? L('Προτάθηκε ισοπαλία', 'Draw offered') : L('Ισοπαλία;', 'Offer draw')}
@@ -554,6 +721,61 @@ export function OnlineGame({ conn, look, active, event, head, endActions, onJoin
             </button>
           </div>
         )}
+
+        <div className="ol-chat">
+          <div className="ol-chat-head">
+            <span className="faint small">{L('Συνομιλία', 'Chat')}</span>
+          </div>
+          {me === null ? (
+            // spectators: the chat stays between the two players (PRIVACY.md)
+            <div className="faint small">{L('Το chat το βλέπουν μόνο οι δύο παίκτες.', 'Only the two players can see the chat.')}</div>
+          ) : (
+            <div className="sa-chat-list ol-chat-list" ref={chatListRef} aria-live="polite">
+              {chat.length === 0 && <div className="faint small">{L('Γράψε ένα μήνυμα ή στείλε Owl Emote.', 'Send a message or an Owl Emote.')}</div>}
+              {chat.map((m, i) => (
+                <div key={i} className={`sa-msg${m.by === role ? ' me' : ''}`}>
+                  <b>{m.name}:</b> {m.text}
+                </div>
+              ))}
+            </div>
+          )}
+          {me !== null && emojiOpen && <EmojiPicker onPick={addEmoji} />}
+          {me !== null && (
+            <form
+              className="sa-row ol-chat-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendChat();
+              }}
+            >
+              <button
+                type="button"
+                className={`sa-icon-btn sa-emoji-btn${emojiOpen ? ' on' : ''}`}
+                title="Emoji"
+                aria-label="Emoji"
+                aria-pressed={emojiOpen}
+                onClick={() => setEmojiOpen((o) => !o)}
+              >
+                😊
+              </button>
+              <input
+                ref={chatInputRef}
+                className="sa-input"
+                value={chatText}
+                maxLength={ONLINE_MAX_CHAT}
+                placeholder={L('Μήνυμα…', 'Message…')}
+                onChange={(e) => setChatText(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Escape') setEmojiOpen(false);
+                }}
+              />
+              <button type="submit" className="sa-btn" disabled={!chatText.trim() || !connected} title={L('Αποστολή', 'Send')} aria-label={L('Αποστολή', 'Send')}>
+                <Send size={14} aria-hidden />
+              </button>
+            </form>
+          )}
+        </div>
       </aside>
     </div>
   );

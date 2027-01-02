@@ -1,5 +1,5 @@
-/** Κείμενα της «Προετοιμασίας» που χρειάζονται και η φόρμα και η αναφορά. */
 import { intlLocale, type AppLang } from '../../core/lang.ts';
+/** "Opponent Prep" strings shared by both the form and the report. */
 import type { PrepColor, PrepOpts, PrepSpeed } from '../../core/prep.ts';
 import { L, LT, fmtNum } from '../i18n.ts';
 
@@ -7,10 +7,10 @@ export const speedName = (s: PrepSpeed) => (s === 'classical' ? L('Κλασικ�
 export const sourceName = (s: string) => (s === 'lichess' ? 'Lichess' : s === 'chesscom' ? 'Chess.com' : 'OTB');
 export const colorName = (c: PrepColor) => (c === 'white' ? L('Λευκά', 'As White') : c === 'black' ? L('Μαύρα', 'As Black') : L('Και τα δύο', 'Both colors'));
 
+/** Source error: rate, auth, notfound, net (sites), failed (databases). `local`: legacy preps. */
 /** Ημερομηνία στην επιλεγμένη γλώσσα της εφαρμογής. */
 export const prepTimestamp = (at: number, lang: AppLang): string => new Date(at).toLocaleString(intlLocale(lang));
 
-/** Σφάλμα μιας πηγής: rate, auth, notfound, net (sites), failed (βάσεις). `local`: παλιές προετοιμασίες. */
 export function errText(code: string, src: string): string {
   if (src === 'otb' || src === 'local') return L('FIDE / OTB: η αναζήτηση στις βάσεις σου δεν ολοκληρώθηκε.', 'FIDE / OTB: searching your databases did not finish.');
   const site = sourceName(src);

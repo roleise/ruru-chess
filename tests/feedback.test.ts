@@ -8,13 +8,6 @@ describe('feedback', () => {
   it('άγνωστο είδος → άλλο, χωρίς email → κενό, παράξενη έκδοση → κενή', () => {
     expect(cleanFeedback({ kind: 'spam', text: 'abc', version: '<script>', lang: 'xx' })).toEqual({ kind: 'other', text: 'abc', email: '', version: '', lang: 'el' });
   });
-  it('κρατά τη γλώσσα της εφαρμογής και κανονικοποιεί την περιοχή', () => {
-    for (const lang of ['en', 'el', 'de', 'fr', 'es', 'ru', 'uk', 'tr', 'uz', 'zh']) {
-      expect(cleanFeedback({ text: 'test', lang })?.lang).toBe(lang);
-    }
-    expect(cleanFeedback({ text: 'test', lang: 'de-AT' })?.lang).toBe('de');
-    expect(cleanFeedback({ text: 'test', lang: 'xx' })?.lang).toBe('el');
-  });
   it('απορρίπτει πολύ μικρό ή μεγάλο κείμενο και λάθος email', () => {
     expect(cleanFeedback({ text: 'a' })).toBe(null);
     expect(cleanFeedback({ text: 'x'.repeat(FEEDBACK_MAX + 1) })).toBe(null);

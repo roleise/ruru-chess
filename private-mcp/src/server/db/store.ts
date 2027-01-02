@@ -84,6 +84,14 @@ export interface GameRow {
   flags: number;
 }
 
+export interface RankCandidate {
+  id: number;
+  welo: number;
+  belo: number;
+  date: number;
+  result: number;
+}
+
 export interface NewGame {
   headers: Record<string, string>;
   tokens: Uint16Array;
@@ -855,6 +863,34 @@ export class GameDatabase {
       for (const r of this.db.prepare(sql).all(...chunk) as unknown as GameRow[]) out.set(r.id, r);
     }
     return list.map((id) => out.get(id)).filter((r): r is GameRow => Boolean(r));
+  }
+
+  /** Compact numeric ranking fields for position-games (avoids 5-way name JOINs on thousands of candidates). */
+  rankCandidates(ids: ArrayLike<number>): RankCandidate[] {
+    if (!ids.length) return [];
+    const list = Array.from(ids);
+    const out = new Map<number, RankCandidate>();
+    for (let k = 0; k < list.length; k += 500) {
+      const chunk = list.slice(k, k + 500);
+      const sql = `SELECT id, welo, belo, date, result FROM games WHERE id IN (${chunk.map(() => '?').join(',')}) AND (flags & ${GF_DELETED}) = 0`;
+      for (const r of this.db.prepare(sql).all(...chunk) as unknown as RankCandidate[]) out.set(r.id, r);
+    }
+    return list.map((id) => out.get(id)).filter((r): r is RankCandidate => Boolean(r));
+  }
+
+  /** Batched moves lookup (for position-games continuations). */
+  moveDataBatch(ids: ArrayLike<number>): Map<number, { tokens: Uint16Array; fen: string | null }> {
+    const out = new Map<number, { tokens: Uint16Array; fen: string | null }>();
+    if (!ids.length) return out;
+    const list = Array.from(ids);
+    for (let k = 0; k < list.length; k += 500) {
+      const chunk = list.slice(k, k + 500);
+      const sql = `SELECT m.id AS id, m.data AS data, g.fen AS fen FROM moves m JOIN games g ON g.id = m.id WHERE m.id IN (${chunk.map(() => '?').join(',')})`;
+      for (const r of this.db.prepare(sql).all(...chunk) as Array<{ id: number; data: Uint8Array; fen: string | null }>) {
+        out.set(r.id, { tokens: blobToTokens(r.data), fen: r.fen });
+      }
+    }
+    return out;
   }
 
   getGame(id: number): StoredGame | null {

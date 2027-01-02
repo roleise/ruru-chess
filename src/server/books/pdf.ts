@@ -1,45 +1,37 @@
-import {reconstructDescriptiveTables,normalizeDescriptiveOcr,splitDescriptivePair} from './booktables.ts';
-import {DESC_SRC,squeezeDescriptive} from '../../core/descriptive.ts';
-import {GlyphNet} from './glyphnet.ts';
-import {visibleOcrWord,deduplicateOcrWords} from './ocrwords.ts';
-import {corroborateScanPawns} from './scanconsensus.ts';
 /**
- * Κείμενο από PDF σκακιστικού βιβλίου (pdf.js της Mozilla, Apache-2.0): γραμμές και παράγραφοι με τη
- * γραμματοσειρά κάθε κομματιού, ώστε να ξεχωρίζουν η κύρια γραμμή (συνήθως έντονα), τα σχόλια και οι
- * βαριάντες, τα γράμματα των κομματιών (συχνά σε δική τους γραμματοσειρά), οι επικεφαλίδες (μεγαλύτερα
- * γράμματα), οι λεζάντες των διαγραμμάτων και οι αριθμοί των σελίδων. Ο ρόλος κάθε γραμματοσειράς βγαίνει
- * από τη χρήση της σε όλο το βιβλίο, όχι από το όνομά της.
+ * Text from a chess book PDF (Mozilla pdf.js, Apache-2.0): lines and paragraphs with per-span font metadata,
+ * distinguishing the main line (usually bold), comments and variations, figurine piece symbols (often in a
+ * dedicated font), headings (larger text), diagram captions, and page numbers. Each font's role is inferred
+ * from its usage across the whole book, not from its font name.
  *
- * Σελίδες χωρίς κείμενο (σκαναρισμένες) ή με κείμενο-«σκουπίδια» (γραμματοσειρές χωρίς ToUnicode) διαβάζονται από την
- * εικόνα τους: με τον αναγνώστη `ppocr.ts` αν είναι εγκατεστημένος (τότε και ολόκληρο το βιβλίο, όταν το κείμενό του έχει
- * χαλασμένες κινήσεις), αλλιώς με το OCR των Windows (`ocr.ts`, μόνο στα Windows)· τα διαγράμματα που είναι εικόνες γίνονται θέσεις (`vision.ts`, `pieces.ts`). Όλες
- * οι συντεταγμένες είναι της σελίδας όπως φαίνεται (με την περιστροφή της), με το y προς τα πάνω.
+ * Pages without text (scanned) or with garbled text (fonts lacking ToUnicode) are read from their rendered
+ * image: with the `ppocr.ts` reader if installed (also used for the whole book when its text has corrupted
+ * moves), otherwise with Windows OCR (`ocr.ts`, Windows only); image diagrams are converted to positions
+ * (`vision.ts`, `pieces.ts`). All coordinates are in page-display space (after rotation), with y pointing up.
  */
 import fs from 'node:fs';
-import { Position, START_FEN } from '../../core/chess.ts';
-import { germanPieceLetters, hasGermanPieceNotation } from '../../core/booknotation.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { DIGITAL_FIG_BASE, parseBook, tokenize, type BookDiagram, type BookWarning } from '../../core/bookparse.ts';
+import { germanRuns, hasGermanPieceNotation } from '../../core/booknotation.ts';
+import { DIGITAL_FIG_BASE, parseBook, type BookDiagram } from '../../core/bookparse.ts';
 import { moveTokens, textWarning, type TextScan } from '../../core/bookquality.ts';
 import { annotateDiagrams, findDiagrams, turnOf, type Item } from './diagrams.ts';
 import { decideFigurines, figChar, lineWords, type Cand, type PLine, type PWord } from './figurines.ts';
 import { SystemOcr, ocrRuntimeAvailable, type OcrPage, type OcrWord } from './ocr.ts';
 import { findPpocr, PpOcr, type PpPack } from './ppocr.ts';
+import type { Rect } from './layout.ts';
 import { findDiagramNet, readDiagrams } from './diagramnet.ts';
 import { retext } from './retext.ts';
-import { findVlm, VlmOcr, type VlmPack } from './vlm.ts';
-import { placements, readBoards, shapeOf, shapeDistance, pieceTemplates, type BookBoards } from './pieces.ts';
+import { findVlm, grayPng, VlmOcr, type VlmPack } from './vlm.ts';
+import { placements, readBoards, type BookBoards } from './pieces.ts';
 import { symbolOf } from './symbols.ts';
-import { boardCells, findBoards, borderlessBoard, readBmp, resize, writeBmp, type BoardBox, type Cell, type Gray } from './vision.ts';
+import { boardCells, findBoards, readBmp, resize, turnMark, writeBmp, type BoardBox, type Cell, type Gray } from './vision.ts';
 
-/** 'top': η κύρια γραμμή του κεφαλαίου, όταν το βιβλίο έχει και δεύτερη (των ενοτήτων) σε άλλη γραμματοσειρά */
+/** 'top': chapter main line, when the book also has a secondary (section) main line in another font */
 export type FontRole = 'prose' | 'main' | 'top' | 'piece' | 'caption' | 'other';
 
 export interface Seg {
-  /** Baseline from the individual word ink, before line grouping. */
-  inkY?: number;
   text: string;
   font: string;
   x: number;
@@ -52,38 +44,32 @@ export interface Line {
   y: number;
   size: number;
   segs: Seg[];
-  /** Explicitly recognized printed move-table row; independent of font weight. */
-  moveTable?: boolean;
-  systemOcr?: boolean;
-  sourceBare?: boolean;
-  /** διάγραμμα (γραμματοσειρά σκακιού ή εικόνα) στη θέση αυτής της «γραμμής» */
+  /** diagram (chess font or image) at this "line" position */
   diagram?: BookDiagram;
 }
 
-/** Κομμάτι παραγράφου με τον ρόλο του (η κύρια γραμμή ή κείμενο/βαριάντες). */
+/** Paragraph span with its role (main line or prose/variations). */
 export interface Run {
-  bare?: boolean;
   text: string;
   main: boolean;
-  /** η κύρια γραμμή του κεφαλαίου (βλ. FontRole 'top'): πάντα και `main` */
+  /** chapter main line (see FontRole 'top'): always also `main` */
   top?: boolean;
 }
 
 export interface Paragraph {
   page: number;
-  ocr?: boolean;
-  /** εσοχή σε σχέση με το αριστερό περιθώριο της σελίδας */
+  /** indentation relative to the page's left margin */
   indent: number;
-  /** επικεφαλίδα (μεγαλύτερα γράμματα) */
+  /** heading (larger font size) */
   heading: boolean;
-  /** λεζάντα διαγράμματος («Position after: …») */
+  /** diagram caption ("Position after: ...") */
   caption: boolean;
   runs: Run[];
   text: string;
   diagram?: BookDiagram;
-  /** γραμμή στο κέντρο της σελίδας (π.χ. όνομα ενότητας, ρητό) */
+  /** line centered on the page (e.g. section title, quote) */
   centered?: boolean;
-  /** πού αρχίζει κάθε γραμμή του PDF μετά την πρώτη (θέσεις στο `text`): οι κεφαλίδες παρτίδων σε γραμμές */
+  /** where each PDF line after the first starts (offsets in `text`): game headers as lines */
   lineStarts?: number[];
 }
 
@@ -92,56 +78,72 @@ export interface PdfBook {
   author: string;
   pages: number;
   paragraphs: Paragraph[];
-  /** οι ρόλοι των γραμματοσειρών (για το τι αναγνωρίστηκε) */
+  /** font roles (for what was recognized) */
   fonts: Record<string, FontRole>;
-  /** σελίδες που διαβάστηκαν με OCR */
+  /** pages read with OCR */
   ocrPages: number;
-  warnings?: BookWarning[];
-  /** τα διαγράμματα-εικόνες (ο δείκτης είναι το `diagram.id`), για τη διόρθωση από το κείμενο */
+  /** diagram images (indexed by `diagram.id`), for text-based correction */
   boards: BookBoards | null;
+  /** optional lightweight <=256px grayscale PNGs per image diagram id (only kept when `keepBoardPngs: true` for Vision AI fallback) */
+  boardPngs?: Map<number, Buffer>;
 }
 
 export interface ReadOptions {
   signal?: AbortSignal;
-  /** πρόοδος της ανάγνωσης (pdf.js) */
+  /** reading progress (pdf.js) */
   onPage?: (page: number, pages: number) => void;
-  /** πρόοδος του OCR: σελίδες που έγιναν από όσες χρειάζονται */
+  /** OCR progress: pages completed out of those needed */
   onOcr?: (done: number, total: number) => void;
-  /** κατά την ανάγνωση, ανά σελίδα: πόσο καλό είναι ως τώρα το κείμενο του βιβλίου (βλ. `TextScan`) */
+  /** during reading, per page: how usable the book text is so far (see `TextScan`) */
   onText?: (scan: TextScan) => void;
-  /** OCR και διαγράμματα-εικόνες (προεπιλογή: ναι) */
+  /** OCR and diagram images (default: yes) */
   images?: boolean;
-  /** μόνο αυτές οι σελίδες (για δοκιμές, και η «Εισαγωγή σελίδων» της προβολής PDF) */
+  /** only these pages (for testing, and the PDF viewer's "Import pages") */
   range?: [number, number];
   /**
-   * Τα διαγράμματα-εικόνες σε κάθε σελίδα με κείμενο, χωρίς τις ενδείξεις βιβλίου ασκήσεων στο κείμενο («White to
-   * move», συντεταγμένες): η «Εισαγωγή σελίδων» σε λίγες σελίδες ασκήσεων, όπου οι ενδείξεις είναι λίγες ή χαλασμένες.
+   * Diagram images on every page with text, without puzzle-book cues in the text ("White to
+   * move", coordinates): "Import pages" on a few puzzle pages, where cues are sparse or broken.
    */
   pictures?: boolean;
-  /** Read image-only diagram labels in Study mode without replacing digital text. */
-  captionOcr?: boolean;
-  /** Explicit fallback reader; native remains the default on macOS. */
-  ocrEngine?: 'native' | 'paddle';
-  /** μοντέλο ανάγνωσης για τις σκαναρισμένες σελίδες (`vlm.ts`): προεπιλογή όποιο είναι εγκατεστημένο, `null` κανένα */
+  /** reading model for scanned pages (`vlm.ts`): defaults to whichever is installed, `null` for none */
   vlm?: VlmPack | null;
-  /** ο αναγνώστης σελίδων από την εικόνα τους (`ppocr.ts`): προεπιλογή όποιος είναι εγκατεστημένος, `null` κανένας */
+  /** page image reader (`ppocr.ts`): defaults to whichever is installed, `null` for none */
   ppocr?: PpPack | null;
   /**
-   * Δοκιμές («ψηφιακό δίδυμο»): κάθε σελίδα διαβάζεται από την εικόνα της όπως τη ζωγραφίζουν τα Windows, σαν να ήταν
-   * σκαναρισμένη, και το κείμενο του PDF αγνοείται. Έτσι ένα ψηφιακό βιβλίο δείχνει πόσο σωστά διαβάζει ο αναγνώστης.
+   * Testing ("digital twin"): each page is read from its image as rendered by Windows, as if it were
+   * scanned, and the PDF text is ignored. This lets a digital book show how accurately the reader works.
    */
   asScan?: boolean;
-  /** το πακέτο θέσεων διαγραμμάτων (`diagramnet.ts`, η διαδρομή του `recognize.js`): προεπιλογή όποιο είναι εγκατεστημένο, `null` κανένα */
+  /** diagram position recognizer package (`diagramnet.ts`, path to `recognize.js`): defaults to whichever is installed, `null` for none */
   diagramNet?: string | null;
+  /** retain compact <=256px grayscale PNGs of extracted image diagrams for optional Vision AI fallback (cleared after import) */
+  keepBoardPngs?: boolean;
+}
+
+/** Encode cropped grayscale board images as compact <=256px PNGs indexed by `diagram.id`. */
+export function encodeBoardPngs(crops?: Array<Gray | null>, maxSide = 256): Map<number, Buffer> | undefined {
+  if (!crops?.length) return undefined;
+  const out = new Map<number, Buffer>();
+  for (let i = 0; i < crops.length; i++) {
+    const g = crops[i];
+    if (!g || g.w < 16 || g.h < 16) continue;
+    const scale = Math.min(1, maxSide / Math.max(g.w, g.h));
+    const small =
+      scale < 0.98
+        ? resize(g, Math.max(16, Math.round(g.w * scale)), Math.max(16, Math.round(g.h * scale)))
+        : g;
+    out.set(i, grayPng(small));
+  }
+  return out.size ? out : undefined;
 }
 
 const MOVE_RE = /^(?:\d{1,3}\.(?:\.\.|…)?)?(?:O-O(?:-O)?|0-0(?:-0)?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](?:x[a-h])?[1-8](?:=?[QRBN])?)[+#]?[!?]*$/;
-/** κίνηση από OCR με το σύμβολο του κομματιού «σκουπίδι» («.ig7», «l.d4», «2.�f3», «6..ig5») */
+/** OCR move with a garbled piece symbol (".ig7", "l.d4", "2.f3", "6..ig5") */
 const OCR_MOVE_RE = /^(?:[\dlIOS]{1,3}\.(?:\.\.?)?)?[^\s\d]{0,5}?[a-h]?x?[a-h][1-8][+#]?[!?]*$/;
 
 let pdfjs: typeof import('pdfjs-dist/legacy/build/pdf.mjs') | null = null;
 
-/** Το pdf.js φορτώνεται μόνο όταν χρειαστεί· οι προειδοποιήσεις του για το canvas (δεν το χρειαζόμαστε) σιωπούν. */
+/** pdf.js is loaded only when needed; its canvas warnings (we do not need it) are silenced. */
 async function loadPdfjs() {
   if (pdfjs) return pdfjs;
   const log = console.log;
@@ -163,13 +165,13 @@ async function loadPdfjs() {
 
 const toSlash = (p: string) => p.split(path.sep).join('/');
 
-/** Οι φάκελοι του pdf.js με τους χάρτες χαρακτήρων, τις βασικές γραμματοσειρές και τους αποκωδικοποιητές JPX/JBIG2. */
+/** The pdf.js directories for character maps, standard fonts, and JPX/JBIG2 decoders. */
 export function pdfjsDir(): string {
   const req = createRequire(import.meta.url);
   return path.dirname(req.resolve('pdfjs-dist/package.json'));
 }
 
-/** Τα σφάλματα του pdf.js στο άνοιγμα του αρχείου, με λόγια για τον χρήστη. */
+/** pdf.js file-open errors, phrased for the user. */
 function openError(e: unknown): Error {
   const name = (e as { name?: string } | null)?.name;
   if (name === 'PasswordException') return new Error('Το PDF έχει κωδικό. Άνοιξέ το, αποθήκευσέ το χωρίς κωδικό και δοκίμασε ξανά.');
@@ -180,7 +182,7 @@ function openError(e: unknown): Error {
 type Mat = [number, number, number, number, number, number];
 const mul = (m: Mat, n: Mat): Mat => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 
-/** Εικόνα στη σελίδα: σε pixel, ευθυγραμμισμένη με τη σελίδα όπως φαίνεται, και το ορθογώνιό της (y προς τα κάτω). */
+/** Image on the page: in pixels, aligned to the displayed page, and its bounding box (y downward). */
 interface OcrJob {
   page: number;
   view: Mat;
@@ -188,6 +190,34 @@ interface OcrJob {
   ph: number;
   scanned: boolean | 'auto';
   boards?: { items: Item[]; areas: Array<[number, number, number, number]> };
+  /** the page's PDF text, boxes in page points (y downward): to tell whether the page image holds it */
+  text?: Array<[number, number, number, number]>;
+}
+
+/**
+ * Does the page image hold the page's PDF text? A scan with hidden OCR text does: there is ink under its words. An
+ * "editable" PDF draws its text over a background picture of the page (margins, bars, diagram frames) that has the
+ * text taken out: reading that picture alone loses the page's text. `null` when too few words fall on the image.
+ */
+export function imageHoldsText(fr: Frame, boxes: ReadonlyArray<readonly [number, number, number, number]>): boolean | null {
+  const { img } = fr;
+  const sx = img.w / fr.w;
+  const sy = img.h / fr.h;
+  let seen = 0;
+  let inked = 0;
+  for (const [x0, y0, x1, y1] of boxes) {
+    const a = Math.max(0, Math.floor((x0 - fr.x0) * sx));
+    const b = Math.min(img.w, Math.ceil((x1 - fr.x0) * sx));
+    const c = Math.max(0, Math.floor((y0 - fr.y0) * sy));
+    const d = Math.min(img.h, Math.ceil((y1 - fr.y0) * sy));
+    if (b - a < 4 || d - c < 4) continue;
+    seen++;
+    let n = 0;
+    for (let y = c; y < d; y++) for (let x = a; x < b; x++) if (img.px[y * img.w + x] < 128) n++;
+    // (a word in the picture covers at least a few percent of its box with ink)
+    if (n >= 0.04 * (b - a) * (d - c)) inked++;
+  }
+  return seen >= 8 ? inked >= 0.5 * seen : null;
 }
 
 interface Frame {
@@ -199,12 +229,12 @@ interface Frame {
 }
 
 /**
- * Ένδειξη βιβλίου ασκήσεων: λεζάντα διαγράμματος «19. White to move», «Black to play», «Παίζει ο Λευκός» (σύντομο
- * κομμάτι που αρχίζει έτσι· όχι μέσα σε πρόταση, «…allows White to play f4»).
+ * Exercise-book cue: diagram caption like "19. White to move", "Black to play", "Παίζει ο Λευκός" (short
+ * phrase starting that way; not mid-sentence like "...allows White to play f4").
  */
 const CUE_RE = /^\s*(?:\(?\d{1,4}[.)]?\s*)?(?:(?:white|black)\s+to\s+(?:move|play)\b|(?:παίζει|παίζουν)\s+(?:ο\s+|τα\s+)?(?:λευκ|μαύρ))[^.]{0,25}$/i;
 
-/** Ποιότητα του κειμένου μιας σελίδας: κανονικό, «σκουπίδια» (γραμματοσειρές χωρίς ToUnicode) ή σχεδόν τίποτα. */
+/** Text quality of a page: normal, garbled (fonts without ToUnicode), or almost nothing. */
 export function textQuality(items: Item[]): 'good' | 'garbage' | 'none' {
   const text = items.map((it) => it.str).join(' ').replace(/[\uE000-\uF8FF]/g, '');
   const chars = text.replace(/\s/g, '').length;
@@ -215,29 +245,26 @@ export function textQuality(items: Item[]): 'good' | 'garbage' | 'none' {
   return control > chars * 0.05 || good < words.length * 0.3 ? 'garbage' : 'good';
 }
 
-/** Μια εικόνα του pdf.js (αποκωδικοποιημένη) σε γκρι. */
-export function grayOf(o: { width: number; height: number; kind?: number; data?: Uint8Array | Uint8ClampedArray }): Gray | null {
+/** A decoded pdf.js image in grayscale. */
+function grayOf(o: { width: number; height: number; kind?: number; data?: Uint8Array | Uint8ClampedArray }): Gray | null {
   const { width: w, height: h, data } = o;
   if (!data || !w || !h) return null;
   const px = new Uint8Array(w * h);
   if (o.kind === 1) {
-    // 1 bit ανά pixel, 1 = λευκό
+    // 1 bit per pixel, 1 = white
     const stride = (w + 7) >> 3;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[y * w + x] = (data[y * stride + (x >> 3)] >> (7 - (x & 7))) & 1 ? 255 : 0;
   } else {
     const ch = Math.round(data.length / (w * h));
     if (ch < 1) return null;
-    for (let k = 0; k < w * h; k++) {
-      const gray=ch>=3?(data[k*ch]*77+data[k*ch+1]*150+data[k*ch+2]*29)>>8:data[k*ch];
-      px[k]=ch===4?Math.round(gray*data[k*ch+3]/255+255-data[k*ch+3]):gray;
-    }
+    for (let k = 0; k < w * h; k++) px[k] = ch >= 3 ? (data[k * ch] * 77 + data[k * ch + 1] * 150 + data[k * ch + 2] * 29) >> 8 : data[k * ch];
   }
   return { w, h, px };
 }
 
 /**
- * Η εικόνα στη σελίδα όπως φαίνεται: οι άξονές της (από τον πίνακα μετασχηματισμού και την περιστροφή της σελίδας)
- * γίνονται ξανά οριζόντιος/κάθετος, με αναστροφή ή στροφή 90° όπου χρειάζεται.
+ * The image on the page as displayed: its axes (from the transform matrix and page rotation)
+ * are restored to horizontal/vertical, with flipping or 90° rotation where needed.
  */
 function frameOf(img: Gray, ctm: Mat, view: Mat): Frame {
   const vec = (x: number, y: number): [number, number] => [view[0] * x + view[2] * y, view[1] * x + view[3] * y];
@@ -265,7 +292,7 @@ function frameOf(img: Gray, ctm: Mat, view: Mat): Frame {
   return { img: { w: W, h: H, px }, x0, y0, w, h };
 }
 
-/** Το ορθογώνιο μιας εικόνας στη σελίδα όπως φαίνεται (pt, y προς τα κάτω). */
+/** The bounding box of an image on the displayed page (pt, y downward). */
 function imageRect(ctm: Mat, view: Mat): { x0: number; y0: number; w: number; h: number } {
   const pt = (s: number, t: number): [number, number] => {
     const x = ctm[0] * s + ctm[2] * t + ctm[4];
@@ -278,13 +305,108 @@ function imageRect(ctm: Mat, view: Mat): { x0: number; y0: number; w: number; h:
   return { x0, y0, w: Math.max(...corners.map((c) => c[0])) - x0, h: Math.max(...corners.map((c) => c[1])) - y0 };
 }
 
-/** Οι εικόνες μιας σελίδας (pdf.js) με τον πίνακα μετασχηματισμού τους· οι εικόνες μέσα σε φόρμες (XObject) επίσης. */
-async function pageImages(lib: NonNullable<typeof pdfjs>, page: Awaited<ReturnType<Awaited<ReturnType<NonNullable<typeof pdfjs>['getDocument']>['promise']>['getPage']>>): Promise<Array<{ ctm: Mat; get: () => Promise<Gray | null> }>> {
+/** A clipping path in page space: its polygons (curves by their points) and fill rule. */
+export interface Clip {
+  polys: Array<Array<[number, number]>>;
+  rule: 'nonzero' | 'evenodd';
+}
+
+/** The polygons of a pdf.js constructPath (args [op, [data], minMax]; moveTo 0, lineTo 1, curveTo 2, quadraticCurveTo 3, closePath 4). */
+export function clipPath(args: unknown[], ctm: Mat, rule: Clip['rule']): Clip | null {
+  const data = Array.isArray(args?.[1]) ? (args[1] as unknown[])[0] : null;
+  if (!data || typeof (data as ArrayLike<number>).length !== 'number') return null;
+  const d = data as ArrayLike<number>;
+  const at = (x: number, y: number): [number, number] => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
+  const polys: Clip['polys'] = [];
+  let cur: Array<[number, number]> = [];
+  for (let i = 0; i < d.length; ) {
+    const op = d[i++];
+    if (op === 0) {
+      if (cur.length > 2) polys.push(cur);
+      cur = [at(d[i], d[i + 1])];
+      i += 2;
+    } else if (op === 1) {
+      cur.push(at(d[i], d[i + 1]));
+      i += 2;
+    } else if (op === 2) {
+      cur.push(at(d[i], d[i + 1]), at(d[i + 2], d[i + 3]), at(d[i + 4], d[i + 5]));
+      i += 6;
+    } else if (op === 3) {
+      cur.push(at(d[i], d[i + 1]), at(d[i + 2], d[i + 3]));
+      i += 4;
+    } else if (op === 4) continue;
+    else return null;
+  }
+  if (cur.length > 2) polys.push(cur);
+  return polys.length ? { polys, rule } : null;
+}
+
+/**
+ * A scanned page whose picture comes in layers: a background and, drawn over it, sharper images
+ * clipped to the regions they hold (the boards of an exercise page in an "editable" book). The
+ * background alone has only the coordinates around empty squares. The layers are put together as
+ * the page shows them, at the finest resolution among them.
+ */
+export function layeredFrame(base: Frame, layers: Array<{ frame: Frame; clip?: Clip | null }>, view: Mat): Frame {
+  const scale = Math.min(4, Math.max(base.img.w / base.w, ...layers.map((l) => l.frame.img.w / l.frame.w)));
+  const W = Math.max(1, Math.round(base.w * scale));
+  const H = Math.max(1, Math.round(base.h * scale));
+  const px = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const sy = Math.min(base.img.h - 1, Math.floor(((y + 0.5) / H) * base.img.h));
+    for (let x = 0; x < W; x++) px[y * W + x] = base.img.px[sy * base.img.w + Math.min(base.img.w - 1, Math.floor(((x + 0.5) / W) * base.img.w))];
+  }
+  const toView = (p: [number, number]): [number, number] => [view[0] * p[0] + view[2] * p[1] + view[4], view[1] * p[0] + view[3] * p[1] + view[5]];
+  for (const { frame: f, clip } of layers) {
+    const polys = clip ? clip.polys.map((q) => q.map(toView)) : null;
+    for (let y = 0; y < H; y++) {
+      const vy = base.y0 + ((y + 0.5) / H) * base.h;
+      const fy = Math.floor(((vy - f.y0) / f.h) * f.img.h);
+      if (fy < 0 || fy >= f.img.h) continue;
+      // the row's spans inside the clipping path (crossings of its edges, with their direction)
+      let spans: Array<[number, number]> = [[f.x0, f.x0 + f.w]];
+      if (polys) {
+        const cross: Array<[number, number]> = [];
+        for (const q of polys)
+          for (let k = 0; k < q.length; k++) {
+            const [ax, ay] = q[k];
+            const [bx, by] = q[(k + 1) % q.length];
+            if (ay <= vy === by <= vy) continue;
+            cross.push([ax + ((vy - ay) / (by - ay)) * (bx - ax), by > ay ? 1 : -1]);
+          }
+        cross.sort((a, b) => a[0] - b[0]);
+        spans = [];
+        let wind = 0;
+        for (let k = 0; k < cross.length - 1; k++) {
+          wind += clip!.rule === 'evenodd' ? 1 : cross[k][1];
+          if (clip!.rule === 'evenodd' ? wind % 2 === 1 : wind !== 0) spans.push([cross[k][0], cross[k + 1][0]]);
+        }
+      }
+      for (const [a, b] of spans) {
+        const x0 = Math.max(0, Math.ceil(((Math.max(a, f.x0) - base.x0) / base.w) * W - 0.5));
+        const x1 = Math.min(W - 1, Math.floor(((Math.min(b, f.x0 + f.w) - base.x0) / base.w) * W - 0.5));
+        for (let x = x0; x <= x1; x++) {
+          const vx = base.x0 + ((x + 0.5) / W) * base.w;
+          const fx = Math.floor(((vx - f.x0) / f.w) * f.img.w);
+          if (fx >= 0 && fx < f.img.w) px[y * W + x] = f.img.px[fy * f.img.w + fx];
+        }
+      }
+    }
+  }
+  return { img: { w: W, h: H, px }, x0: base.x0, y0: base.y0, w: base.w, h: base.h };
+}
+
+/** Images on a page (pdf.js) with their transform matrix; images inside forms (XObject) as well. */
+async function pageImages(lib: NonNullable<typeof pdfjs>, page: Awaited<ReturnType<Awaited<ReturnType<NonNullable<typeof pdfjs>['getDocument']>['promise']>['getPage']>>): Promise<Array<{ ctm: Mat; get: () => Promise<Gray | null>; clip?: Clip | null }>> {
   const ops = await page.getOperatorList();
   const { OPS } = lib;
-  const out: Array<{ ctm: Mat; get: () => Promise<Gray | null> }> = [];
+  const out: Array<{ ctm: Mat; get: () => Promise<Gray | null>; clip?: Clip | null }> = [];
   let ctm: Mat = [1, 0, 0, 1, 0, 0];
   const stack: Mat[] = [];
+  // clipping path in effect (page space): undefined = none, null = one this reader cannot follow
+  let clip: Clip | null | undefined;
+  const clips: Array<Clip | null | undefined> = [];
+  let clipNext: 'nonzero' | 'evenodd' | null = null;
   const obj = (id: string) =>
     new Promise<Gray | null>((resolve) => {
       const store = id.startsWith('g_') ? page.commonObjs : page.objs;
@@ -298,16 +420,29 @@ async function pageImages(lib: NonNullable<typeof pdfjs>, page: Awaited<ReturnTy
   for (let i = 0; i < ops.fnArray.length; i++) {
     const f = ops.fnArray[i];
     const a = ops.argsArray[i] as unknown[];
-    if (f === OPS.save) stack.push(ctm);
-    else if (f === OPS.restore) ctm = stack.pop() ?? ctm;
-    else if (f === OPS.transform) ctm = mul(ctm, a as Mat);
+    if (f === OPS.save) {
+      stack.push(ctm);
+      clips.push(clip);
+    } else if (f === OPS.restore) {
+      ctm = stack.pop() ?? ctm;
+      clip = clips.length ? clips.pop() : clip;
+    } else if (f === OPS.transform) ctm = mul(ctm, a as Mat);
+    else if (f === OPS.clip || f === OPS.eoClip) clipNext = f === OPS.clip ? 'nonzero' : 'evenodd';
+    else if (f === OPS.constructPath) {
+      if (clipNext) clip = clip === undefined ? clipPath(a, ctm, clipNext) : null;
+      clipNext = null;
+    } else if (f === OPS.rectangle && clipNext) {
+      const [x, y, w, h] = a as number[];
+      clip = clip === undefined ? clipPath([0, [[0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 4]]], ctm, clipNext) : null;
+      clipNext = null;
+    }
     else if (f === OPS.paintFormXObjectBegin) {
       stack.push(ctm);
       if (Array.isArray(a[0]) && a[0].length === 6) ctm = mul(ctm, a[0] as Mat);
     } else if (f === OPS.paintFormXObjectEnd) ctm = stack.pop() ?? ctm;
     else if (f === OPS.paintImageXObject) {
       const id = String(a[0]);
-      out.push({ ctm, get: () => obj(id) });
+      out.push({ ctm, get: () => obj(id), ...(clip !== undefined ? { clip } : {}) });
     } else if (f === OPS.paintInlineImageXObject) {
       const o = a[0] as never;
       out.push({ ctm, get: async () => grayOf(o) });
@@ -316,97 +451,35 @@ async function pageImages(lib: NonNullable<typeof pdfjs>, page: Awaited<ReturnTy
   return out;
 }
 
-/** Η «γραμματοσειρά» των συμβόλων-εικόνων: ρόλος κομματιού, παίρνουν τον ρόλο της κίνησης δίπλα τους. */
+/** The "font" of image-based symbols: piece role, inheriting the role of the adjacent move. */
 export const SYMBOL_FONT = '#symbol';
 
 /**
- * Τα σύμβολα αξιολόγησης μιας σελίδας που είναι μικρές εικόνες μέσα στο κείμενο (βλ. symbols.ts), ως κομμάτια
- * κειμένου στη θέση τους (η βάση της εικόνας στη γραμμή βάσης του κειμένου).
+ * Annotation symbols on a page that are small inline images (see symbols.ts), as text
+ * spans at their position (image bottom aligned to the text baseline).
  */
-async function symbolItems(lib: NonNullable<typeof pdfjs>, page: Parameters<typeof pageImages>[1], view: Mat, pageH: number,net?:GlyphNet): Promise<Item[]> {
+async function symbolItems(lib: NonNullable<typeof pdfjs>, page: Parameters<typeof pageImages>[1], view: Mat, pageH: number): Promise<Item[]> {
   const out: Item[] = [];
-  const printed=textItems(lib,await page.getTextContent().catch(()=>null),view,pageH);
   const cache = new Map<string, string | null>();
   for (const im of await pageImages(lib, page)) {
     const m = im.ctm;
     const sx = Math.hypot(m[0], m[1]);
     const sy = Math.hypot(m[2], m[3]);
-    // στο μέγεθος γράμματος (όχι διαγράμματα, γραμμές ή φόντο)
+    // at letter size (not diagrams, rules, or backgrounds)
     if (sx < 3 || sy < 3 || sx > 30 || sy > 30) continue;
     const g = await im.get();
     if (!g) continue;
     const fr = frameOf(g, m, view);
-    const y=pageH-(fr.y0+fr.h);
-    const next=printed.find(it=>it.x>=fr.x0+fr.w-fr.h*.3&&it.x<=fr.x0+fr.w+fr.h*1.5&&Math.abs(it.y-y)<Math.max(it.size,fr.h)*.8&&AFTER_FIG_SQ_RE.test(it.str.trimStart()));
-    const figurine=Boolean(next);
-    const key = `${figurine}:${fr.img.w}x${fr.img.h}:${Buffer.from(fr.img.px).toString('base64')}`;
+    const key = `${fr.img.w}x${fr.img.h}:${Buffer.from(fr.img.px).toString('base64')}`;
     let sym = cache.get(key);
-    if (sym === undefined) {
-      const classification=net?await net.classify(fr.img):null;
-      // A confidently recognized piece remains a piece even when a PDF text
-      // item spans across the image. Non-piece icons need geometric evidence.
-      if(classification&&classification.piece!=='OTHER'&&classification.confidence>=.95&&classification.other<.03)sym=classification.piece;
-      else sym=figurine&&(!classification||classification.other<.65)?imagePiece(fr.img):null;
-      sym??=symbolOf(fr.img);
-      cache.set(key,sym);
-    }
+    if (sym === undefined) cache.set(key, (sym = symbolOf(fr.img)));
     if (!sym) continue;
-    out.push({ str: sym, x: fr.x0, y: pageH - (fr.y0 + fr.h), w: fr.w, size: fr.h, font: /^[KQRBN]$/.test(sym)?'#piece':SYMBOL_FONT });
+    out.push({ str: sym, x: fr.x0, y: pageH - (fr.y0 + fr.h), w: fr.w, size: fr.h, font: SYMBOL_FONT });
   }
   return out;
 }
 
-/** Printed inline figurines may be image XObjects rather than font glyphs. */
-export function imagePiece(img:Gray,trim=false):string|null {
-  if(img.w<5||img.h<7||img.w>100||img.h>100)return null;
-  let x0=trim?img.w:0,y0=trim?img.h:0,x1=trim?-1:img.w-1,y1=trim?-1:img.h-1;
-  if(trim)for(let y=0;y<img.h;y++)for(let x=0;x<img.w;x++)if(img.px[y*img.w+x]<220){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
-  if(x1<x0||y1<y0)return null;
-  const tight=cropGray(img,x0,y0,x1+1,y1+1);
-  const G=64,h=48,w=Math.min(56,Math.round(h*tight.w/tight.h)),scaled=resize(tight,w,h);
-  const distances=new Map<string,number>();
-  for(const threshold of [160,190,210,230]){
-    const mask=new Uint8Array(G*G);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(scaled.px[y*w+x]<threshold)mask[(y+8)*G+x+Math.floor((G-w)/2)]=1;
-    const shape=shapeOf(mask,G);if(!shape)continue;
-    for(const t of pieceTemplates())distances.set(t.type,Math.min(distances.get(t.type)??Infinity,shapeDistance(shape,t.shape)));
-  }
-  const ranked=[...distances].sort((a,b)=>a[1]-b[1]);
-  return ranked[0]?.[0]!=='P'&&ranked[0]?.[1]<.34&&ranked[1][1]-ranked[0][1]>.02?ranked[0][0]:null;
-}
-
-async function repairUnreadableFigureWords(o:OcrPage,img:Gray,ocr:SystemOcr,prefix:string,net?:GlyphNet):Promise<void>{
-  const ws=o.lines.flat();let count=0;
-  for(const w of ws){
-    if(count>=12||!/^\d{2,4}$/.test(w.text)||!ws.some(n=>n!==w&&/^\d{1,3}$/.test(n.text)&&n.x<w.x&&w.x-n.x<n.h*4&&Math.abs(n.y-w.y)<w.h*.5))continue;
-    let cut=-1;
-    const ink=(x:number)=>{let n=0;for(let y=Math.max(0,Math.floor(w.y));y<Math.min(img.h,w.y+w.h);y++)if(img.px[y*img.w+x]<200)n++;return n;};
-    for(let x=Math.floor(w.x+w.h*.55);x<Math.min(img.w-1,w.x+w.w*.8);x++)if(!ink(x)&&!ink(x+1)){cut=x+1;break;}
-    if(cut<0||w.x+w.w-cut<w.h*.25)continue;
-    let piece=imagePiece(cropGray(img,w.x-2,w.y-2,cut,w.y+w.h+2),true);if(!piece&&net){const c=await net.classify(cropGray(img,w.x-2,w.y-2,cut,w.y+w.h+2));if(c&&c.piece!=='OTHER'&&c.confidence>.92&&c.other<.05)piece=c.piece;}if(!piece)continue;
-    const tail=cropGray(img,cut,w.y-3,w.x+w.w+3,w.y+w.h+3),big=resize(tail,tail.w*3,tail.h*3);
-    const bmp=prefix+'-figure.bmp';fs.writeFileSync(bmp,writeBmp(big));const r=await ocr.ocr(o.page,bmp);fs.rmSync(bmp,{force:true});count++;
-    const text=r.lines.flat().map(n=>n.text).join('').replace(/[lI]$/,'1').replace(/[^a-h1-8x+#]/g,'');
-    if(/^[a-h]?[1-8]?x?[a-h][1-8][+#]?$/.test(text))w.text=piece+text;
-  }
-}
-
-/** Recover an inline figurine that Vision returned as a foreign letter. */
-export async function recoverOcrFigurines(o:OcrPage,img:Gray,net?:GlyphNet):Promise<void>{
-  for(const row of o.lines)for(const word of row){
-    const m=/^([^KQRBN])([a-h]?[1-8]?[x×]?[a-h][1-8][+#†‡!?]*)$/u.exec(word.text);
-    if(!m||word.h<7)continue;
-    let cut=word.x+Math.min(word.w*.7,word.h*1.35);
-    const ink=(x:number)=>{let n=0;for(let y=Math.max(0,Math.floor(word.y));y<Math.min(img.h,word.y+word.h);y++)if(img.px[y*img.w+x]<200)n++;return n;};
-    for(let x=Math.floor(word.x+word.h*.55);x<Math.min(img.w-1,word.x+word.w*.85,word.x+word.h*1.6);x++)if(!ink(x)&&!ink(x+1)){cut=x+1;break;}
-    const crop=cropGray(img,word.x-2,word.y-2,cut,word.y+word.h+2);
-    let piece=imagePiece(crop,true);
-    if(!piece&&net){const c=await net.classify(crop);if(c&&c.piece!=='OTHER'&&c.confidence>=.9&&c.other<.08)piece=c.piece;}
-    if(piece)word.text=piece+m[2];
-  }
-}
-
-/** Κινήσεις που έλειψαν στο OCR: διαδοχικοί αριθμοί κινήσεων χωρίς τίποτα ανάμεσα («5 6 Bg5», «8 9 h6»). */
+/** Moves missed by OCR: consecutive move numbers with nothing in between ("5 6 Bg5", "8 9 h6"). */
 export function missingMoves(o: OcrPage): boolean {
   for (const l of o.lines) {
     const t = l.map((w) => w.text).join(' ');
@@ -415,19 +488,19 @@ export function missingMoves(o: OcrPage): boolean {
   return false;
 }
 
-/** Οι λέξεις του δεύτερου περάσματος OCR που λείπουν από το πρώτο (καμία επικάλυψη στην ίδια γραμμή). */
+/** Second-pass OCR words missing from the first pass (no overlap on the same line). */
 export function mergeWords(a: Item[], b: Item[]): Item[] {
   const out = [...a];
   for (const w of b) if (!a.some((o) => Math.abs(o.y - w.y) < 0.6 * Math.max(o.size, w.size) && o.x < w.x + w.w && w.x < o.x + o.w)) out.push(w);
   return out;
 }
 
-/** κίνηση (ή αριθμός κίνησης) όπως τη δίνει το OCR, για τις λέξεις που ξαναδιαβάζονται στα κενά */
+/** move (or move number) as returned by OCR, for words re-read in gaps */
 const OCR_MOVE_WORD_RE = /^(?:\d{1,3}\.{0,3}|[^\s\d]{0,3}[a-h]?x?[a-h][1-8lIS?][+#!?]*|[0O]-[0O](?:-[0O])?[+#!?]*)$/;
 
 /**
- * Σημεία με μελάνι που το OCR δεν διάβασε, σε γραμμές με κινήσεις: τα κενά ανάμεσα στις λέξεις (και λίγο πριν από την
- * πρώτη, ως το άκρο της στήλης), στις συντεταγμένες της εικόνας.
+ * Ink regions missed by OCR on move lines: gaps between words (and slightly before the
+ * first word, up to the column edge), in image coordinates.
  */
 export function inkGaps(img: Gray, lines: OcrWord[][]): Array<{ x0: number; y0: number; x1: number; y1: number }> {
   const ink = (x0: number, y0: number, x1: number, y1: number) => {
@@ -453,9 +526,9 @@ export function inkGaps(img: Gray, lines: OcrWord[][]): Array<{ x0: number; y0: 
 }
 
 /**
- * Το OCR των Windows παραλείπει ολόκληρες λέξεις (κινήσεις με σύμβολο, ακόμη και «f4», «0-0-0»), αλλά μόνες τους τις
- * διαβάζει συχνά: κάθε κενό με μελάνι (`inkGaps`) κομμένο, μεγεθυμένο ×3, σε δικό του OCR («♘c3 ♘c6», «0-0-0 ♗d7»·
- * στοιβαγμένα σε μία εικόνα το OCR χάνει τα περισσότερα). Κρατιούνται μόνο κινήσεις, στις συντεταγμένες της εικόνας.
+ * Windows OCR skips entire words (figurine moves, even "f4", "0-0-0"), yet often reads them
+ * in isolation: each ink gap (`inkGaps`) cropped, upscaled ×3, and run through its own OCR ("♘c3 ♘c6", "0-0-0 ♗d7";
+ * stacked into a single image, OCR misses most of them). Only moves are kept, in image coordinates.
  */
 async function gapWords(ocr: SystemOcr, page: number, img: Gray, lines: OcrWord[][], prefix: string): Promise<OcrWord[]> {
   const pad = 16;
@@ -467,14 +540,14 @@ async function gapWords(ocr: SystemOcr, page: number, img: Gray, lines: OcrWord[
     const ch = g.y1 - g.y0;
     const c: Gray = { w: cw, h: ch, px: new Uint8Array(cw * ch) };
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) c.px[y * cw + x] = img.px[(g.y0 + y) * img.w + g.x0 + x];
-    // σε άλλη μεγέθυνση, αν δεν βγει τίποτα (το OCR είναι ευαίσθητο στο μέγεθος των γραμμάτων)
-    // (και ασπρόμαυρο με κατώφλι, όταν δεν βγει τίποτα: θολά σύμβολα σε σκαναρισμένες σελίδες)
+    // at a different scale if nothing comes back (OCR is sensitive to font size)
+    // (and thresholded black-and-white when nothing comes back: blurry symbols on scanned pages)
     for (const [k, bin] of [[3, false], [2, false], [4, false], [3, true]] as const) {
       let big = resize(c, cw * k, ch * k);
       if (bin) big = { ...big, px: big.px.map((v) => (v < 150 ? 0 : 255)) };
       const sheet: Gray = { w: big.w + 2 * pad, h: big.h + 2 * pad, px: new Uint8Array((big.w + 2 * pad) * (big.h + 2 * pad)).fill(255) };
       for (let y = 0; y < big.h; y++) sheet.px.set(big.px.subarray(y * big.w, (y + 1) * big.w), (y + pad) * sheet.w + pad);
-      // (δικό του αρχείο: το PowerShell μπορεί να κρατά ακόμη ανοιχτό το προηγούμενο)
+      // (dedicated file: PowerShell may still hold a lock on the previous one)
       const bmp = `${prefix}${n++}.bmp`;
       fs.writeFileSync(bmp, writeBmp(sheet));
       const res = await ocr.ocr(page, bmp);
@@ -487,109 +560,133 @@ async function gapWords(ocr: SystemOcr, page: number, img: Gray, lines: OcrWord[
   return out;
 }
 
-/** Λέξεις του OCR σε κομμάτια κειμένου: μία γραμμή κοινή βάση, μέγεθος από το ύψος των λέξεων της. */
-/** Remove coordinate labels by their grid location, not by their text alone. */
-export function isBoardCoordinate(word: Item, boards: Item[]): boolean {
-  const text=word.str.trim(),x=word.x+word.w/2,y=word.y+word.size*.35;
-  for(const b of boards){
-    const cell=b.size,top=b.y,bottom=top-8*cell;
-    if(/^[1-8]$/.test(text)&&((x>b.x-cell*1.2&&x<b.x)||(x>b.x+b.w&&x<b.x+b.w+cell*1.2))){
-      const row=(top-y)/cell-.5;
-      if(row>=-.25&&row<=7.25&&Math.abs(row-Math.round(row))<.3)return true;
-    }
-    if(/^(?:[a-h]\s*){1,8}$/i.test(text)&&x>b.x-cell*.2&&x<b.x+b.w+cell*.2&&y<bottom&&y>bottom-cell*1.3)return true;
-  }
-  return false;
-}
-
-export function ocrItems(o: OcrPage, fr: Frame, pageH: number, skip: (x: number, y: number) => boolean): Item[] {
+/** OCR words into text spans: one line sharing a baseline, sized from the height of its words. */
+export function ocrItems(o: OcrPage, fr: Frame, pageH: number, skip: (x: number, y: number) => boolean, padded = false): Item[] {
   const sx = fr.w / o.w;
   const sy = fr.h / o.h;
   const items: Item[] = [];
   for (const line of o.lines) {
     if (!line.length) continue;
-    // Board masks include a coordinate margin. Preserve an explicit short turn
-    // caption even when its word boxes fall inside that margin.
+    // board masks include a coordinate margin: keep an explicit short side-to-move caption
     const captionText = line.map((w) => w.text).join(' ').trim();
     const turnCaption = captionText.length <= 100 && /^(?:white|black)\s*(?:\(\s*)?to\s*(?:[-–—]\s*)?(?:move|play)\b/i.test(captionText) && turnOf(captionText) !== null;
     const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
     const base = med(line.map((w) => w.y + w.h));
-    // μέγεθος γραμμάτων: το ύψος της γραμμής (από την κορυφή του ψηλότερου ως τη βάση του χαμηλότερου γράμματος)
+    // font size: line height (from the top of the tallest letter to the bottom of the lowest)
     const size = (Math.max(...line.map((w) => w.y + w.h)) - Math.min(...line.map((w) => w.y))) * 0.8 * sy;
     for (const w of line) {
       const x = fr.x0 + w.x * sx;
       const top = fr.y0 + w.y * sy;
       if (!turnCaption && skip(x + (w.w * sx) / 2, top + (w.h * sy) / 2)) continue;
-      // System OCR already supplies word boundaries. Vision's boxes include
-      // padding, so the geometric gap can be too small to recover those spaces.
-      items.push({ str: `${w.text} `, x, y: pageH - (fr.y0 + base * sy), w: w.w * sx, size, font: 'ocr', systemOcr: true });
+      // in Apple Vision, word bounding boxes have padding and may touch, so word spacing is preserved explicitly
+      items.push(
+        padded
+          ? { str: `${w.text} `, x, y: pageH - (fr.y0 + base * sy), w: w.w * sx, size, font: 'ocr', systemOcr: true }
+          : { str: w.text, x, y: pageH - (fr.y0 + base * sy), w: w.w * sx, size, font: 'ocr' },
+      );
     }
   }
   return items;
 }
 
-/** Μια σελίδα του αναγνώστη εικόνας που περιμένει την απόφαση για τα σύμβολα των κομματιών (όλου του βιβλίου). */
+/** An image-reader page awaiting the book-wide piece-symbol decision. */
 export interface PpHeld {
   job: OcrJob;
-  /** η εικόνα της σελίδας στις συντεταγμένες της σελίδας, και οι διαστάσεις της σε pixel */
+  /** page image in page coordinates, and its dimensions in pixels */
   fr: { x0: number; y0: number; w: number; h: number };
   iw: number;
   ih: number;
+  /** column cells of the page layout in reading order (image pixels, `layout.ts`) */
+  cells?: Rect[];
   boards: { items: Item[]; areas: Array<[number, number, number, number]> };
-  /** ανά γραμμή: οι λέξεις της και το μέγεθος των γραμμάτων της (pixel) */
+  /** per line: its words and font size (pixels) */
   words: PWord[][];
   ems: number[];
-  /** γραμμές με υποψήφια σύμβολα κομματιών */
+  /** per line: size excluding descenders below the baseline (parentheses, brackets, g, p, y) */
+  baseEms?: number[];
+  /** per line: the size without the glyphs of candidate piece symbols (`PLine.figEm`) */
+  figEms?: number[];
+  /** per line: its baseline (pixels), computed from its glyphs (`lineBase`) */
+  bases?: number[];
+  /** lines with candidate piece symbols */
   pending: Array<{ li: number; l: PLine }>;
 }
 
-/** ελάχιστες γραμμές κειμένου (έξω από σκακιέρες) ώστε η διάμεσος της σελίδας να είναι αξιόπιστη */
+/**
+ * Baseline of an image-reader line (image pixels): the median bottom edge of its glyphs.
+ * Word bounding boxes do not work for this: a word with a parenthesis or g, p, y extends lower,
+ * and on a move line those are often half the words ("2.b5 g4+ 3.♔e2 (3.♔e3 ♔g5 4.f3 g3").
+ */
+export function lineBase(l: PLine): number {
+  const maxH = l.glyphs.reduce((m, g) => Math.max(m, g.y1 - g.y0), 0);
+  // ignore tiny isolated components (e.g. crown dots on ♕/♘, periods, hyphens) that pulled the
+  // median upward on short moves ("♕e8", "♘f6", "♕e2!") and split them onto a separate line before White's
+  const main = maxH > 0 ? l.glyphs.filter((g) => g.y1 - g.y0 >= maxH * 0.4) : l.glyphs;
+  const bottoms = (main.length ? main : l.glyphs).map((g) => g.y1).sort((p, q) => p - q);
+  return bottoms.length ? l.box.y0 + bottoms[bottoms.length >> 1] + 1 : NaN;
+}
+
+/** minimum text lines (outside boards) for the page median to be reliable */
 const MIN_BODY_LINES = 8;
 
-/** γραμμή που αποτελείται μόνο από συντεταγμένες σκακιέρας («a c e g», «g», «1 2 3») */
+/** line consisting solely of board coordinates ("a c e g", "g", "1 2 3") */
 const isCoordLine = (line: PWord[]) => line.length > 0 && line.every((w) => /^(?:[a-h]+|[1-8]+)$/i.test(w.text));
 
-/** Λέξη μέσα στην περιοχή κάποιας σκακιέρας της σελίδας (κομμάτια/συντεταγμένες, όχι κείμενο της σελίδας). */
-function wordInBoard(h: PpHeld, w: PWord, coord = false): boolean {
+/** Word inside a board region on the page (pieces/coordinates, not page prose). */
+function wordInBoard(h: PpHeld, w: PWord, coord = false, moves = false): boolean {
   if (!h.boards.areas.length || !h.iw || !h.ih) return false;
   const sx = h.fr.w / h.iw;
   const sy = h.fr.h / h.ih;
   const x = h.fr.x0 + ((w.x0 + w.x1) / 2) * sx;
   const y = h.fr.y0 + ((w.y0 + w.y1) / 2) * sy;
-  // (η περιοχή κάθε σκακιέρας έχει περιθώριο για τις συντεταγμένες της: εκεί φεύγουν μόνο σύντομες λέξεις και σειρές
-  // συντεταγμένων. Μια γραμμή κινήσεων κολλητά κάτω από το διάγραμμα, «16.♘f3 ♘e3 17.♕e3 ♘f3», είναι κείμενο: όταν
-  // χανόταν, η παρτίδα έμενε χωρίς δύο κινήσεις και σταματούσε εκεί· για καθαρή γραμμή συντεταγμένων «a c e g», λίγο
-  // επιπλέον περιθώριο κάτω από τη σκακιέρα για τα γράμματα χωρίς ανιούσα)
+  // (each board region has a margin for its coordinates: only short words and coordinate rows
+  // are dropped there. A move line flush under the diagram, "16.♘f3 ♘e3 17.♕e3 ♘f3", is text: when
+  // it got dropped, the game lost two moves and stopped there; for a pure coordinate line "a c e g", a little
+  // extra margin below the board for letters without ascenders)
   return h.boards.areas.some(([x0, y0, x1, y1]) => {
     const bot = coord ? y1 + (y1 - y0) * 0.045 : y1;
     if (x < x0 || x > x1 || y < y0 || y > bot) return false;
     const mx = (x1 - x0) * 0.065;
     const my = (y1 - y0) * 0.065;
-    return (x >= x0 + mx && x <= x1 - mx && y >= y0 + my && y <= y1 - my) || w.text.length <= 2 || /^(?:[a-h]+|[1-8]+)$/i.test(w.text);
+    const inner = x >= x0 + mx && x <= x1 - mx && y >= y0 + my && y <= y1 - my;
+    // (a pawn move in the margin, on a line of moves, `moves`: "18.f4! e4 19.♘a3" right above the board. As a
+    // coordinate it was dropped, and the game played 19.♘a3 without Black's reply)
+    if (!inner && moves && isOcrMove(w.text)) return false;
+    return inner || w.text.length <= 2 || /^(?:[a-h]+|[1-8]+)$/i.test(w.text);
   });
 }
 
-/** Το συνηθισμένο μέγεθος γραμμάτων όλου του βιβλίου σε PDF points (`em * sy`), από γραμμές έξω από σκακιέρες. */
+/** font sizes (pixels) of a page's text lines outside boards */
+const textLines = (h: PpHeld) => h.ems.filter((e, i) => e > 0 && h.words[i].some((w) => !wordInBoard(h, w, isCoordLine(h.words[i]))));
+
+/**
+ * Typical font size of the book in PDF points, fallback for sparse pages in `ppSizes`: the median
+ * size across dense pages (≥ MIN_BODY_LINES text lines), so a sparse page measures its
+ * word boldness on the same scale as the others. The median of all lines (used here only when there are no dense pages)
+ * can fall between two common text sizes: a few junk lines, e.g. pieces from an undetected
+ * board, shifted it and changed which words looked bold on sparse pages.
+ */
 export function ppBodyPt(pages: PpHeld[]): number {
+  const full: number[] = [];
   const pts: number[] = [];
   for (const h of pages) {
     const sy = h.ih > 0 ? h.fr.h / h.ih : 0;
     if (sy <= 0) continue;
-    h.ems.forEach((e, i) => {
-      const coord = isCoordLine(h.words[i]);
-      if (e > 0 && h.words[i].some((w) => !wordInBoard(h, w, coord))) pts.push(e * sy);
-    });
+    const real = textLines(h);
+    for (const e of real) pts.push(e * sy);
+    if (real.length >= MIN_BODY_LINES) full.push(ppSizes(h).body * sy);
   }
-  pts.sort((p, q) => p - q);
-  return pts.length ? pts[pts.length >> 1] : 0;
+  const mid = (v: number[]) => v.sort((p, q) => p - q)[v.length >> 1];
+  return full.length ? mid(full) : pts.length ? mid(pts) : 0;
 }
 
-/** Το μέγεθος των γραμμάτων κάθε γραμμής μιας σελίδας του αναγνώστη εικόνας (pixel) και το συνηθισμένο της σελίδας. */
+/** Font size of each line on an image-reader page (pixels) and the page's typical size. */
 export function ppSizes(h: PpHeld, fallbackPt = 0): { em: number[]; body: number } {
-  // το μέγεθος κάθε γραμμής βγαίνει χονδρικά (από το ύψος των γλύφων της): οι γραμμές κοντά στο συνηθισμένο μέγεθος της
-  // σελίδας παίρνουν όλες το ίδιο· σε αραιή σελίδα (< 8 γραμμές έξω από σκακιέρες), εφεδρεία η διάμεσος του βιβλίου σε pt
+  // each line's size is estimated roughly (from its glyph heights): lines close to the page's typical size
+  // page all get the same; on a sparse page (< 8 lines outside boards), fall back to the book size in
+  // pt (`ppBodyPt`)
   const sizes = h.ems.filter((_, i) => h.words[i].length).sort((p, q) => p - q);
-  const real = h.ems.filter((e, i) => e > 0 && h.words[i].some((w) => !wordInBoard(h, w, isCoordLine(h.words[i]))));
+  const real = textLines(h);
   const sy = h.ih > 0 ? h.fr.h / h.ih : 0;
   const body =
     real.length >= MIN_BODY_LINES
@@ -601,22 +698,37 @@ export function ppSizes(h: PpHeld, fallbackPt = 0): { em: number[]; body: number
           : sizes.length
             ? sizes[sizes.length >> 1]
             : 0;
-  // (γραμμή με λίγα γράμματα, π.χ. «e4?!» ή «3»: το μέγεθός της δεν μετριέται καλά, άρα πιο χαλαρά· αυτόνομος
-  // αριθμός ≥ 1,15·body — π.χ. μεγάλος αριθμός άσκησης δίπλα σε σκακιέρα — δεν κατεβαίνει στο `body`)
+  // (line with few letters, e.g. "e4?!" or "3": its size is not measured reliably, so be looser; a standalone
+  // number ≥ 1.15·body - e.g. a large exercise number next to a board - is not lowered to `body`)
   const few = (i: number) => h.words[i].reduce((n, w) => n + w.text.length, 0) <= 12;
   const soleNum = (i: number) => h.words[i].length === 1 && /^\d{1,3}$/.test(h.words[i][0].text.trim());
+  const near = (e: number, i: number, b: number) => e >= (few(i) ? 0.55 : 0.78) * b && e <= (soleNum(i) ? 1.14 : 1.28) * b;
+  // (also a line that measures larger only due to descenders below the baseline, parentheses, brackets,
+  // g, p, y: without them it matches the page size. "1.♔f2?? h4! 2.♔f3 (2.♔g2 g4) 2...h3" measured 1.3x and
+  // became a heading)
+  // (on a dense page with a diagram, the "lines" read inside the board - coordinates, pieces - are often
+  // more numerous than text lines, and the median falls on their size, above the text. A text line
+  // with fewer tall letters then fell below the range, smaller, and its letters appeared thick for its
+  // size: bold, like a main line. It also gets `body`, like the others, when it is close to the median of text
+  // lines)
+  const text = real.length >= MIN_BODY_LINES ? [...real].sort((p, q) => p - q)[real.length >> 1] : body;
+  // (also a line that comes out larger only because of the piece symbols, taller than letters: "1.e4 c5 2.♘f3 d6 3.♗b5†
+  // ♗d7 4.♗xd7† ♕xd7" came out 1.28 times the page's size, became a heading, and the whole game was lost)
   return {
-    em: h.ems.map((e, i) => (e >= (few(i) ? 0.55 : 0.78) * body && e <= (soleNum(i) ? 1.14 : 1.28) * body ? body : e)),
+    em: h.ems.map((e, i) => {
+      const b = h.baseEms?.[i] ?? e;
+      const f = h.figEms?.[i] ?? e;
+      return near(e, i, body) || (b < e && near(b, i, body)) || (f < e && near(f, i, body)) || (text < body && e < body && near(e, i, text)) ? body : e;
+    }),
     body,
   };
 }
 
 /**
- * Το πάχος γραμμής των κανονικών (όχι έντονων) γραμμάτων του βιβλίου, ως μέρος του μεγέθους τους: η διάμεσος όλων των
- * λέξεων (τα κανονικά είναι τα περισσότερα). Τυπικές τιμές: κανονικά 0,076–0,092, έντονα 0,121–0,156, «βαριά» 0,188.
- * Σε μικρό δείγμα (απόκομμα 1–2 σελίδων ή < 120 λέξεις) όπου τα έντονα υπερτερούν (διάμεσος > 0,11), χρησιμοποιείται
- * χαμηλότερο εκατοστημόριο (15ο, με κατώφλι 0,075) ώστε να ξεχωρίζουν τα έντονα χωρίς να γίνονται όλα έντονα σε
- * καθαρή πρόζα με χοντρό μελάνι.
+ * Stroke width of regular (non-bold) book glyphs as a fraction of their size: the median across all words (regular
+ * text is the majority). Typical values: regular 0.076-0.092, bold 0.121-0.156, "heavy" 0.188.
+ * In a small sample (1-2 page snip or < 120 words) where bold dominates (median > 0.11), use a lower percentile
+ * (15th, floored at 0.075) so bold stands out without turning everything bold in plain prose with heavy ink.
  */
 export function ppWeight(pages: PpHeld[], bodyPt = ppBodyPt(pages)): number {
   const r: number[] = [];
@@ -635,9 +747,9 @@ export function ppWeight(pages: PpHeld[], bodyPt = ppBodyPt(pages)): number {
 }
 
 /**
- * Προσαρμοστικό δικορυφικό κατώφλι έντονων (`rho = sw / em / weight`): εντοπίζει την πρώτη καθαρή/σχεδόν άδεια
- * κοιλάδα ανάμεσα στο κανονικό σώμα (`rho ≈ 1,0`) και την πρώτη κορυφή έντονων (`1,25–1,75`), με ασφαλές fallback
- * στο `1,22` όταν το δείγμα είναι μικρό, μονοκορυφικό ή έχει επικάλυψη.
+ * Adaptive bimodal bold threshold (`rho = sw / em / weight`): finds the first clean/nearly empty valley between
+ * regular body text (`rho ≈ 1.0`) and the first bold peak (`1.25-1.75`), with a safe fallback to `1.22` when the
+ * sample is small, unimodal, or overlapping.
  */
 export function ppBoldThreshold(pages: PpHeld[], weight: number, bodyPt = ppBodyPt(pages)): number {
   const DEF = 1.22;
@@ -660,7 +772,7 @@ export function ppBoldThreshold(pages: PpHeld[], weight: number, bodyPt = ppBody
     });
   }
   if (total < 250) return DEF;
-  // εντοπισμός της πρώτης σχεδόν άδειας κοιλάδας v ∈ [1.15, 1.35) πριν από την πρώτη γνήσια κορυφή έντονων
+  // find the first nearly empty valley v ∈ [1.15, 1.35) before the first true bold peak
   const minPeak = Math.max(12, Math.floor(total * 0.005));
   for (let v = 9; v <= 12; v++) {
     if (bins[v] > bins[v - 1]) continue;
@@ -691,27 +803,22 @@ export function ppBoldThreshold(pages: PpHeld[], weight: number, bodyPt = ppBody
   return DEF;
 }
 
-/** κανονικά / έντονα / βαριά, από το πάχος γραμμής σε σχέση με το κανονικό του βιβλίου (0: άγνωστο) */
+/** regular / bold / heavy, from stroke width relative to the book's regular weight (0: unknown) */
 const weightOf = (rho: number, thr = 1.22): 0 | 1 | 2 => (rho >= 1.8 ? 2 : rho >= thr ? 1 : 0);
 
-/** ψηλοί χαρακτήρες/ψηφία/σύμβολα κομματιών (όταν ≥ 3 στη γραμμή, το ωμό `em` της μετριέται αξιόπιστα) */
+/** tall characters/digits/piece symbols (when ≥ 3 in the line, its raw `em` is measured reliably) */
 const TALL_CH_RE = /[0-9A-Zbdfhklt!?#\uE000-\uF8FF]/g;
-/** τετράγωνο κίνησης πιονιού 2 χαρακτήρων («c5», «e4»): εξαιρείται από το γενικό `digits` για 2-γράμματες λέξεις πρόζας */
+/** 2-char pawn move square ("c5", "e4"): excluded from the general `digits` check for 2-letter prose words */
 const PAWN_SQ_RE = /^[a-h][1-8]$/;
-/** λέξη-κίνηση από OCR (μετά την αφαίρεση τελικών σημείων αξιολόγησης/στίξης, χωρίς `)` / `;` υπο-βαριάντας) */
-const OCR_BOLD_MOVE_RE = /^(?:\d{1,3}(?:\.{1,3}|…))?(?:[KQRBN\u2654-\u265F\uE000-\uF8FF]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN\uE000-\uF8FF])?|[0O]-[0O](?:-[0O])?)$/;
-const OCR_DESC_RE=new RegExp('^(?:'+DESC_SRC+')[+#†‡!?]*$');
-const isOcrMove = (t: string): boolean => {
-  const text=visibleOcrWord(t).trim().replace(/[+#†‡!?.,:±∓⩲⩱∞]+$/u,'');
-  return OCR_BOLD_MOVE_RE.test(text)||OCR_DESC_RE.test(squeezeDescriptive(text.replace(/[—–−]/g,'-')));
-};
+/** OCR move word (after stripping trailing annotation/punctuation marks, without sub-variation `)` / `;`) */
+const OCR_BOLD_MOVE_RE = /^(?:\d{1,3}(?:\.{1,3}|…))?(?:[KQRBN\uE000-\uF8FF]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN\uE000-\uF8FF])?|[0O]-[0O](?:-[0O])?)$/;
+const isOcrMove = (t: string): boolean => OCR_BOLD_MOVE_RE.test(t.trim().replace(/[+#†‡!?.,:±∓⩲⩱∞]+$/u, ''));
 const isOcrMoveOrNum = (t: string): boolean => isOcrMove(t) || /^\d{1,3}(?:\.{1,3}|…)?$/.test(t.trim());
 
 /**
- * Οι λέξεις του αναγνώστη εικόνας σε κομμάτια κειμένου. Η «γραμματοσειρά» κάθε λέξης βγαίνει από την εικόνα: `ocr`
- * (κανονικά), `ocr-b` (έντονα), `ocr-h` (βαριά), και `-s`/`-l` για γραμμές καθαρά μικρότερες ή μεγαλύτερες από το
- * συνηθισμένο μέγεθος της σελίδας. Από αυτές η `fontRoles` βρίσκει την κύρια γραμμή, όπως στα ψηφιακά βιβλία.
- * `weight`: το κανονικό πάχος του βιβλίου (`ppWeight`).
+ * OCR words converted into text chunks. Each word's "font" comes from the image: `ocr` (regular), `ocr-b` (bold),
+ * `ocr-h` (heavy), plus `-s`/`-l` for lines clearly smaller or larger than the page's typical size. From these,
+ * `fontRoles` detects the main line, just like in digital books. `weight`: the book's regular stroke weight (`ppWeight`).
  */
 export function ppItems(h: PpHeld, weight: number, bodyPt = 0, boldThr = 1.22): Item[] {
   const sx = h.fr.w / h.iw;
@@ -723,12 +830,16 @@ export function ppItems(h: PpHeld, weight: number, bodyPt = 0, boldThr = 1.22): 
   const items: Item[] = [];
   h.words.forEach((line, li) => {
     if (!line.length) return;
+    // (the line height is its baseline. The median of word bottom edges, which remained without it,
+    // dropped on lines with many parentheses and g, p, y: the gap from the previous line exceeded the
+    // paragraph threshold, splitting "2.b5 g4+ 3.♔e2 …" from "He would also have lost after 1...g5?")
+    const lb = h.bases?.[li];
     const bottoms = line.map((w) => w.y1).sort((p, q) => p - q);
-    const base = bottoms[bottoms.length >> 1];
-    // σε βιβλία όπου η κύρια γραμμή τυπώνεται σε μικρότερη έντονη γραμματοσειρά, το `ppSizes` κάνει snap σύντομες
-    // γραμμές (≤ 12 χαρ.) στο `body`· για το `rho` μόνο (χωρίς αλλαγή σε `size`/`scale`), κρατάμε το ωμό `h.ems[li]`
-    // όταν υπάρχουν ≥ 3 ψηλοί χαρακτήρες, το ύψος είναι ≤ 0,785·body και όλες οι λέξεις είναι ήδη παχύτερες από
-    // κανονικό κείμενο (`sw / body / weight ≥ 1,08`, ώστε κανονικές σύντομες γραμμές όπως «8.0-0-0» να μένουν `ocr`)
+    const base = lb !== undefined && Number.isFinite(lb) ? lb : bottoms[bottoms.length >> 1];
+    // in books where the main line is printed in a smaller bold font, `ppSizes` snaps short
+    // lines (≤ 12 chars) to `body`; for `rho` only (without changing `size`/`scale`), keep the raw `h.ems[li]`
+    // when there are ≥ 3 tall chars, height is ≤ 0.785·body, and all words are already thicker than
+    // regular text (`sw / body / weight ≥ 1.08`, so regular short lines like "8.0-0-0" stay `ocr`)
     const rawEm = h.ems[li];
     let rhoEm = em[li];
     if (body > 0 && weight > 0 && rawEm > 0 && rawEm < em[li] && rawEm <= 0.785 * body) {
@@ -737,39 +848,51 @@ export function ppItems(h: PpHeld, weight: number, bodyPt = 0, boldThr = 1.22): 
         rhoEm = rawEm;
       }
     }
-    // πάχος κάθε λέξης σε σχέση με το κανονικό· όπου είναι στο όριο (ή δεν μετρήθηκε), ό,τι λένε οι διπλανές της γραμμής
+    // stroke weight of each word relative to regular; when borderline (or unmeasured), follow neighboring words on the line
     const rho = line.map((w) => (weight > 0 && w.sw > 0 && rhoEm > 0 ? w.sw / rhoEm / weight : 0));
     const sure = (r: number) => r > 0 && (r < sureLo || r >= sureHi);
-    // (αριθμός κίνησης: το πάχος ενός-δύο ψηφίων δεν μετριέται καλά· «6» κανονικό πριν από έντονο «♘d4 d5» έκοβε την
-    // κύρια γραμμή. Όπου έχει διπλανές λέξεις, παίρνει το είδος τους)
-    // (το ίδιο κάθε λέξη ως δύο γράμματα: «If», «It» στην αρχή παραγράφου έβγαιναν έντονα· εξαίρεση 2-γράμματη κίνηση
-    // πιονιού «c5» που έχει σίγουρο πάχος)
+    // (move number: stroke width of 1-2 digits is poorly measured; regular "6" before bold "♘d4 d5" broke the
+    // main line. Where neighboring words exist, it adopts their weight)
+    // (same for any word up to two letters: "If", "It" at paragraph start read as bold; except a 2-letter pawn
+    // move "c5" with a confident stroke width)
     const digits = line.map((w) => /^\d{1,3}\.?$/.test(w.text) || (w.text.length <= 2 && !PAWN_SQ_RE.test(w.text)));
     const regSw = line
       .filter((_, i) => rho[i] > 0 && rho[i] < sureLo)
       .map((w) => w.sw)
       .sort((a, b) => a - b);
     const lineRegSw = regSw.length ? regSw[regSw.length >> 1] : 0;
+    // (a numbered move measured as regular, while without the number at its start it reaches bold, on a line with no
+    // other certain word: bold, never heavy. In bold with thin horizontal strokes, 7 and 4 measure thinner
+    // than letters, 5.5 against 6.9 for e; the main-line move "7...♘e7", alone on a line, took the
+    // median of 7, e, 7 and came out regular. Only here: with the weight without the number for every word, regular moves
+    // of another book came out heavy, and with the neighbours deciding, moves inside prose took the weight of
+    // words that had been measured wrongly as bold)
+    const sureCount = rho.filter((r) => sure(r)).length;
+    const lifted = line.map((w, i) => {
+      const moveSw = w.swMove ?? 0;
+      return wOf(rho[i]) === 0 && sureCount === (sure(rho[i]) ? 1 : 0) && moveSw > 0 && weight > 0 && rhoEm > 0 && moveSw / rhoEm / weight >= boldThr;
+    });
     const cls = rho.map((r, i) => {
+      if (lifted[i]) return 1;
       if (sure(r) && !(digits[i] && line.length > 1)) return wOf(r);
       let left = -1;
       let right = -1;
       for (let k = i - 1; k >= 0 && left < 0; k--) if (sure(rho[k])) left = wOf(rho[k]);
       for (let k = i + 1; k < line.length && right < 0; k++) if (sure(rho[k])) right = wOf(rho[k]);
       if (left >= 0 && right >= 0) return left === right ? left : wOf(r);
-      // άκρο γραμμής (μόνο ένας σίγουρος γείτονας, κανονικός): κίνηση με ισχυρό πάχος (π.χ. «…prevent 5.d4!:») μένει έντονη
+      // line edge (only one confident neighbor, regular): a move with strong stroke width (e.g. "…prevent 5.d4!:") stays bold
       if ((left === 0 || right === 0) && r >= boldThr + 0.06 && isOcrMove(line[i].text) && (lineRegSw <= 0 || line[i].sw >= lineRegSw * 1.25)) return wOf(r);
       return left >= 0 ? left : right >= 0 ? right : wOf(r);
     });
-    // 2ο πέρασμα: σε αμιγώς γραμμή κινήσεων (≥ 3 λέξεις), μεμονωμένη κίνηση που έπεσε κανονική ανάμεσα σε δύο έντονες μένει έντονη
+    // pass 2: on a pure move line (≥ 3 words), a single move measured as regular between two bold moves stays bold
     if (line.length >= 3 && line.every((w) => isOcrMoveOrNum(w.text))) {
       const snap = [...cls];
       for (let i = 1; i < cls.length - 1; i++) {
         if (snap[i] === 0 && snap[i - 1] >= 1 && snap[i + 1] >= 1) cls[i] = Math.min(snap[i - 1], snap[i + 1]) as 0 | 1 | 2;
       }
     }
-    // 3ο πέρασμα: σε γραμμή πρόζας (≥ 4 λέξεις, ≥ 65% κανονικές), μεμονωμένες οριακές καθαρά αλφαβητικές λέξεις
-    // πρόζας (π.χ. «We could [B]include[p]») ανάμεσα σε κανονικές εξομαλύνονται σε κανονικές — ποτέ κινήσεις/σύμβολα
+    // pass 3: on a prose line (≥ 4 words, ≥ 65% regular), isolated borderline purely alphabetic prose
+    // words (e.g. "We could [B]include[p]") between regular words are smoothed to regular - never moves/symbols
     const nReg = cls.filter((c) => c === 0).length;
     if (line.length >= 4 && nReg >= Math.ceil(line.length * 0.65) && !line.every((w) => isOcrMoveOrNum(w.text))) {
       const snap = [...cls];
@@ -782,20 +905,29 @@ export function ppItems(h: PpHeld, weight: number, bodyPt = 0, boldThr = 1.22): 
       }
     }
     const coord = isCoordLine(line);
+    // a line with a numbered move ("18.♗f4!", "12...c5") outside every board: a line of moves, not a row of coordinates
+    const moves = line.some((w) => /^\d{1,3}(?:\.|…|\.\.\.)\S/.test(w.text) && isOcrMove(w.text.replace(/^\d{1,3}(?:\.\.\.|…|\.)/, '')) && !wordInBoard(h, w, coord));
     const scale = body > 0 && em[li] < 0.7 * body ? '-s' : body > 0 && em[li] > 1.4 * body ? '-l' : '';
+    // move line at heading weight, measured ≥ 1.15·body (within snap range, up to 1.28): a section
+    // title with its moves ("a) 9...♗e7 - Early Deviations", "c) 6.e5 ♘d5 7.♘xb5 ♘b6 8.a4"), printed larger
+    // than body text. At body size it did not become a heading and the section stayed inside the previous
+    // game; keep its own (`size` only: weight was already measured against body). Not for lines without moves (player
+    // names, "Example 8"), nor regular or merely bold weight
+    const titled = body > 0 && rawEm > em[li] && rawEm >= 1.15 * body && cls.every((c) => c === 2) && line.some((w) => /^\d/.test(w.text.trim()) && isOcrMove(w.text));
+    const size = (titled ? rawEm : em[li]) * sy;
     line.forEach((w, i) => {
-      if (wordInBoard(h, w, coord)) return;
+      if (wordInBoard(h, w, coord, moves)) return;
       const x = h.fr.x0 + w.x0 * sx;
-      items.push({ str: w.text, x, inkY:h.job.ph-(h.fr.y0+w.y1*sy),y: h.job.ph - (h.fr.y0 + base * sy), w: (w.x1 - w.x0) * sx, size: em[li] * sy, font: `ocr${['', '-b', '-h'][cls[i]]}${scale}` });
+      items.push({ str: w.text, x, y: h.job.ph - (h.fr.y0 + base * sy), w: (w.x1 - w.x0) * sx, size, font: `ocr${['', '-b', '-h'][cls[i]]}${scale}` });
     });
   });
   return items;
 }
 
 /**
- * Οι σκακιέρες μιας εικόνας της σελίδας: «γραμμές» διαγράμματος (με τα τετράγωνα στο `cells`) και η περιοχή τους.
- * `soft`: στις περιοχές μπαίνουν και όσες μοιάζουν με σκακιέρα χωρίς να αναγνωριστούν (χωρίς διάγραμμα): ο αναγνώστης
- * εικόνας διαβάζει τα κομμάτια τους ως «κείμενο» («Q 8», «皇»), που γίνεται και επικεφαλίδα και κόβει τις παρτίδες.
+ * Boards on a page image: diagram "lines" (with squares in `cells`) and their bounding area.
+ * `soft`: areas also include board-like regions that were not recognized (no diagram emitted): OCR otherwise
+ * reads their pieces as "text" ("Q 8", "皇"), which can even become a heading and split games.
  */
 function imageBoards(
   fr: Frame,
@@ -807,9 +939,9 @@ function imageBoards(
   crops?: Array<Gray | null>,
   skip?: Array<[number, number, number, number]>,
 ): { items: Item[]; areas: Array<[number, number, number, number]> } {
-  // πολύ μικρές εικόνες (π.χ. συμπιεσμένα σκαναρίσματα): μεγέθυνση, ώστε κάθε τετράγωνο να έχει αρκετά pixel
+  // very small images (e.g. compressed scans): upscale so each square has enough pixels
   let img = fr.img;
-  // (μόνο όταν χρειάζεται: η μεγέθυνση μιας μεγάλης εικόνας κοστίζει πολύ χρόνο χωρίς όφελος)
+  // (only when needed: upscaling a large image costs significant time with no benefit)
   const k = Math.min(3, Math.max(1, target / Math.max(img.w, img.h)));
   if (k > 1.3) img = resize(img, Math.round(img.w * k), Math.round(img.h * k));
   const sx = fr.w / img.w;
@@ -818,36 +950,23 @@ function imageBoards(
   const areas: Array<[number, number, number, number]> = [];
   const weak: BoardBox[] = [];
   const inArea = (list: Array<[number, number, number, number]>, cx: number, cy: number) => list.some(([x0, y0, x1, y1]) => cx > x0 && cx < x1 && cy > y0 && cy < y1);
-  const detected = findBoards(img, Math.max(48, Math.min(img.w, img.h) * 0.08), soft ? weak : undefined);
-  if (!detected.length && soft) {const b=borderlessBoard(img);if(b)detected.push(b);}
-  // Thin scanned borders can fuse with text at one raster resolution. Accept
-  // independently checker-validated boxes from a second scale, without duplicates.
-  if (!soft && Math.max(img.w,img.h)>1800) {
-    const scale=1400/Math.max(img.w,img.h);
-    const smaller=resize(img,Math.round(img.w*scale),Math.round(img.h*scale));
-    const extras=findBoards(smaller,Math.max(48,Math.min(smaller.w,smaller.h)*.08));
-    for(const box of extras){
-      const b={x:box.x/scale,y:box.y/scale,side:box.side/scale,...(box.h?{h:box.h/scale}:{})};
-      if(!detected.some(d=>Math.abs((d.x+d.side/2)-(b.x+b.side/2))<Math.max(d.side,b.side)*.3&&Math.abs((d.y+(d.h??d.side)/2)-(b.y+(b.h??b.side)/2))<Math.max(d.side,b.side)*.3))detected.push(b);
-    }
-  }
-  for (const b of detected) {
+  for (const b of findBoards(img, Math.max(48, Math.min(img.w, img.h) * 0.08), soft ? weak : undefined)) {
     const x = fr.x0 + b.x * sx;
     const top = fr.y0 + b.y * sy;
     const side = b.side * sx;
-    // έξω από την ορατή σελίδα (περικοπή): δεν είναι διάγραμμα αυτής της σελίδας
+    // outside the visible page (cropped): not a diagram of this page
     const high = (b.h ?? b.side) * sy;
     if (x + side / 2 < 0 || x + side / 2 > pageW || top + high / 2 < 0 || top + high / 2 > pageH) continue;
-    // ήδη εντοπισμένη σκακιέρα σε αυτή την περιοχή (συμπληρωματικό πέρασμα): δεν μπαίνει διπλή σε cells/crops
+    // board already detected in this region (fallback pass): do not duplicate in cells/crops
     if (skip && inArea(skip, x + side / 2, top + high / 2)) continue;
     const id = cells.length;
     cells.push(boardCells(img, b));
-    // (το απόκομμα για το πακέτο διαγραμμάτων, με περιθώριο 10% όπως στις δοκιμές του)
+    // (the crop for the diagram pack, with 10% padding as in its tests)
     if (crops) crops[id] = cropGray(img, b.x - b.side * 0.1, b.y - b.side * 0.1, b.x + b.side * 1.1, b.y + (b.h ?? b.side) + b.side * 0.1);
-    // ως 0,6 τετραγώνου γύρω: οι συντεταγμένες (a–h, 1–8), που δεν είναι κείμενο της σελίδας
+    // up to 0.6 square around: coordinates (a-h, 1-8), which are not page text
     areas.push([x - side * 0.075, top - side * 0.075, x + side * 1.075, top + high * 1.075]);
     const y = pageH - top;
-    items.push({ str: '\u0001', x, y, w: side, size: side / 8, font: '#diagram', diagram: { placement: '8/8/8/8/8/8/8/8', turn: null, label: null, caption: '', x, y, id } });
+    items.push({ str: '\u0001', x, y, w: side, size: side / 8, font: '#diagram', diagram: { placement: '8/8/8/8/8/8/8/8', turn: turnMark(img, b), label: null, caption: '', x, y, id } });
   }
   for (const b of weak) {
     const x = fr.x0 + b.x * sx;
@@ -862,20 +981,20 @@ function imageBoards(
 }
 
 /**
- * Αριθμοί ασκήσεων στα διαγράμματα-εικόνες μόνο σε βιβλίο ασκήσεων: εκεί συνεχίζουν ο ένας τον άλλο (19, 20, 21…, σε
- * κάθε σελίδα με όποια σειρά). Σε βιβλίο παρτίδων, ό,τι μοιάζει με αριθμό δίπλα στο διάγραμμα είναι αριθμός κίνησης.
+ * Exercise numbers on image diagrams only in puzzle/exercise books: there they continue sequentially (19, 20, 21...,
+ * in any order on each page). In a game book, anything looking like a number next to a diagram is a move number.
  */
 export function dropStrayLabels(diagrams: BookDiagram[], scanned = false): void {
-  const labelled = diagrams.filter((d) => d.label && !d.labelExplicit);
+  const labelled = diagrams.filter((d) => d.label);
   if (!labelled.length) return;
   const nums = labelled.map((d) => Number(d.label));
   const sorted = [...nums].sort((a, b) => a - b);
   let next = 0;
   for (let i = 1; i < sorted.length; i++) if (sorted[i] - sorted[i - 1] === 1) next++;
-  // συνεχόμενοι αριθμοί και (σχεδόν) χωρίς επαναλήψεις
+  // consecutive numbers with (almost) no duplicates
   if (labelled.length >= 4 && next >= (labelled.length - 1) * 0.6 && new Set(nums).size >= labelled.length * 0.8) return;
-  // σελίδες από εικόνα (`scanned`: όλα τα διαγράμματα με αριθμό είναι σε τέτοιες): η αρίθμηση των ασκήσεων ξαναρχίζει σε κάθε κεφάλαιο (άρα επαναλήψεις) και σε δύο στήλες πάει
-  // «25, 28, 26, 29…»· αρκεί με τη σειρά του βιβλίου κάθε αριθμός να είναι κοντά στον προηγούμενο
+  // image-based pages (`scanned`: all numbered diagrams are on these): exercise numbering restarts per chapter (so duplicates occur) and in two columns runs
+  // "25, 28, 26, 29…"; it suffices that in book order each number is close to the previous one
   if (scanned && labelled.length >= 4 && labelled.every((d) => d.id !== undefined)) {
     let close = 0;
     for (let i = 1; i < nums.length; i++) if (Math.abs(nums[i] - nums[i - 1]) <= 4) close++;
@@ -884,13 +1003,13 @@ export function dropStrayLabels(diagrams: BookDiagram[], scanned = false): void 
   for (const d of labelled) d.label = null;
 }
 
-/** Τα κομμάτια κειμένου μιας σελίδας στις συντεταγμένες της σελίδας όπως φαίνεται (μόνο οριζόντιο κείμενο). */
+/** Text chunks of a page in visible page coordinates (horizontal text only). */
 function textItems(lib: NonNullable<typeof pdfjs>, tc: { items: unknown[] } | null, view: Mat, pageH: number): Item[] {
   const items: Item[] = [];
   for (const it of (tc?.items ?? []) as Array<{ str: string; transform: number[]; width: number; fontName: string }>) {
     if (!it.str || !it.str.trim()) continue;
     const m = lib.Util.transform(view, it.transform) as Mat;
-    // κάθετο ή περιστραμμένο κείμενο (π.χ. στη ράχη): έξω
+    // vertical or rotated text (e.g. on the spine): exclude
     if (Math.abs(m[1]) > Math.abs(m[0]) * 0.2 || m[0] <= 0) continue;
     const size = Math.hypot(m[2], m[3]) || Math.hypot(m[0], m[1]) || 10;
     const scale = Math.hypot(view[0], view[1]) || 1;
@@ -899,19 +1018,19 @@ function textItems(lib: NonNullable<typeof pdfjs>, tc: { items: unknown[] } | nu
   return items;
 }
 
-/** Το PDF στο pdf.js, χωρίς internet: χάρτες χαρακτήρων, βασικές γραμματοσειρές και αποκωδικοποιητές από τον φάκελό του. */
+/** Load the PDF in pdf.js offline: character maps, standard fonts, and decoders from its local directory. */
 function openDocument(lib: NonNullable<typeof pdfjs>, file: string) {
   const dir = pdfjsDir();
   const buf = fs.readFileSync(file);
   return lib.getDocument({
-    // όψη πάνω στα ίδια bytes, όχι αντίγραφο (ένα μεγάλο PDF δεν χρειάζεται διπλή μνήμη)
+    // view over the same bytes, not a copy (a large PDF does not need double memory)
     data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
     disableFontFace: true,
     useSystemFonts: false,
     verbosity: 0,
-    // οι εικόνες έρχονται ως pixel (χωρίς canvas)· JPX και JBIG2 με τους αποκωδικοποιητές wasm του pdf.js
+    // images come out as pixels (no canvas); JPX and JBIG2 use pdf.js wasm decoders
     isOffscreenCanvasSupported: false,
-    // το pdf.js θέλει «/» στο τέλος (όχι την ανάποδη κάθετο των Windows)
+    // pdf.js requires a trailing "/" (not Windows backslashes)
     cMapUrl: `${toSlash(path.join(dir, 'cmaps'))}/`,
     cMapPacked: true,
     standardFontDataUrl: `${toSlash(path.join(dir, 'standard_fonts'))}/`,
@@ -920,9 +1039,8 @@ function openDocument(lib: NonNullable<typeof pdfjs>, file: string) {
 }
 
 /**
- * Τα διαγράμματα-εικόνες μιας σελίδας με κείμενο: μόνο εικόνες στο μέγεθος διαγράμματος (όχι εικονίδια ή γραμμές),
- * μέσα στην ορατή σελίδα (όχι π.χ. η άλλη σελίδα ενός PDF με δύο σελίδες του βιβλίου ανά σελίδα και περικοπή), και η ίδια
- * εικόνα ζωγραφισμένη δύο φορές (π.χ. με μάσκα) μία σκακιέρα.
+ * Image diagrams on a text page: only diagram-sized images (not icons or rules), inside the visible page (e.g. not
+ * the other half of a 2-up cropped PDF), and the same image drawn twice (e.g. with a mask) counts as one board.
  */
 async function pictureBoards(imgs: Awaited<ReturnType<typeof pageImages>>, view: Mat, pw: number, ph: number, cells: Cell[][], crops?: Array<Gray | null>) {
   const out = { items: [] as Item[], areas: [] as Array<[number, number, number, number]> };
@@ -939,7 +1057,7 @@ async function pictureBoards(imgs: Awaited<ReturnType<typeof pageImages>>, view:
       out.items.push(it);
       out.areas.push(found.areas[i]);
     });
-    // και οι «αδύναμες» σκακιέρες του XObject μπαίνουν στα areas ώστε να μασκάρονται από το OCR
+    // "weak" XObject boards also go into areas so they are masked out from OCR
     for (const a of found.areas.slice(found.items.length)) {
       const cx = (a[0] + a[2]) / 2;
       const cy = (a[1] + a[3]) / 2;
@@ -949,7 +1067,7 @@ async function pictureBoards(imgs: Awaited<ReturnType<typeof pageImages>>, view:
   return out;
 }
 
-/** Όλα τα διαγράμματα με ετικέτα βρίσκονται σε σελίδες που διαβάστηκαν από εικόνα (OCR), ακόμα κι αν οι λέξεις της σελίδας καταναλώθηκαν από `annotateDiagrams`. */
+/** All labeled diagrams are on pages read from image (OCR), even if the page's words were consumed by `annotateDiagrams`. */
 export function labelsFromImage(lines: Line[], ocrPageSet?: ReadonlySet<number>): boolean {
   const fromImage = new Set<number>(ocrPageSet);
   for (const l of lines) if (l.segs.some((s) => s.font.startsWith('ocr'))) fromImage.add(l.page);
@@ -958,8 +1076,8 @@ export function labelsFromImage(lines: Line[], ocrPageSet?: ReadonlySet<number>)
 }
 
 /**
- * Οι θέσεις των διαγραμμάτων-εικόνων (`cells`, με το πακέτο διαγραμμάτων όταν υπάρχει) στα διαγράμματα των γραμμών, και
- * έξω οι αριθμοί δίπλα τους που δεν είναι αριθμοί ασκήσεων.
+ * Positions of image diagrams (`cells`, with the diagram pack when present) in the line diagrams, excluding
+ * adjacent numbers that are not puzzle numbers.
  */
 async function finishBoards(
   lines: Line[],
@@ -968,22 +1086,16 @@ async function finishBoards(
   crops: Array<Gray | null> | undefined,
   signal?: AbortSignal,
   ocrPageSet?: ReadonlySet<number>,
-  warnings: BookWarning[] = [],
 ): Promise<BookBoards | null> {
   if (!cells.length) return null;
   const boards = readBoards(cells);
   if (net && crops) {
-    const read = await readDiagrams(net, cells.map((_, i) => crops[i] ?? null), signal, (id, message) => {
-      const page = lines.find((l) => l.diagram?.id === id)?.page ?? 1;
-      warnings.push({ page, text: message });
-    });
+    const read = await readDiagrams(net, cells.map((_, i) => crops[i] ?? null), signal);
     boards.fixed = new Map(read.flatMap((r, i) => (r ? [[i, r.placement] as [number, string]] : [])));
-    boards.candidates = new Map(read.flatMap((r, i) => r?.candidates ? [[i, r.candidates] as const] : []));
-    if (ocrPageSet?.size) corroborateScanPawns(cells,boards.fixed,boards.candidates);
   }
   const pl = placements(boards);
   for (const l of lines) if (l.diagram?.id !== undefined) l.diagram.placement = pl[l.diagram.id];
-  // (σελίδες από εικόνα: όσες πέρασαν από OCR ή έχουν κείμενο OCR)
+  // (image pages: those that went through OCR or have OCR text)
   dropStrayLabels(
     lines.flatMap((l) => (l.diagram?.id !== undefined ? [l.diagram] : [])),
     labelsFromImage(lines, ocrPageSet),
@@ -991,52 +1103,50 @@ async function finishBoards(
   return boards;
 }
 
-/** Διαβάζει όλες τις σελίδες σε γραμμές. */
-export async function readPdfLines(file: string, opts: ReadOptions = {}): Promise<{ title: string; author: string; pages: number; lines: Line[]; ocrPages: number; boards: BookBoards | null; warnings: BookWarning[] }> {
+/** Reads all pages into lines. */
+export async function readPdfLines(file: string, opts: ReadOptions = {}): Promise<{ title: string; author: string; pages: number; lines: Line[]; ocrPages: number; boards: BookBoards | null; boardPngs?: Map<number, Buffer> }> {
   const { signal, onPage, onOcr } = opts;
   const images = opts.images !== false;
-  const glyphNet=new GlyphNet();
   const lib = await loadPdfjs();
   const task = openDocument(lib, file);
   const byPage = new Map<number, Line[]>();
   const cells: Cell[][] = [];
-  // με το πακέτο διαγραμμάτων: το απόκομμα κάθε σκακιέρας-εικόνας (ίδια θέση με το `cells`)
+  // with the diagram pack or Vision AI fallback: the snip of each image board (same position as `cells`)
   const net = images ? (opts.diagramNet === undefined ? findDiagramNet() : opts.diagramNet) : null;
-  const crops: Array<Gray | null> | undefined = net ? [] : undefined;
-  // σύμβολα αξιολόγησης ως μικρές εικόνες μέσα στο κείμενο (±, ⩲…): δοκιμή στις πρώτες σελίδες
-  // με κείμενο, και αν υπάρχουν, σε όλο το βιβλίο (η λίστα εντολών κάθε σελίδας κοστίζει, ~7″ για 300 σελίδες)
+  const crops: Array<Gray | null> | undefined = net || opts.keepBoardPngs ? [] : undefined;
+  // evaluation symbols as small inline images (±, ⩲…): probe on the first pages
+  // with text, and if present, across the whole book (each page's command list is costly, ~7″ for 300 pages)
   let symbolPages: 'probe' | 'yes' | 'no' = 'probe';
   let probed = 0;
   let symbolsSeen = 0;
-  // σελίδες για OCR: από την εικόνα του pdf.js (σκαναρισμένη σελίδα) ή με απόδοση από τα Windows
-  // (σελίδα με κείμενο-«σκουπίδια»: τα διαγράμματα-εικόνες της από το pdf.js, στην ανάλυσή τους, όχι από την απόδοση)
-  // (της σκαναρισμένης κρατιέται μόνο ο αριθμός: η εικόνα της, ~25 MB, ξαναδιαβάζεται τη στιγμή του OCR· κρατημένες
-  // όλες μαζί, 300 σελίδες γέμιζαν ~7 GB μνήμης και η ανάγνωση έσκαγε)
-  // (`scanned` 'auto': σελίδα με κείμενο που ξαναδιαβάζεται από την εικόνα της· από τη μεγάλη εικόνα του PDF αν καλύπτει
-  // τη σελίδα, αλλιώς όπως τη ζωγραφίζουν τα Windows)
+  // pages for OCR: from the pdf.js image (scanned page) or rendered via Windows
+  // (page with garbled text: its image diagrams from pdf.js at native resolution, not from rendering)
+  // (for scanned pages only the page number is kept: its ~25 MB image is re-read at OCR time; keeping
+  // them all at once filled ~7 GB of memory for 300 pages and caused reading to crash)
+  // (`scanned` 'auto': text page re-read from its image; from the large PDF image if it covers
+  // the page, otherwise as rendered by Windows)
   const ocrJobs: OcrJob[] = [];
-  const pack = images && (process.platform!=='darwin'||opts.ocrEngine==='paddle'||opts.ppocr!==undefined) ? (opts.ppocr === undefined ? findPpocr() : opts.ppocr) : null;
+  const pack = images ? (opts.ppocr === undefined ? findPpocr() : opts.ppocr) : null;
   const geo = new Map<number, { view: Mat; pw: number; ph: number }>();
+  const texts = new Map<number, Array<[number, number, number, number]>>();
   let ocrPages = 0;
-  const warnings: BookWarning[] = [];
   const ocrPageSet = new Set<number>();
-  const nativeLayouts: Array<{page: number; items: Item[]}> = [];
   try {
     const doc = await task.promise.catch((e: unknown) => {
       throw openError(e);
     });
     const meta = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined;
     const [first, last] = opts.range ?? [1, doc.numPages];
-    // σελίδες με κανονικό κείμενο που ίσως έχουν διαγράμματα-εικόνες, και ενδείξεις βιβλίου ασκήσεων στο κείμενο
+    // pages with normal text that may contain image diagrams, plus puzzle-book cues in the text
     const later: number[] = [];
     let cues = 0;
-    // σελίδες με τις συντεταγμένες διαγράμματος στο κείμενο («a b c d e f g h»: σκαναρισμένο βιβλίο με κείμενο OCR, όπου
-    // τα διαγράμματα είναι μέσα στην εικόνα της σελίδας)
+    // pages with diagram coordinates in the text ("a b c d e f g h": scanned book with OCR text, where
+    // the diagrams are inside the page image)
     const coords = new Set<number>();
     const scan: TextScan = { read: 0, ocr: 0, squares: 0, clean: 0 };
     for (let p = Math.max(1, first); p <= Math.min(doc.numPages, last); p++) {
       if (signal?.aborted) throw new Error('aborted');
-      // μια χαλασμένη σελίδα δεν σταματά το βιβλίο: μένει έξω και η ανάγνωση συνεχίζει
+      // a broken page does not stop the book: it is skipped and reading continues
       const page = await doc.getPage(p).catch(() => null);
       if (!page) continue;
       const vp = page.getViewport({ scale: 1 });
@@ -1045,32 +1155,33 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       const items = textItems(lib, tc, view, vp.height);
       const { diagrams, rest } = findDiagrams(items);
       const quality = opts.asScan ? 'garbage' : textQuality(rest);
+      // (words of two letters or more, as boxes for imageHoldsText: at most 200 per page)
+      if (images && !opts.asScan) texts.set(p, rest.filter((it) => it.str.trim().length >= 2).slice(0, 200).map((it) => [it.x, vp.height - it.y - it.size * 0.7, it.x + it.w, vp.height - it.y] as [number, number, number, number]));
       const lines: Line[] = [];
       geo.set(p, { view, pw: vp.width, ph: vp.height });
-      // οι εικόνες (λίστα εντολών του pdf.js) μόνο όπου χρειάζονται: σελίδα χωρίς κανονικό κείμενο, ή το δεύτερο
-      // πέρασμα πιο κάτω· αλλιώς ένα βιβλίο θεωρίας θα αργούσε πολύ χωρίς λόγο
+      // images (pdf.js command list) only where needed: pages without normal text, or the second
+      // pass below; otherwise a theory book would be unnecessarily slow
       let imgs: Array<{ ctm: Mat; get: () => Promise<Gray | null> }> = [];
       if (images && quality !== 'good' && !opts.asScan) imgs = await pageImages(lib, page).catch(() => []);
-      // η μεγαλύτερη εικόνα: αν καλύπτει τη σελίδα, η σελίδα είναι σκαναρισμένη
+      // largest image: if it covers the page, the page is scanned
       const area = (m: Mat) => Math.abs(m[0] * m[3] - m[1] * m[2]);
       const big = imgs.length ? imgs.reduce((a, b) => (area(b.ctm) > area(a.ctm) ? b : a)) : null;
       const scanned = big !== null && area(big.ctm) > vp.width * vp.height * 0.5;
       if (images && quality !== 'good' && (scanned || quality === 'garbage')) {
-        // OCR αργότερα, όλες μαζί
-        ocrJobs.push({ page: p, view, pw: vp.width, ph: vp.height, scanned, ...(scanned || opts.asScan ? {} : { boards: await pictureBoards(imgs, view, vp.width, vp.height, cells, crops) }) });
+        // OCR later, all together
+        ocrJobs.push({ page: p, view, pw: vp.width, ph: vp.height, scanned, ...(texts.get(p)?.length ? { text: texts.get(p) } : {}), ...(scanned || opts.asScan ? {} : { boards: await pictureBoards(imgs, view, vp.width, vp.height, cells, crops) }) });
       } else {
         let syms: Item[] = [];
         if (symbolPages !== 'no' && quality === 'good' && rest.length) {
-          syms = await symbolItems(lib, page, view, vp.height,glyphNet).catch(() => []);
+          syms = await symbolItems(lib, page, view, vp.height).catch(() => []);
           symbolsSeen += syms.length;
           if (symbolPages === 'probe' && (symbolsSeen >= 3 ? (symbolPages = 'yes') : ++probed >= 40)) symbolPages = symbolsSeen >= 3 ? 'yes' : 'no';
         }
-        lines.push(...pageLines([...rest, ...diagrams, ...syms], p));
-        // (σελίδα με διαγράμματα σε γραμματοσειρά σκακιού: τα διαγράμματά της είναι αυτά, όχι εικόνες)
+        lines.push(...pageLines([...rest, ...diagrams, ...syms], p, 0, undefined, undefined, { pw: vp.width, ph: vp.height }));
+        // (page with chess-font diagrams: those are its diagrams, not images)
         if (images && !diagrams.length) later.push(p);
         if (/\ba ?b ?c ?d ?e ?f ?g ?h\b/.test(rest.map((it) => it.str).join(' ').replace(/\s+/g, ' '))) coords.add(p);
-        for (const it of rest) if (CUE_RE.test(it.str) || /^\s*diagramm?\s+\d{1,3}[a-z]?\s*$/i.test(it.str)) cues++;
-        if (/\bdiagramm?\s+\d{1,3}[a-z]?\b/i.test(rest.map((it) => it.str).join(' '))) cues++;
+        for (const it of rest) if (CUE_RE.test(it.str)) cues++;
         const mt = moveTokens(rest.map((it) => it.str).join(' '));
         scan.squares += mt.squares;
         scan.clean += mt.clean;
@@ -1082,15 +1193,15 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       opts.onText?.({ ...scan });
       onPage?.(p, doc.numPages);
     }
-    // δεύτερο πέρασμα: διαγράμματα-εικόνες σε σελίδες με κείμενο, σε βιβλίο ασκήσεων («White to move»)· σε βιβλίο
-    // θεωρίας ή παρτίδων οι θέσεις βγαίνουν από τις κινήσεις του κειμένου, εκτός από σελίδες με συντεταγμένες στο κείμενο
-    // (σκαναρισμένο βιβλίο με κείμενο OCR: οι γραμμές μετά από διάγραμμα ξεκινούν από τη θέση του)
-    // βιβλίο με κείμενο αλλά χαλασμένες κινήσεις (σκαναρισμένο με κρυφό κείμενο OCR, σύμβολα κομματιών χωρίς ToUnicode):
-    // με τον αναγνώστη εικόνας διαβάζεται όλο από τις εικόνες των σελίδων· το κείμενο του PDF μένει εφεδρεία ανά σελίδα
-    // (και βιβλίο με κείμενο χωρίς καθόλου έντονα από μετατροπή σκαναρίσματος: το κείμενο δεν ξεχωρίζει την κύρια
-    // γραμμή, ενώ ο αναγνώστης εικόνας τη βρίσκει από το πάχος)
+    // second pass: image diagrams on text pages in a puzzle book ("White to move"); in a
+    // theory or game book, positions come from text moves, except on pages with coordinates in the text
+    // (scanned book with OCR text: lines after a diagram start from its position)
+    // book with text but broken moves (scanned with hidden OCR text, piece symbols without ToUnicode):
+    // the image reader reads it all from page images; the PDF text remains as per-page fallback
+    // (also books with text having no bold at all from scan conversion: text cannot distinguish the main
+    // line, whereas the image reader detects it from stroke thickness)
     const boldless = () => scan.squares >= 300 && !Object.values(fontRoles([...byPage.values()].flat())).some((r) => r === 'main' || r === 'top');
-    // (όχι όταν το κείμενο του PDF είναι ήδη καλό: ≥ 10 κινήσεις ανά σελίδα και το 80% στο δέντρο)
+    // (not when the PDF text is already good: ≥ 10 moves per page and 80% in the tree)
     const textGood = () => {
       const all = [...byPage.values()].flat();
       if (!all.length) return false;
@@ -1100,7 +1211,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
     };
     if (pack && !opts.asScan && (textWarning(scan) === 'garbled' || boldless()) && !textGood()) {
       const queued = new Set(ocrJobs.map((j) => j.page));
-      for (const [p, g] of geo) if (!queued.has(p)) ocrJobs.push({ page: p, ...g, scanned: 'auto' });
+      for (const [p, g] of geo) if (!queued.has(p)) ocrJobs.push({ page: p, ...g, scanned: 'auto', ...(texts.get(p)?.length ? { text: texts.get(p) } : {}) });
       ocrJobs.sort((a, b) => a.page - b.page);
       later.length = 0;
     }
@@ -1117,28 +1228,39 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         if (boards.length) {
           const tc = await page.getTextContent().catch(() => null);
           const { diagrams, rest } = findDiagrams(textItems(lib, tc, view, vp.height));
-          const syms = symbolPages !== 'no' && rest.length ? await symbolItems(lib, page, view, vp.height,glyphNet).catch(() => []) : [];
-          byPage.set(p, pageLines([...annotateDiagrams(boards, rest), ...diagrams, ...boards, ...syms], p));
+          const syms = symbolPages !== 'no' && rest.length ? await symbolItems(lib, page, view, vp.height).catch(() => []) : [];
+          byPage.set(p, pageLines([...annotateDiagrams(boards, rest), ...diagrams, ...boards, ...syms], p, 0, undefined, undefined, { pw: vp.width, ph: vp.height }));
         }
         page.cleanup();
       }
     }
-    /** η εικόνα μιας σκαναρισμένης σελίδας (η μεγαλύτερη του pdf.js), ξανά από το PDF */
+    /** Image of a scanned page (the largest one from pdf.js), re-read from the PDF. */
     const scanFrame = async (p: number): Promise<Frame | null> => {
       const page = await doc.getPage(p).catch(() => null);
       if (!page) return null;
       try {
-        const imgs = await pageImages(lib, page).catch(() => []);
+        const imgs: Awaited<ReturnType<typeof pageImages>> = await pageImages(lib, page).catch(() => []);
         const area = (m: Mat) => Math.abs(m[0] * m[3] - m[1] * m[2]);
         const big = imgs.length ? imgs.reduce((a, b) => (area(b.ctm) > area(a.ctm) ? b : a)) : null;
         const g = big ? await big.get() : null;
-        return g ? frameOf(g, big!.ctm, page.getViewport({ scale: 1 }).transform as Mat) : null;
+        if (!g) return null;
+        const vp = page.getViewport({ scale: 1 });
+        const view = vp.transform as Mat;
+        const frame = frameOf(g, big!.ctm, view);
+        // (layers over it: images of at least 5% of the page drawn after it, except where their clip cannot be followed)
+        const layers: Array<{ frame: Frame; clip?: Clip | null }> = [];
+        for (const im of imgs.slice(imgs.indexOf(big!) + 1)) {
+          if (area(im.ctm) < 0.05 * vp.width * vp.height || im.clip === null) continue;
+          const li = await im.get();
+          if (li) layers.push({ frame: frameOf(li, im.ctm, view), clip: im.clip });
+        }
+        return layers.length ? layeredFrame(frame, layers, view) : frame;
       } finally {
         page.cleanup();
       }
     };
-    // ο αναγνώστης εικόνας (αν είναι εγκατεστημένος) διαβάζει όλες τις σελίδες που χρειάζονται OCR· τα σύμβολα των
-    // κομματιών κρίνονται στο τέλος, από όλο το βιβλίο. Αν δεν ξεκινήσει, μένει το OCR των Windows πιο κάτω.
+    // the image reader (if installed) reads all pages needing OCR; piece symbols
+    // are decided at the end across the whole book. If it fails to start, Windows OCR below handles it.
     if (ocrJobs.length && pack) {
       const pp = new PpOcr(pack);
       const started = await pp.ready.then(
@@ -1147,13 +1269,13 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
       );
       if (!started) pp.close();
       else {
-        const win = ocrRuntimeAvailable() && ocrJobs.some((j) => j.scanned !== true) ? new SystemOcr(path.resolve(file)) : null;
-        // (αν τα Windows δεν ανοίγουν το PDF, οι σελίδες που θα ζωγράφιζαν μένουν με το κείμενό τους· το ίδιο και εκτός
-        // Windows, όπου δεν υπάρχει απόδοση σελίδων: διαβάζονται μόνο όσες έχουν εικόνα σε όλη τη σελίδα)
+        const win = ocrRuntimeAvailable() && ocrJobs.some((j) => j.scanned !== true || j.text) ? new SystemOcr(path.resolve(file)) : null;
+        // (if Windows cannot open the PDF, pages it would render keep their text; same outside
+        // Windows, where page rendering is unavailable: only pages with a full-page image are read)
         win?.ready.catch(() => {});
-        // πολλές σελίδες ταυτόχρονα σε περισσότερες διεργασίες αναγνώστη: η εικόνα της σελίδας και η ανάλυση των γλύφων
-        // τρέχουν σε έναν πυρήνα, άρα περισσότερα νήματα στο μοντέλο δεν βοηθούν (2–3 διεργασίες επιταχύνουν σημαντικά)
-        // ...όσες χωρούν και στην ελεύθερη μνήμη: ~1 GB η καθεμιά (μέτρηση 28/11: η διεργασία ~0,75 GB), με 1 GB περιθώριο
+        // multiple pages in parallel across multiple reader processes: page imaging and glyph analysis
+        // run single-threaded, so more model threads do not help (2-3 processes speed it up significantly)
+        // ...as many as fit in free memory: ~1 GB each (measured 28/11: ~0.75 GB per process), with 1 GB headroom
         const cpus = os.cpus().length;
         const byMem = Math.floor(os.freemem() / 2 ** 30) - 1;
         const lanes = Math.max(1, Math.min(3, Number(process.env.KNIGHTBASE_PPOCR_LANES) || Math.min(cpus >= 12 ? 3 : cpus >= 8 ? 2 : 1, byMem)));
@@ -1173,26 +1295,28 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         const tmp = fs.mkdtempSync(path.join(root, 'ocr-'));
         const held: PpHeld[] = [];
         const cands: Cand[] = [];
-        // (τα Windows ζωγραφίζουν μία σελίδα κάθε φορά)
+        // (Windows renders one page at a time)
         let winQueue: Promise<unknown> = Promise.resolve();
         const render = (page: number, width: number, bmp: string) => {
           const r = winQueue.then(() => win!.render(page, width, bmp, false));
           winQueue = r.catch(() => null);
           return r;
         };
-        /** η εικόνα μιας σελίδας και η ανάγνωσή της */
+        /** Image of a page and its OCR reading. */
         const readJob = async (job: OcrJob, reader: PpOcr): Promise<{ frame: Frame | null; res: Awaited<ReturnType<PpOcr['read']>> | null }> => {
             let frame: Frame | null = null;
             if (job.scanned !== false) {
               frame = await scanFrame(job.page);
-              // (σελίδα με κείμενο: μόνο αν η εικόνα της είναι όλη η σελίδα, δηλαδή σκαναρισμένη με κρυφό κείμενο)
+              // (text page: only if its image covers the whole page, i.e., scanned with hidden text)
               if (frame && job.scanned === 'auto' && frame.w * frame.h < 0.5 * job.pw * job.ph) frame = null;
-              // μικρή εικόνα: μεγέθυνση, ώστε τα γράμματα να έχουν αρκετά pixel για τους γλύφους (ως ×3)
+              // (page image without the text the PDF draws over it: the page as rendered, below)
+              if (frame && job.text && imageHoldsText(frame, job.text) === false) frame = null;
+              // small image: upscale so letters have enough pixels for glyphs (up to ×3)
               const k = frame ? Math.min(3, (frame.w > frame.h ? 4000 : 2400) / Math.max(frame.img.w, 1)) : 1;
               if (frame && k > 1.15) frame = { ...frame, img: resize(frame.img, Math.round(frame.img.w * k), Math.round(frame.img.h * k)) };
             }
-            if (!frame && win && job.scanned !== true) {
-              // όπως τη ζωγραφίζουν τα Windows (2400 pixel η στενή πλευρά μιας κανονικής σελίδας)
+            if (!frame && win && (job.scanned !== true || job.text)) {
+              // as rendered by Windows (2400 px on the short side of a standard page)
               const bmp = path.join(tmp, `p${job.page}.bmp`);
               const width = Math.min(4800, Math.max(2400, Math.round((job.pw / Math.max(1, Math.min(job.pw, job.ph))) * 2400)));
               const r = await render(job.page, width, bmp).catch(() => null);
@@ -1202,7 +1326,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             const res = frame ? await reader.read(job.page, frame.img).catch(() => null) : null;
             return { frame, res };
         };
-        // κάθε διεργασία παίρνει τις σελίδες της με τη σειρά· τα αποτελέσματα επεξεργάζονται με τη σειρά των σελίδων
+        // each process takes its pages in order; results are processed in page order
         const slots = ocrJobs.map(() => {
           let resolve!: (v: Awaited<ReturnType<typeof readJob>>) => void;
           const p = new Promise<Awaited<ReturnType<typeof readJob>>>((r) => (resolve = r));
@@ -1226,7 +1350,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             if (frame && res) {
               let boards: { items: Item[]; areas: Array<[number, number, number, number]> };
               if (job.boards?.items.length) {
-                // συμπληρωματική αναζήτηση στη ζωγραφισμένη σελίδα μόνο έξω από τις ήδη εντοπισμένες σκακιέρες
+                // supplementary search on the rendered page only outside already detected boards
                 const extra = imageBoards(frame, job.ph, cells, job.pw, 1400, true, crops, job.boards.areas);
                 boards = extra.items.length || extra.areas.length
                   ? { items: [...job.boards.items, ...extra.items], areas: [...job.boards.areas, ...extra.areas] }
@@ -1234,11 +1358,14 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
               } else {
                 boards = imageBoards(frame, job.ph, cells, job.pw, 1400, true, crops);
               }
-              const h: PpHeld = { job, fr: { x0: frame.x0, y0: frame.y0, w: frame.w, h: frame.h }, iw: frame.img.w, ih: frame.img.h, boards, words: [], ems: [], pending: [] };
+              const h: PpHeld = { job, fr: { x0: frame.x0, y0: frame.y0, w: frame.w, h: frame.h }, iw: frame.img.w, ih: frame.img.h, ...(res.cells ? { cells: res.cells } : {}), boards, words: [], ems: [], baseEms: [], figEms: [], bases: [], pending: [] };
               const withCand = new Set(res.cands.map((c) => c.line));
               res.lines.forEach((l, li) => {
                 h.ems.push(l.em);
-                // οι γραμμές χωρίς υποψήφια σύμβολα γίνονται αμέσως λέξεις· οι άλλες περιμένουν την απόφαση
+                h.baseEms!.push(l.baseEm ?? l.em);
+                h.figEms!.push(l.figEm ?? l.em);
+                h.bases!.push(lineBase(l));
+                // lines without candidate symbols become words immediately; the rest await the decision
                 if (withCand.has(li)) {
                   h.words.push([]);
                   h.pending.push({ li, l });
@@ -1256,16 +1383,14 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
           win?.close();
           fs.rmSync(tmp, { recursive: true, force: true });
         }
-        // ποιοι υποψήφιοι είναι σύμβολα κομματιών, σε όλο το βιβλίο
+        // which candidates are piece symbols across the whole book
         const { cluster } = decideFigurines(cands);
         const figs = new Map<string, { figs: Map<number, string>; spans: Map<number, number> }>();
         cands.forEach((c, i) => {
-          const probs=c.probs;const best=probs?Math.max(...probs.slice(0,5)):0;const pi=probs?Array.from(probs).indexOf(best):-1;
-          const certain=probs&&best>=.95&&probs[5]<.03&&!/^[KQRBN]$/.test(c.ch??'')&&(c.move||best>=.99);
-          if (cluster[i] < 0&&!certain) return;
+          if (cluster[i] < 0) return;
           const key = `${c.page}:${c.line}`;
           const m = figs.get(key) ?? { figs: new Map<number, string>(), spans: new Map<number, number>() };
-          m.figs.set(c.glyph,certain?(['♘','♗','♖','♕','♔'][pi]):figChar(cluster[i]));
+          m.figs.set(c.glyph, figChar(cluster[i]));
           if (c.span > 1) m.spans.set(c.glyph, c.span);
           figs.set(key, m);
         });
@@ -1275,44 +1400,47 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             h.words[li] = lineWords(l, m?.figs, m?.spans);
           }
           h.pending = [];
-          if(h.words.some(ws=>ws.some(w=>w.text.includes('⟦'))))h.words=deduplicateOcrWords(h.words);
         });
         const bodyPt = ppBodyPt(held);
         const weight = ppWeight(held, bodyPt);
         const boldThr = ppBoldThreshold(held, weight, bodyPt);
-        const laid: Array<{ page: number; items: Item[] }> = [];
+        const laid: Array<{ page: number; items: Item[]; cells?: LayoutCell[] }> = [];
         held.forEach((h) => {
           const words = ppItems(h, weight, bodyPt, boldThr);
-          // (σελίδα με κείμενο όπου ο αναγνώστης δεν βρήκε τίποτα: μένει το κείμενο του PDF)
+          // (text page where the reader found nothing: keep the PDF text)
           if (!words.length && h.job.scanned === 'auto') return;
           const { diagrams: fontBoards, rest } = findDiagrams(words);
           const text = h.boards.items.length ? annotateDiagrams(h.boards.items, rest) : rest;
-          laid.push({ page: h.job.page, items: [...text, ...fontBoards, ...h.boards.items] });
+          laid.push({ page: h.job.page, items: [...text, ...fontBoards, ...h.boards.items], ...(h.cells?.length ? { cells: layoutCellsOnPage(h) } : {}) });
           if (words.length) {
             ocrPages++;
             ocrPageSet.add(h.job.page);
           }
         });
-        // το κενό των στηλών του βιβλίου (χωριστά στις μονές και στις ζυγές σελίδες: το σκανάρισμα τις μετατοπίζει
-        // διαφορετικά· και στο depth=1 για 4-στηλα δισέλιδα spreads, χωριστά στο αριστερό και στο δεξί μισό): σε σελίδα
-        // όπου δεν βρίσκεται μόνο του (λίγες γραμμές σε στήλες κάτω από κείμενο σε όλο το πλάτος) δοκιμάζεται αυτό
+        // the book's column gap (separately for odd and even pages: scanning shifts them
+        // differently; and at depth=1 for 4-column two-page spreads, separately on the left and right halves): on a page
+        // where it is not detected on its own (a few column lines under full-width text), fall back to this
         const hints = bookColumnHints(laid);
-        for (const p of laid) byPage.set(p.page, pageLines(p.items, p.page, 0, hints[p.page % 2] ?? undefined));
+        for (const p of laid) {
+          const g = geo.get(p.page);
+          byPage.set(p.page, pageLines(p.items, p.page, 0, hints[p.page % 2] ?? undefined, p.cells, g ? { pw: g.pw, ph: g.ph } : undefined));
+        }
         ocrJobs.length = 0;
       }
     }
-    // (χωρίς τον αναγνώστη εικόνας, οι σελίδες με κείμενο κρατούν το κείμενό τους)
+    // (without the image reader, text pages keep their text)
     for (let i = ocrJobs.length - 1; i >= 0; i--) if (ocrJobs[i].scanned === 'auto') ocrJobs.splice(i, 1);
-    // (εκτός Windows δεν υπάρχει OCR χωρίς τον αναγνώστη εικόνας: οι σελίδες αυτές μένουν χωρίς κείμενο και το
-    // `import.ts` λέει τι λείπει)
+    // (when neither native OCR nor the image reader is available, these pages stay textless and
+    // `import.ts` reports what is missing)
     if (ocrJobs.length && ocrRuntimeAvailable()) {
-      // παράλληλα OCR (ως 3 διεργασίες, ανάλογα με τους πυρήνες): κάθε διεργασία του OCR των Windows δουλεύει σε έναν πυρήνα
+      // parallel OCR (up to 3 processes, depending on cores): each process runs on one core
       const workers = Math.max(1, Math.min(3, Math.floor(os.cpus().length / 2), Math.ceil(ocrJobs.length / 4)));
-      // (με το PDF μόνο όταν τα Windows πρέπει να ζωγραφίσουν σελίδες: ένα PDF που δεν ανοίγουν δεν σταματά τις σκαναρισμένες)
-      const nativePdf = process.platform === 'darwin';
-      const withPdf = nativePdf || ocrJobs.some((j) => !j.scanned);
-      const pool = Array.from({ length: workers }, () => new SystemOcr(withPdf ? path.resolve(file) : null, nativePdf ? 'de-DE,en-US' : 'en-US'));
-      // το μοντέλο ανάγνωσης (αν υπάρχει): διαβάζει κάθε σκαναρισμένη σελίδα παράλληλα με το OCR των Windows
+      // (with the PDF only when pages must be rendered: an unopenable PDF does not block scanned pages)
+      const withPdf = ocrJobs.some((j) => !j.scanned);
+      const pool = Array.from({ length: workers }, () => new SystemOcr(withPdf ? path.resolve(file) : null));
+      const padded = process.platform === 'darwin';
+      const nativeLayouts: Array<{ page: number; items: Item[] }> = [];
+      // the reading model (if present): reads each scanned page in parallel with Windows OCR
       const vpack = opts.vlm === undefined ? findVlm() : opts.vlm;
       const vlm = vpack && ocrJobs.some((j) => j.scanned) ? new VlmOcr(vpack, path.join(vpack.dir, 'cache')) : null;
       const abort = () => {
@@ -1320,7 +1448,7 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         vlm?.close();
       };
       signal?.addEventListener('abort', abort);
-      // (μέσα στο knightbase-book: αν ο server κλείσει στη μέση, τον καθαρίζει η επόμενη εκκίνηση, `removeStale`)
+      // (inside knightbase-book: if the server shuts down mid-run, the next startup cleans it up via `removeStale`)
       const root = path.join(os.tmpdir(), 'knightbase-book');
       fs.mkdirSync(root, { recursive: true });
       const tmp = fs.mkdtempSync(path.join(root, 'ocr-'));
@@ -1333,8 +1461,9 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             const job = ocrJobs[next++];
             if (signal?.aborted) throw new Error('aborted');
             const bmp = path.join(tmp, `p${job.page}.bmp`);
-            let frame = job.scanned && !nativePdf ? await scanFrame(job.page) : null;
-            // (σκαναρισμένη σελίδα με εικόνα που δεν διαβάστηκε, χωρίς το PDF στα Windows: μένει έξω)
+            let frame = job.scanned ? await scanFrame(job.page) : null;
+            if (frame && job.text && imageHoldsText(frame, job.text) === false) frame = null;
+            // (scanned page with an unreadable image and no PDF on Windows: skipped)
             if (!frame && !withPdf) {
               onOcr?.(++done, ocrJobs.length);
               continue;
@@ -1343,22 +1472,22 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
             let vtext: Promise<string> | null = null;
             let alt: { res: OcrPage; frame: Frame } | null = null;
             if (frame) {
-              // σκαναρισμένη σελίδα: η εικόνα του PDF, μεγεθυμένη όταν τα γράμματα είναι πολύ μικρά για το OCR
+              // scanned page: the PDF image, upscaled when letters are too small for OCR
               const native = frame.img;
               let img = native;
               const target = (frame.w > frame.h ? 3000 : 1800) / Math.max(img.w, 1);
               if (target > 1.25) img = resize(img, Math.round(img.w * Math.min(3, target)), Math.round(img.h * Math.min(3, target)));
               frame = { ...frame, img };
-              // (στο μοντέλο ως ~1,2 MP: τόσο κρατά το PaddleOCR-VL, και η μεταφορά είναι μικρότερη)
+              // (to the model up to ~1.2 MP: that is what PaddleOCR-VL keeps, and transfer size is smaller)
               const f = Math.sqrt(1.2e6 / (native.w * native.h));
               vtext = vlm ? vlm.read(f < 1 ? resize(native, Math.round(native.w * f), Math.round(native.h * f)) : native, signal) : null;
               fs.writeFileSync(bmp, writeBmp(img));
               res = await ocr.ocr(job.page, bmp);
-              // το OCR των Windows παραλείπει λέξεις (κινήσεις με σύμβολο, ακόμη και «f4», «0-0-0»), άλλες σε κάθε ανάλυση:
-              // όπου λείπουν κινήσεις («5 6», «8 9»), δεύτερο πέρασμα σε άλλη ανάλυση και ένωση των λέξεων
+              // Windows OCR misses words (moves with piece symbols, even "f4", "0-0-0"), varying by resolution:
+              // where moves are missing ("5 6", "8 9"), run a second pass at another resolution and merge words
               if (!res.error && missingMoves(res)) {
                 const img2 = img === native ? resize(native, Math.round(native.w * 1.5), Math.round(native.h * 1.5)) : native;
-                // (άλλο αρχείο: το PowerShell μπορεί να κρατά ακόμη ανοιχτό το πρώτο)
+                // (separate file: PowerShell may still hold a handle on the first one)
                 const bmp2 = path.join(tmp, `p${job.page}b.bmp`);
                 fs.writeFileSync(bmp2, writeBmp(img2));
                 const res2 = await ocr.ocr(job.page, bmp2);
@@ -1366,49 +1495,26 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
                 if (!res2.error) alt = { res: res2, frame: { ...frame, img: img2 } };
               }
             } else {
-              // κείμενο-«σκουπίδια»: η σελίδα όπως τη ζωγραφίζουν τα Windows
-              const width = Math.min(3400, Math.max(nativePdf ? 2400 : 1700, Math.round((job.pw / Math.max(1, Math.min(job.pw, job.ph))) * 1700)));
+              // garbled text: the page as rendered by Windows
+              const width = Math.min(3400, Math.max(1700, Math.round((job.pw / Math.max(1, Math.min(job.pw, job.ph))) * 1700)));
               res = await ocr.render(job.page, width, bmp, true);
               frame = { img: fs.existsSync(bmp) ? readBmp(fs.readFileSync(bmp)) : { w: 1, h: 1, px: new Uint8Array(1) }, x0: 0, y0: 0, w: job.pw, h: job.ph };
             }
-            // Some otherwise readable scan PDFs produce a blank PDFKit page.
-            // Retry the decoded PDF image before treating that page as empty.
-            if (nativePdf && (res.error || !frame.img.px.some(v=>v<240))) {
-              const source = await scanFrame(job.page);
-              if (source) {
-                const k=Math.min(3,2400/Math.max(1,Math.min(source.img.w,source.img.h)));
-                frame={...source,img:k>1?resize(source.img,Math.round(source.img.w*k),Math.round(source.img.h*k)):source.img};
-                fs.writeFileSync(bmp,writeBmp(frame.img));
-                res=await ocr.ocr(job.page,bmp);
-              }
-              if (!res.error && !res.lines.length) warnings.push({page:job.page,text:'Η σελίδα δεν διαβάστηκε από το OCR / OCR did not read this page; review the source.'});
-            }
-            if(nativePdf&&!res.error)await repairUnreadableFigureWords(res,frame.img,ocr,bmp,glyphNet);
-            if(!res.error)await recoverOcrFigurines(res,frame.img,glyphNet);
             fs.rmSync(bmp, { force: true });
-            if (res.error) warnings.push({ page: job.page, text: res.error });
             const { items: boards, areas } = res.error ? { items: [], areas: [] } : job.boards?.items.length ? job.boards : imageBoards(frame, job.ph, cells, job.pw, 1400, false, crops);
-            // A scan's embedded image can omit a board which is visible in the
-            // rendered page. Complete that detection without duplicating its boxes.
-            if (!res.error && nativePdf && job.boards?.items.length) {
-              const extra = imageBoards(frame, job.ph, cells, job.pw, 1400, false, crops, areas);
-              boards.push(...extra.items);
-              areas.push(...extra.areas);
-            }
-            const inBoard = (x: number, y: number) => areas.some(([x0,y0,x1,y1])=>x>=x0&&x<=x1&&y>=y0&&y<=y1);
-            let words = res.error ? [] : ocrItems(res, frame, job.ph, inBoard);
-            if (alt) words = mergeWords(words, ocrItems(alt.res, alt.frame, job.ph, inBoard));
-            // λέξεις που έλειψαν και από τα δύο: τα κενά με μελάνι ξαναδιαβάζονται μόνα τους
+            const inBoard = (x: number, y: number) => areas.some(([x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+            let words = res.error ? [] : ocrItems(res, frame, job.ph, inBoard, padded);
+            if (alt) words = mergeWords(words, ocrItems(alt.res, alt.frame, job.ph, inBoard, padded));
+            // words missed by both: gaps containing ink are re-read individually
             if (!res.error && frame.img.w > 1) {
               const extra = await gapWords(ocr, job.page, frame.img, res.lines, path.join(tmp, `p${job.page}g`));
-              if (extra.length) words = mergeWords(words, ocrItems({ ...res, lines: extra.map((w) => [w]) }, frame, job.ph, inBoard));
+              if (extra.length) words = mergeWords(words, ocrItems({ ...res, lines: extra.map((w) => [w]) }, frame, job.ph, inBoard, padded));
             }
             if (vtext) words = retext(words, await vtext);
-            words = words.filter((w)=>!isBoardCoordinate(w,boards));
             const { diagrams: fontBoards, rest } = findDiagrams(words);
             const text = boards.length ? annotateDiagrams(boards, rest) : rest;
             const layout = [...text, ...fontBoards, ...boards];
-            nativeLayouts.push({page: job.page, items: layout});
+            if (padded) nativeLayouts.push({ page: job.page, items: layout });
             byPage.set(job.page, pageLines(layout, job.page));
             if (words.length) {
               ocrPages++;
@@ -1424,61 +1530,36 @@ export async function readPdfLines(file: string, opts: ReadOptions = {}): Promis
         vlm?.close();
         fs.rmSync(tmp, { recursive: true, force: true });
       }
-    }
-    // Reuse independently detected book gutters on sparse/illustrated OCR pages.
-    if (nativeLayouts.length >= 3) {
-      const hints = bookColumnHints(nativeLayouts);
-      for (const p of nativeLayouts) byPage.set(p.page, pageLines(p.items, p.page, 0, hints[p.page % 2] ?? undefined));
-    }
-    const lines = [...byPage.keys()].sort((a, b) => a - b).flatMap((p) => byPage.get(p)!);
-    if (opts.captionOcr && ocrRuntimeAvailable()) {
-      const exercisePages = new Set(lines.filter((l)=>!l.diagram && /\b(?:answer|exercise|puzzle|aufgabe)\s*[:\d]/i.test(l.segs.map(s=>s.text).join(' '))).map(l=>l.page));
-      const pending = lines.filter((l) => l.diagram?.id !== undefined && !l.diagram.label && exercisePages.has(l.page) && !ocrPageSet.has(l.page));
-      if (pending.length) {
-        const captions = new SystemOcr(path.resolve(file),process.platform==='darwin'?'de-DE,en-US':'en-US',{timeoutMs:15_000,startupTimeoutMs:10_000});
-        const abortCaptions=()=>captions.kill();signal?.addEventListener('abort',abortCaptions);
-        try {
-          await captions.ready;
-          for (const pageNo of new Set(pending.map((l)=>l.page))) {
-            if(signal?.aborted)throw new Error('aborted');
-            const page=await doc.getPage(pageNo);const vp=page.getViewport({scale:1});
-            const words=await captions.render(pageNo,2200,null,true);
-            page.cleanup();
-            if(words.error){warnings.push({page:pageNo,text:words.error});continue;}
-            const fr={img:{w:words.w,h:words.h,px:new Uint8Array(0)},x0:0,y0:0,w:vp.width,h:vp.height};
-            const items=ocrItems(words,fr,vp.height,()=>false);
-            for(const l of pending.filter((l)=>l.page===pageNo)) {
-              const d=l.diagram!;const candidate={...d};
-              annotateDiagrams([{str:'\u0001',x:d.x??l.x,y:d.y??l.y,w:l.size*8,size:l.size,font:'#diagram',diagram:candidate}],items);
-              if(candidate.label&&candidate.labelExplicit)d.displayLabel=candidate.label;
-              if(candidate.turn)d.turn??=candidate.turn;
-            }
-          }
-        } finally {signal?.removeEventListener('abort',abortCaptions);captions.close();}
+      // on macOS Vision OCR: reuse the book's column gap on sparse/illustrated pages as well
+      if (nativeLayouts.length >= 3) {
+        const hints = bookColumnHints(nativeLayouts);
+        for (const p of nativeLayouts) {
+          const g = geo.get(p.page);
+          byPage.set(p.page, pageLines(p.items, p.page, 0, hints[p.page % 2] ?? undefined, undefined, g ? { pw: g.pw, ph: g.ph } : undefined));
+        }
       }
     }
-    const boards = await finishBoards(lines, cells, net, crops, signal, ocrPageSet, warnings);
-    const title=(meta?.Title??'').replace(/[\u0000-\u001f]/g,'').trim();
-    const author=(meta?.Author??'').replace(/[\u0000-\u001f]/g,'').trim();
-    return { title:/^\d+\.(?:jpe?g|png)$/i.test(title)?'':title,author,pages:doc.numPages,lines,ocrPages,boards,warnings };
+    const lines = [...byPage.keys()].sort((a, b) => a - b).flatMap((p) => byPage.get(p)!);
+    const boards = await finishBoards(lines, cells, net, crops, signal, ocrPageSet);
+    const boardPngs = opts.keepBoardPngs ? encodeBoardPngs(crops) : undefined;
+    return { title: meta?.Title?.trim() ?? '', author: meta?.Author?.trim() ?? '', pages: doc.numPages, lines, ocrPages, boards, ...(boardPngs ? { boardPngs } : {}) };
   } finally {
-    await glyphNet.close();
     await task.destroy();
   }
 }
 
 /**
- * Σελίδα σε δύο στήλες (σκαναρισμένες διπλές σελίδες ή διάταξη δύο στηλών): το κενό ανάμεσά τους, στο μεσαίο τμήμα
- * της σελίδας, όπου δεν περνά σχεδόν καμία γραμμή (μόνο τίτλοι σε όλο το πλάτος). Χωρίς αυτό οι γραμμές των δύο
- * στηλών ενώνονταν.
+ * Two-column page (scanned two-page spreads or two-column layout): the gap between them in the middle band
+ * of the page where almost no lines cross (only full-width headings). Without this, lines from both
+ * columns were merged.
  */
-export function gutterOf(items: Item[], sparse=false): { left: number; right: number; loose?: boolean; band?: boolean } | null {
+function gutterOf(items: Item[]): { left: number; right: number; loose?: boolean; band?: boolean } | null {
   const text = items.filter((it) => it.str.trim() && it.w > 0);
   if (text.length < 20) return null;
   const minX = Math.min(...text.map((it) => it.x));
   const width = Math.max(...text.map((it) => it.x + it.w)) - minX;
   if (width < 200) return null;
-  // οι γραμμές της σελίδας (κομμάτια στο ίδιο ύψος· δύο στήλες μοιράζονται τις γραμμές τους όταν είναι στο ίδιο ύψος)
+  // page lines (fragments at the same y-level; two columns share their lines when at the same height)
   const byY = [...text].sort((a, b) => b.y - a.y || a.x - b.x);
   const rowOf: number[] = [];
   let rows = 0;
@@ -1490,9 +1571,9 @@ export function gutterOf(items: Item[], sparse=false): { left: number; right: nu
     }
     rowOf.push(rows - 1);
   }
-  // πόσες γραμμές περνούν από κάθε x: γραμμές, όχι κομμάτια, γιατί μια γραμμή σε πολλά κομμάτια (σύμβολα κομματιών
-  // και κινήσεις χωριστά, λέξεις του OCR) μετρούσε πολλές φορές και το όριο ξέφευγε (το «κενό» απλωνόταν σε όλη τη
-  // σελίδα των λέξεων του OCR, ή έβρισκε «στήλες» σε σελίδες μίας στήλης με λίγες γραμμές)
+  // how many lines cross each x: lines, not fragments, because a line split into many fragments (piece symbols
+  // and moves separately, OCR words) was counted multiple times and blew past the threshold (the "gap" spanned the whole
+  // OCR word page, or found "columns" on single-column pages with few lines)
   const bins = new Uint16Array(Math.ceil(width) + 1);
   const last = new Int32Array(bins.length).fill(-1);
   byY.forEach((it, i) => {
@@ -1502,10 +1583,10 @@ export function gutterOf(items: Item[], sparse=false): { left: number; right: nu
       bins[x]++;
     }
   });
-  // τίτλοι που περνούν το κενό (π.χ. η αρχή μιας παρτίδας): ως 8% των γραμμών· αν δεν βρεθεί έτσι, ως 15% (γραμμές
-  // της αριστερής στήλης που μπαίνουν λίγο σε στενό κενό)
-  // (και ως 30%: σελίδα με ζώνες, όπου ανάμεσα στις ζώνες δύο στηλών υπάρχει κείμενο σε όλο το πλάτος· μόνο με τις
-  // αυστηρές ενδείξεις στο τέλος)
+  // headings spanning the gutter (e.g. start of a game): up to 8% of lines; if not found, up to 15% (lines
+  // from the left column extending slightly into a narrow gutter)
+  // (and up to 30%: banded page with full-width text between two-column bands; only with the
+  // strict checks at the end)
   let best: [number, number] | null = null;
   let loose = false;
   for (const share of [0.08, 0.15, 0.3]) {
@@ -1517,7 +1598,7 @@ export function gutterOf(items: Item[], sparse=false): { left: number; right: nu
       if (!best || e - x > best[1] - best[0]) best = [x, e];
       x = e;
     }
-    // (με το χαλαρότερο όριο μόνο κενό στη μέση της σελίδας: αλλιώς έβρισκε «στήλες» σε σελίδα με ένα διάγραμμα στο πλάι)
+    // (with the looser threshold, require the gap near mid-page: otherwise it detected "columns" on a page with a side diagram)
     if (best && best[1] - best[0] >= 6 && (share === 0.08 || Math.abs((best[0] + best[1]) / 2 - width / 2) <= width * 0.1)) {
       loose = share === 0.3;
       break;
@@ -1529,57 +1610,95 @@ export function gutterOf(items: Item[], sparse=false): { left: number; right: nu
   const right = minX + best[1];
   const l = text.filter((it) => it.x + it.w <= right).length;
   const r = text.filter((it) => it.x >= right - 1).length;
-  if (l < text.length * (sparse ? .12 : .25) || r < text.length * (sparse ? .12 : .25)) return null;
-  // λίγες γραμμές περνούν όλο το κενό (σε πραγματικές στήλες μόνο οι τίτλοι)
+  if (l < text.length * 0.25 || r < text.length * 0.25) return null;
+  // few lines cross the entire gutter (in real columns, only headings do)
   const crossing = new Set(byY.flatMap((it, i) => (it.x < right - 1 && it.x + it.w > left + 1 ? [rowOf[i]] : []))).size;
   if (crossing * 2 > rows) return null;
-  // το κενό είναι πιο φαρδύ από ένα κενό λέξης: σε μία στήλη με κοντές γραμμές (λύσεις ασκήσεων, ένα διάγραμμα στη
-  // μέση) το «κενό» μπορεί να είναι απλώς το διάστημα ανάμεσα σε δύο λέξεις των λίγων μεγάλων γραμμών
+  // the gutter is wider than a word space: in a single column with short lines (exercise solutions, a centered
+  // diagram) the "gutter" might just be the space between two words on the few long lines
   const size = [...text.map((it) => it.size)].sort((a, b) => a - b)[text.length >> 1];
-  if(sparse&&crossing===0&&right-left>=size*3&&rows>=16)return {left,right,loose:false};
   const narrow = right - left < 0.75 * size;
   if (right - left < 0.5 * size) return null;
-  // η δεξιά στήλη έχει δικό της περιθώριο: οι γραμμές της ξεκινούν στο ίδιο x, στη δεξιά άκρη του κενού. Σε μία στήλη
-  // με πολλές κοντές γραμμές κινήσεων και ένα διάγραμμα στη μέση το «κενό» βρισκόταν, αλλά τα «δεξιά» κομμάτια ήταν
-  // οι συνέχειες των μεγάλων γραμμών, που ξεκινούν όπου έτυχε
+  // the right column has its own margin: its lines start at the same x, on the right edge of the gutter. In a single column
+  // with many short move lines and a centered diagram, a "gutter" was detected, but the "right" fragments were
+  // continuations of long lines, starting at arbitrary x positions
   const starts = new Map<number, number>();
   const rowStart = new Map<number, number>();
   byY.forEach((it, i) => {
     if (it.x >= left - 1) rowStart.set(rowOf[i], Math.min(rowStart.get(rowOf[i]) ?? Infinity, it.x));
   });
   for (const x of rowStart.values()) starts.set(Math.round(x / 4), (starts.get(Math.round(x / 4)) ?? 0) + 1);
-  // (±1 κελί των 4 μονάδων γύρω από το πιο συχνό)
+  // (±1 bin of 4 units around the mode)
   let mode = 0;
   let aligned = 0;
   for (const k of starts.keys()) {
     const n = (starts.get(k - 1) ?? 0) + (starts.get(k) ?? 0) + (starts.get(k + 1) ?? 0);
     if (n > aligned) [mode, aligned] = [k, n];
   }
-  // (και οι γραμμές με εσοχή, π.χ. οι κινήσεις: ως 48 μονάδες μέσα από το περιθώριο)
+  // (including indented lines, e.g. moves: up to 48 units inside the margin)
   const near = [...rowStart.values()].filter((x) => x >= right - 4 && x <= right + 48).length;
-  // στενό κενό (0,5–0,75 του μεγέθους των γραμμάτων): μόνο όταν οι περισσότερες γραμμές της δεξιάς πλευράς ξεκινούν
-  // στο ίδιο x (πραγματική στήλη, όχι κενό λέξης)
+  // narrow gutter (0.5-0.75x font size): only when most lines on the right side start
+  // at the same x (a real column, not a word space)
   if ((narrow || loose) && !(rowStart.size >= 12 && aligned * 2 >= rowStart.size)) return null;
-  // σε σκαναρισμένες σελίδες, όταν η πλειονότητα των γραμμών της δεξιάς στήλης έχει εσοχή (π.χ. κινήσεις/παράγραφοι
-  // 10–32 μονάδες μέσα από το περιθώριο, με ≥80% των γραμμών κοντά στο κενό), το mode πέφτει στην εσοχή αντί στο right
+  // on scanned pages, when most lines in the right column are indented (e.g. moves/paragraphs
+  // 10-32 units inside the margin, with >=80% of lines near the gutter), the mode lands on the indent instead of right
   const ocr = text.every((it) => it.font.startsWith('ocr'));
   const indented = ocr && rowStart.size >= 10 && near * 5 >= rowStart.size * 4 && mode * 4 >= right - 10 && mode * 4 <= right + 32;
-  return (Math.abs(mode * 4 - right) <= 10 && near * 5 >= rowStart.size * 2) || indented ? { left, right, loose } : null;
+  if (!((Math.abs(mode * 4 - right) <= 10 && near * 5 >= rowStart.size * 2) || indented)) return null;
+  const grouped = new Map<number, Item[]>();
+  byY.forEach((it, i) => grouped.set(rowOf[i], [...(grouped.get(rowOf[i]) ?? []), it]));
+  if (isMoveTableGutter(grouped.values(), left, right)) return null;
+  return { left, right, loose };
 }
 
 /**
- * Σελίδα από εικόνα με ζώνες (δύο στήλες, μετά τίτλος και εισαγωγή σε όλο το πλάτος, μετά πάλι δύο στήλες): πάνω από
- * το 30% των γραμμών περνά το κέντρο και το κενό δεν βρίσκεται από την κάλυψη. Οι γραμμές των στηλών όμως έχουν όλες ένα
- * κενό πάνω από κενό λέξης (≥ 0,7 του μεγέθους) στο ίδιο σημείο: το κοινό του διάστημα, αν είναι τουλάχιστον σε 6
- * γραμμές, είναι το κενό (`loose`, ώστε οι γραμμές σε όλο το πλάτος να μένουν ενωμένες, `pageLines`). Χωρίς αυτό οι
- * γραμμές των δύο στηλών ενώνονταν.
+ * Two-column move table ("1 d4   e6", "2 ♘f3   f5" in classic two-column chess books or Lichess/Chess.com snips):
+ * left of the gap is move number + White move (1-3 short tokens) and right is a single Black move (1-2 short
+ * tokens without a number). Not two book columns; if split, all White moves would be read before Black moves.
+ * The number may be stuck to the move ("3.b1-c3", as PP-OCR reads it in tables in long algebraic).
+ */
+function isMoveTableGutter(rows: Iterable<Item[]>, left: number, right: number): boolean {
+  let spanned = 0;
+  let tableRows = 0;
+  for (const row of rows) {
+    if (row.some((it) => it.x < left - 1 && it.x + it.w > right + 1)) continue;
+    const lItems = row.filter((it) => it.x + it.w <= right + 1).sort((a, b) => a.x - b.x);
+    const rItems = row.filter((it) => it.x >= left - 1).sort((a, b) => a.x - b.x);
+    if (!lItems.length || !rItems.length) continue;
+    spanned++;
+    const lText = lItems.map((it) => it.str.trim()).join(' ').trim();
+    const rText = rItems.map((it) => it.str.trim()).join(' ').trim();
+    const lToks = lText.split(/\s+/).filter(Boolean);
+    const rToks = rText.split(/\s+/).filter(Boolean);
+    if (
+      lToks.length >= 1 &&
+      lToks.length <= 3 &&
+      rToks.length >= 1 &&
+      rToks.length <= 2 &&
+      // (also the number stuck to the move, as PP-OCR reads it: "3.b1-c3")
+      /^\d{1,3}(?:\.?$|\.(?=\S))/.test(lToks[0]) &&
+      !/^\d{1,3}\.?$/.test(rToks[0]) &&
+      lText.length <= 16 &&
+      rText.length <= 12
+    ) {
+      tableRows++;
+    }
+  }
+  return spanned >= 4 && tableRows * 2 >= spanned;
+}
+
+/**
+ * Image-based banded page (two columns, then full-width heading and intro, then two columns again): over
+ * 30% of lines cross the center so coverage misses the gutter. However, column lines all share a gap wider than a
+ * word space (≥ 0.7x font size) at the same x: their common overlap, if present in at least 6 lines, is the gutter
+ * (`loose`, so full-width lines stay joined as `pageLines`). Without this, lines from both columns would merge.
  */
 function bandGutter(text: Item[], byY: Item[], rowOf: number[], minX: number, width: number): { left: number; right: number; loose: boolean; band: boolean } | null {
   if (!text.every((it) => it.font.startsWith('ocr'))) return null;
   const size = [...text.map((it) => it.size)].sort((a, b) => a - b)[text.length >> 1];
   const rows = new Map<number, Item[]>();
   byY.forEach((it, i) => rows.set(rowOf[i], [...(rows.get(rowOf[i]) ?? []), it]));
-  const gaps: Array<[number, number]> = [];
+  const gaps: Array<{ a: number; b: number; row: Item[] }> = [];
   for (const row of rows.values()) {
     const r = [...row].sort((a, b) => a.x - b.x);
     let best: [number, number] | null = null;
@@ -1589,30 +1708,32 @@ function bandGutter(text: Item[], byY: Item[], rowOf: number[], minX: number, wi
       const c = (a + b) / 2 - minX;
       if (b - a >= 0.7 * size && c >= width * 0.3 && c <= width * 0.7 && (!best || b - a > best[1] - best[0])) best = [a, b];
     }
-    if (best) gaps.push(best);
+    if (best) gaps.push({ a: best[0], b: best[1], row });
   }
   if (gaps.length < 6) return null;
-  // το σημείο που περιέχεται στα περισσότερα κενά, και το κοινό διάστημα αυτών
+  // the x coordinate contained in the most gaps, and their common overlap interval
   let at = 0;
   let most = 0;
-  for (const [a, b] of gaps) {
+  for (const { a, b } of gaps) {
     const x = (a + b) / 2;
-    const n = gaps.filter(([p, q]) => p <= x && x <= q).length;
+    const n = gaps.filter((g) => g.a <= x && x <= g.b).length;
     if (n > most) [at, most] = [x, n];
   }
   if (most < 6 || most < rows.size * 0.2) return null;
-  const share = gaps.filter(([p, q]) => p <= at && at <= q);
-  const left = Math.max(...share.map(([p]) => p));
-  const right = Math.min(...share.map(([, q]) => q));
+  const share = gaps.filter((g) => g.a <= at && at <= g.b);
+  const left = Math.max(...share.map((g) => g.a));
+  const right = Math.min(...share.map((g) => g.b));
   if (right - left < 0.5 * size) return null;
+  if (isMoveTableGutter(share.map((g) => g.row), left, right)) return null;
   const l = text.filter((it) => it.x + it.w <= right).length;
   const r = text.filter((it) => it.x >= right - 1).length;
   return l >= text.length * 0.25 && r >= text.length * 0.25 ? { left, right, loose: true, band: true } : null;
 }
 
 /**
- * Το κενό των στηλών του βιβλίου (`hint`) σε σελίδα όπου δεν βρέθηκε: ισχύει όταν τουλάχιστον τρεις γραμμές της έχουν
- * κείμενο και στις δύο πλευρές του χωρίς τίποτα μέσα του (οι υπόλοιπες είναι κείμενο σε όλο το πλάτος).
+ * Applies the book's column gutter (`hint`) to a page where none was found: valid when at least three lines have
+ * text on both sides of it with nothing inside it (the rest are full-width text), or nothing in its trailing
+ * font-size margin when their right-hand text starts at the right column's margin.
  */
 function hintedGutter(items: Item[], hint: { left: number; right: number }): { left: number; right: number; loose: boolean } | null {
   const text = items.filter((it) => !it.diagram && it.str.trim() && it.w > 0);
@@ -1625,20 +1746,25 @@ function hintedGutter(items: Item[], hint: { left: number; right: number }): { l
     if (row) row.push(it);
     else rows.push([it]);
   }
+  // (the right column starts at the same x on every page, while the left is ragged-right and its long
+  // lines enter the book gutter, "...The rook can go to c4 to" up to 287 with gutter 264-310: on a page where the
+  // right column is mostly diagrams, fewer than three clean lines remained and column lines at the same
+  // y merged. Exclude table cells on a single-column page, "22 points and above | Excellent" with gutter 222-257 and
+  // Excellent at 280: there, the right-hand text does not start at the right column)
+  const size = text.map((it) => it.size).sort((a, b) => a - b)[text.length >> 1] ?? 0;
+  const near = Math.max(left, right - size);
+  const apart = (row: Item[], l: number) => !row.some((it) => it.x < right && it.x + it.w > l) && row.some((it) => it.x + it.w <= l) && row.some((it) => it.x >= right);
+  const atColumn = (row: Item[]) => Math.min(...row.filter((it) => it.x >= right).map((it) => it.x)) <= hint.right + size;
   let split = 0;
-  for (const row of rows) {
-    if (row.some((it) => it.x < right && it.x + it.w > left)) continue;
-    if (row.some((it) => it.x + it.w <= left) && row.some((it) => it.x >= right)) split++;
-  }
-  if (split < 3 && text.every((it) => it.systemOcr === true)) {
-    // Native word padding may cover the hint. Require repeated right-column
-    // margins and text well inside both halves instead of an empty pixel band.
+  for (const row of rows) if (apart(row, left) || (apart(row, near) && atColumn(row))) split++;
+  if (split < 3 && text.length > 0 && text.every((it) => it.systemOcr === true)) {
+    // with Apple Vision's padded bounding boxes, the gutter may be overlapped: require a repeating right margin
     const mid = (hint.left + hint.right) / 2;
     split = rows.filter((row) => {
-      const r = row.filter((it) => it.x + it.w/2 >= mid);
-      if (!r.length || !row.some((it) => it.x+it.w < mid)) return false;
-      const first = r.reduce((a,b) => a.x < b.x ? a:b);
-      return first.x >= mid-first.size*.4 && first.x <= mid+first.size*1.5;
+      const r = row.filter((it) => it.x + it.w / 2 >= mid);
+      if (!r.length || !row.some((it) => it.x + it.w < mid)) return false;
+      const first = r.reduce((a, b) => (a.x < b.x ? a : b));
+      return first.x >= mid - first.size * 0.4 && first.x <= mid + first.size * 1.5;
     }).length;
     if (split < 5) return null;
   }
@@ -1648,9 +1774,9 @@ function hintedGutter(items: Item[], hint: { left: number; right: number }): { l
 export type GutterHint = { left: number; right: number; sub?: [GutterHint | null, GutterHint | null] };
 
 /**
- * Υπολογίζει το συνηθισμένο κενό των στηλών του βιβλίου ανά ισοτιμία σελίδας (`depth=0`), και — μόνο όταν πρόκειται
- * για 4-στηλα δισέλιδα spreads όπου το αριστερό ή το δεξί μισό έχει δικό του κενό στηλών σε ικανό ποσοστό spreads —
- * ξεχωριστές υποδείξεις `depth=1` πάνω στις ωμές συντεταγμένες `x` κάθε μισού (πριν τη μετατόπιση της δεξιάς σελίδας).
+ * Computes the book's typical column gutter per page parity (`depth=0`), and, only for 4-column two-page spreads
+ * where the left or right half has its own column gutter in enough spreads, separate `depth=1` hints on the
+ * raw `x` coordinates of each half (before shifting the right page).
  */
 export function bookColumnHints(laid: Array<{ page: number; items: Item[] }>): [GutterHint | null, GutterHint | null] {
   const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
@@ -1690,129 +1816,240 @@ export function bookColumnHints(laid: Array<{ page: number; items: Item[] }>): [
 }
 
 /**
- * Τα κομμάτια μιας σελίδας σε γραμμές (από πάνω προς τα κάτω, από αριστερά προς τα δεξιά). Σε στήλες: οι
- * τίτλοι σε όλο το πλάτος χωρίζουν τη σελίδα σε ζώνες και σε κάθε ζώνη πρώτα η αριστερή στήλη, μετά η δεξιά (με
- * το x της μετατοπισμένο στο περιθώριο της αριστερής, ώστε οι εσοχές να μετρούν το ίδιο).
+ * Groups page items into lines (top to bottom, left to right). In multi-column layouts: full-width headings
+ * split the page into bands, and within each band the left column comes first, then the right (with its x
+ * shifted to the left column's margin so indents measure identically).
  */
-/** Narrow native-OCR gutters can be closed by padded word boxes. Require an
- * independent right margin recurring across many paired lines. */
-function narrowOcrGutter(items: Item[]): {left: number; right: number; loose?: boolean} | null {
+/** Narrow column gutter in Apple Vision OCR (with word padding): requires a repeating right margin. */
+function narrowOcrGutter(items: Item[]): { left: number; right: number; loose?: boolean } | null {
   const text = items.filter((it) => !it.diagram && it.str.trim());
   if (text.length < 80 || !text.every((it) => it.systemOcr === true)) return null;
-  const sizes = text.map((it) => it.size).sort((a,b) => a-b);
+  const sizes = text.map((it) => it.size).sort((a, b) => a - b);
   const size = sizes[sizes.length >> 1];
-  const lo = Math.min(...text.map((it) => it.x)), hi = Math.max(...text.map((it) => it.x+it.w));
-  if (hi-lo < size*24) return null;
+  const lo = Math.min(...text.map((it) => it.x));
+  const hi = Math.max(...text.map((it) => it.x + it.w));
+  if (hi - lo < size * 24) return null;
   const rows: Item[][] = [];
-  for (const it of [...text].sort((a,b) => b.y-a.y)) {
-    const row = rows.find((r) => Math.abs(r[0].y-it.y) < size*.4);
-    if(row) row.push(it); else rows.push([it]);
+  for (const it of [...text].sort((a, b) => b.y - a.y)) {
+    const row = rows.find((r) => Math.abs(r[0].y - it.y) < size * 0.4);
+    if (row) row.push(it);
+    else rows.push([it]);
   }
-  let best: {x:number; count:number} | null = null;
+  let best: { x: number; count: number } | null = null;
   for (const item of text) {
-    const x=item.x;
-    if(x < lo+(hi-lo)*.4 || x > lo+(hi-lo)*.6) continue;
-    let paired=0, aligned=0, margin=0, crossing=0;
-    for(const row of rows) {
-      const l=row.filter((it)=>it.x+it.w/2<x), r=row.filter((it)=>it.x+it.w/2>=x);
-      if(row.some((it)=>it.x<x-size*.5 && it.x+it.w>x+size*.5))crossing++;
-      if(!l.length||!r.length)continue;
+    const x = item.x;
+    if (x < lo + (hi - lo) * 0.4 || x > lo + (hi - lo) * 0.6) continue;
+    let paired = 0;
+    let aligned = 0;
+    let margin = 0;
+    let crossing = 0;
+    for (const row of rows) {
+      const l = row.filter((it) => it.x + it.w / 2 < x);
+      const r = row.filter((it) => it.x + it.w / 2 >= x);
+      if (row.some((it) => it.x < x - size * 0.5 && it.x + it.w > x + size * 0.5)) crossing++;
+      if (!l.length || !r.length) continue;
       paired++;
-      const start=Math.min(...r.map((it)=>it.x));
-      const end=Math.max(...l.map((it)=>it.x+it.w));
-      if(Math.abs(start-x)<size*.3)margin++;
-      if(start>=x-size*.3 && start<=x+size*1.5 && end<=x+size*.3 && end>=x-size*3)aligned++;
+      const start = Math.min(...r.map((it) => it.x));
+      const end = Math.max(...l.map((it) => it.x + it.w));
+      if (Math.abs(start - x) < size * 0.3) margin++;
+      if (start >= x - size * 0.3 && start <= x + size * 1.5 && end <= x + size * 0.3 && end >= x - size * 3) aligned++;
     }
-    if(margin>=8 && aligned>=12 && aligned>=paired*.55 && crossing<=rows.length*.15 && (!best||aligned>best.count))best={x,count:aligned};
+    if (margin >= 8 && aligned >= 12 && aligned >= paired * 0.55 && crossing <= rows.length * 0.15 && (!best || aligned > best.count)) best = { x, count: aligned };
   }
-  return best ? {left:best.x-1,right:best.x+1} : null;
+  return best ? { left: best.x - 1, right: best.x + 1 } : null;
 }
 
-/** Mixed full-width introduction and two prose columns within a scanned spread.
- * Require both crossing rows and a repeated independent right margin; ordinary
- * ragged single-column text and score tables must not qualify. */
-export function mixedOcrGutter(items:Item[]):{left:number;right:number;loose:boolean;band:boolean}|null{
- const text=items.filter(it=>!it.diagram&&it.str.trim()&&it.w>0);
- if(text.length<80||!text.every(it=>it.font.startsWith('ocr')))return null;
- const byY=[...text].sort((a,b)=>b.y-a.y||a.x-b.x),rowOf:number[]=[];
- let rows=0,last=Infinity;
- for(const it of byY){if(Math.abs(last-it.y)>Math.max(2,.35*it.size)){rows++;last=it.y;}rowOf.push(rows-1);}
- const lo=Math.min(...text.map(it=>it.x)),width=Math.max(...text.map(it=>it.x+it.w))-lo;
- const g=bandGutter(text,byY,rowOf,lo,width);if(!g)return null;
- const crossing=new Set(byY.flatMap((it,i)=>it.x<g.left&&it.x+it.w>g.right?[rowOf[i]]:[])).size;
- if(crossing<1||crossing>rows*.35)return null;
- const starts=new Map<number,number>();byY.forEach((it,i)=>{if(it.x>=g.right-1)starts.set(rowOf[i],Math.min(starts.get(rowOf[i])??Infinity,it.x));});
- const size=[...text.map(it=>it.size)].sort((a,b)=>a-b)[text.length>>1];
- const aligned=[...starts.values()].filter(x=>Math.abs(x-g.right)<size*.6).length;
- return aligned>=8&&aligned>=starts.size*.6?g:null;
+/** A column cell of the page layout (`layout.ts`) in page coordinates: x to the right, y up (`top` > `bottom`). */
+export type LayoutCell = { x0: number; x1: number; top: number; bottom: number };
+
+/** The layout cells of a page read from its image, in page coordinates. */
+function layoutCellsOnPage(h: PpHeld): LayoutCell[] {
+  const sx = h.fr.w / h.iw;
+  const sy = h.fr.h / h.ih;
+  return (h.cells ?? []).map(([x0, y0, x1, y1]) => ({ x0: h.fr.x0 + x0 * sx, x1: h.fr.x0 + x1 * sx, top: h.job.ph - (h.fr.y0 + y0 * sy), bottom: h.job.ph - (h.fr.y0 + y1 * sy) }));
 }
 
-export function pageLines(items: Item[], page: number, depth = 0, hint?: GutterHint): Line[] {
-  // (αναδρομικά, ως δύο φορές: σκαναρισμένες διπλές σελίδες με δύο στήλες η καθεμιά)
-  const gutterItems=depth<2&&items.some(it=>it.str.includes('⟦'))?items.filter(it=>!it.diagram):items;
-  const g = depth < 2 ? (gutterOf(gutterItems,items.some(it=>it.str.includes('⟦'))) ?? narrowOcrGutter(items) ?? (depth===1?mixedOcrGutter(items):null) ?? (hint ? hintedGutter(items, hint) : null)) : null;
-  if (!g) return groupLines(items, page);
-  if(depth>0){
-    const rows=groupLines(items,page);let pairs=0;
-    for(const row of rows){
-      const left=row.segs.filter(s=>s.end<=g.right).map(s=>s.text).join(' ').trim();
-      const right=row.segs.filter(s=>s.x>=g.left).map(s=>s.text).join(' ').trim();
-      if(/^\d{1,3}\s+\S+/.test(left)&&left.split(/\s+/).length<=3&&isOcrMove(right))pairs++;
+/**
+ * The page's lines ordered by its layout cells (`layout.ts`): each item goes to the cell that holds its centre (or
+ * the nearest one), and the cells come in reading order. Text above or below all cells (running heads, page numbers)
+ * goes right before the first cell under it, or right after the last cell above it: on a scanned two-page spread the
+ * right page's running head stays at the top of that page, not joined to the left one's. Cells of the same column
+ * (the same left edge) share one left margin, moved to the page's, like the right column in `pageLines`.
+ */
+export function cellLines(items: Item[], page: number, cells: LayoutCell[]): Line[] {
+  const groups: Item[][] = cells.map(() => []);
+  const above: Item[][] = cells.map(() => []);
+  const below: Item[][] = cells.map(() => []);
+  const top = Math.max(...cells.map((c) => c.top));
+  const bottom = Math.min(...cells.map((c) => c.bottom));
+  const under = (it: Item) => (c: LayoutCell) => c.x0 < it.x + it.w && c.x1 > it.x;
+  for (const it of items) {
+    const cx = it.x + it.w / 2;
+    const cy = it.y + (it.diagram ? 0.5 : 0.35) * it.size;
+    if (cy > top) above[Math.max(0, cells.findIndex(under(it)))].push(it);
+    else if (cy < bottom) {
+      const i = cells.findLastIndex(under(it));
+      below[i < 0 ? cells.length - 1 : i].push(it);
+    } else {
+      let best = 0;
+      let bestD = Infinity;
+      cells.forEach((c, i) => {
+        const dx = Math.max(c.x0 - cx, 0, cx - c.x1);
+        const dy = Math.max(c.bottom - cy, 0, cy - c.top);
+        if (dx * dx + dy * dy < bestD) {
+          bestD = dx * dx + dy * dy;
+          best = i;
+        }
+      });
+      groups[best].push(it);
     }
-    if(pairs>=3)return rows;
   }
+  // (columns: cells whose left edges are within 1% of the page width of each other)
+  const tol = 0.01 * (Math.max(...cells.map((c) => c.x1)) - Math.min(...cells.map((c) => c.x0)));
+  const col = cells.map((c) => cells.findIndex((d) => Math.abs(d.x0 - c.x0) <= tol));
+  const margin = new Map<number, number>();
+  groups.forEach((g, i) => {
+    for (const it of g) if (!it.diagram && it.str.trim()) margin.set(col[i], Math.min(margin.get(col[i]) ?? Infinity, it.x));
+  });
+  const base = Math.min(...margin.values());
+  const out: Line[] = [];
+  groups.forEach((g, i) => {
+    const lines = [...groupLines(above[i], page), ...groupLines(g, page), ...groupLines(below[i], page)];
+    const shift = (margin.get(col[i]) ?? base) - base;
+    if (shift > 0 && Number.isFinite(shift)) for (const l of lines) l.x -= shift;
+    out.push(...lines);
+  });
+  return out;
+}
+
+/**
+ * `cells`: the page's layout cells (`layout.ts`), used when no column gutter is found (`gutterOf`, `narrowOcrGutter`,
+ * the book's hint) and they hold two or more. Where a gutter is found, its own handling of full-width lines (running
+ * heads, centred titles across both columns) stays: ordering by the cells instead cut those lines in two (A/B 13/12).
+ */
+/**
+ * Center-spine split fallback for landscape 2-page spreads (`pw > ph * 1.15`) when `gutterOf` missed the spine
+ * (e.g. scan shadow or narrow fold). Splits strictly near `pw / 2` (42%..58%) when both halves carry balanced text
+ * and <= 22% of rows cross the spine, allowing `depth = 1` to split each page into its own 2 columns (4 columns total).
+ */
+function landscapeSpineGutter(items: Item[], pw: number): { left: number; right: number; loose?: boolean; band?: boolean } | null {
+  const text = items.filter((it) => !it.diagram && it.str.trim() && it.w > 0);
+  if (text.length < 20 || pw < 300) return null;
+  const byY = [...text].sort((a, b) => b.y - a.y || a.x - b.x);
+  const rowOf: number[] = [];
+  let rows = 0;
+  let rowY = Infinity;
+  for (const it of byY) {
+    if (Math.abs(rowY - it.y) > Math.max(2, 0.35 * it.size)) {
+      rows++;
+      rowY = it.y;
+    }
+    rowOf.push(rows - 1);
+  }
+  if (rows < 6) return null;
+  const lo = Math.floor(pw * 0.42);
+  const hi = Math.ceil(pw * 0.58);
+  let bestX = -1;
+  let bestCross = Infinity;
+  for (let x = lo; x <= hi; x += 2) {
+    const crossed = new Set<number>();
+    for (let i = 0; i < byY.length; i++) {
+      const it = byY[i];
+      if (it.x < x - 1 && it.x + it.w > x + 1) crossed.add(rowOf[i]);
+    }
+    const c = crossed.size;
+    if (c < bestCross || (c === bestCross && Math.abs(x - pw / 2) < Math.abs(bestX - pw / 2))) {
+      bestCross = c;
+      bestX = x;
+    }
+  }
+  if (bestX < 0 || bestCross > Math.max(2, Math.round(rows * 0.22))) return null;
+  const leftN = text.filter((it) => it.x + it.w / 2 < bestX).length;
+  const rightN = text.length - leftN;
+  if (leftN < text.length * 0.22 || rightN < text.length * 0.22) return null;
+  return { left: bestX - 1, right: bestX + 1 };
+}
+
+export function pageLines(
+  items: Item[],
+  page: number,
+  depth = 0,
+  hint?: GutterHint,
+  cells?: LayoutCell[],
+  spread?: { pw: number; ph: number },
+): Line[] {
+  // (recursively, up to twice: scanned two-page spreads with two columns per page)
+  const isLandscapeSpread = depth === 0 && Boolean(spread && spread.pw > spread.ph * 1.15);
+  const g =
+    depth < 2
+      ? (gutterOf(items) ??
+        narrowOcrGutter(items) ??
+        (hint ? hintedGutter(items, hint) : null) ??
+        (isLandscapeSpread ? landscapeSpineGutter(items, spread!.pw) : null))
+      : null;
+  if (!g) return depth === 0 && cells && cells.length > 1 ? cellLines(items, page, cells) : groupLines(items, page);
   const mid = (g.left + g.right) / 2;
-  const ocrSizes = items.filter((it) => !it.diagram && it.str.trim()).map((it) => it.size).sort((a,b) => a-b);
+  const nonDiag = items.filter((it) => !it.diagram);
+  const ocrSizes = nonDiag.filter((it) => it.str.trim()).map((it) => it.size).sort((a, b) => a - b);
   const bodySize = ocrSizes[ocrSizes.length >> 1] ?? 10;
-  const tightOcr = g.right - g.left < bodySize * 0.75 && items.filter((it) => !it.diagram).every((it) => it.font.startsWith('ocr'));
+  const tightOcr = nonDiag.length > 0 && g.right - g.left < bodySize * 0.75 && nonDiag.every((it) => it.systemOcr === true);
   const pad = tightOcr ? bodySize * 0.6 : 1;
   const wide = items.filter((it) => it.x < g.left - pad && it.x + it.w > g.right + pad);
-  // λέξη που περνά το κενό των στηλών: όλη η γραμμή της είναι σε όλο το πλάτος (κεφαλίδα σελίδας σε χωριστές λέξεις,
-  // «GAME 2: A. | KHALIFMAN | – E. SVESHNIKOV 17»: αλλιώς τα κομμάτια της έμπαιναν στην αρχή κάθε στήλης)
-  for (const s of [...wide]) {
-    if (s.diagram) continue;
-    for (const o of items) if (!o.diagram && !wide.includes(o) && Math.abs(o.y - s.y) <= Math.max(2, 0.35 * Math.min(o.size, s.size))) wide.push(o);
+  // word crossing the column gutter: its entire line is full-width (page header split into words,
+  // "GAME 2: A. | KHALIFMAN | - E. SVESHNIKOV 17": otherwise its fragments went to the start of each column)
+  if (!isLandscapeSpread) {
+    for (const s of [...wide]) {
+      if (s.diagram) continue;
+      for (const o of items) if (!o.diagram && !wide.includes(o) && Math.abs(o.y - s.y) <= Math.max(2, 0.35 * Math.min(o.size, s.size))) wide.push(o);
+    }
   }
-  // επικεφαλίδα σε όλο το πλάτος σε χωριστές λέξεις (OCR: «Wijk aan | Zee 1999», ο τίτλος της παρτίδας πάνω από τις
-  // δύο στήλες): καμία λέξη δεν περνά το κενό των στηλών, αλλά οι δύο πλευρές απέχουν όσο ένα διάστημα, και η γραμμή
-  // είναι κεντραρισμένη πάνω στο κενό χωρίς να φτάνει στα εξωτερικά περιθώρια. (Δύο γραμμές κειμένου των στηλών στο ίδιο
-  // ύψος φτάνουν από άκρη σε άκρη· σε σκαναρίσματα με στενό κενό στηλών, Structures, κολλούσαν.)
+  // full-width heading split into separate words (OCR: "Wijk aan | Zee 1999", game title above the
+  // two columns): skip across the spine of a landscape 2-page spread so left and right pages stay separate
   const pageL = Math.min(...items.filter((o) => !o.diagram).map((o) => o.x));
   const pageR = Math.max(...items.filter((o) => !o.diagram).map((o) => o.x + o.w));
-  for (const it of items) {
-    if (it.diagram || wide.includes(it)) continue;
-    const row = items.filter((o) => !o.diagram && Math.abs(o.y - it.y) <= Math.max(2, 0.35 * Math.min(o.size, it.size)));
-    const left = row.filter((o) => o.x + o.w / 2 < mid);
-    const right = row.filter((o) => o.x + o.w / 2 >= mid);
-    if (!left.length || !right.length) continue;
-    const gap = Math.min(...right.map((o) => o.x)) - Math.max(...left.map((o) => o.x + o.w));
-    const x0 = Math.min(...row.map((o) => o.x));
-    const x1 = Math.max(...row.map((o) => o.x + o.w));
-    const centered = x0 > pageL + 2 * it.size && x1 < pageR - 2 * it.size && Math.abs((x0 + x1) / 2 - mid) < 3 * it.size;
-    // (σελίδα με ζώνες: γραμμή σε όλο το πλάτος έχει στο κενό των στηλών μόνο ένα κενό λέξης)
-    // (και όχι πάνω από κενό λέξης, 0,7 του μεγέθους: όταν το κενό των στηλών είναι στενό, οι γραμμές των δύο
-    // στηλών δεν πρέπει να ενώνονται)
-    const full = !tightOcr && g.loose === true && gap < Math.min(0.8 * (g.right - g.left), 0.7 * it.size);
-    // (εκεί και ο κεντραρισμένος τίτλος με αραιά γράμματα, «Game 1»: το κενό του είναι όσο το κενό των στηλών)
-    if (full || (centered && (!tightOcr || it.size > bodySize * 1.2 || x1-x0 < (pageR-pageL)*0.45) && (g.loose ? gap < 2 * it.size : gap < 0.6 * it.size && gap < g.right - g.left))) for (const o of row) if (!wide.includes(o)) wide.push(o);
+  if (!isLandscapeSpread) {
+    for (const it of items) {
+      if (it.diagram || wide.includes(it)) continue;
+      const row = items.filter((o) => !o.diagram && Math.abs(o.y - it.y) <= Math.max(2, 0.35 * Math.min(o.size, it.size)));
+      const left = row.filter((o) => o.x + o.w / 2 < mid);
+      const right = row.filter((o) => o.x + o.w / 2 >= mid);
+      if (!left.length || !right.length) continue;
+      const gap = Math.min(...right.map((o) => o.x)) - Math.max(...left.map((o) => o.x + o.w));
+      const x0 = Math.min(...row.map((o) => o.x));
+      const x1 = Math.max(...row.map((o) => o.x + o.w));
+      const centered = x0 > pageL + 2 * it.size && x1 < pageR - 2 * it.size && Math.abs((x0 + x1) / 2 - mid) < 3 * it.size;
+      const full = !tightOcr && g.loose === true && gap < Math.min(0.8 * (g.right - g.left), 0.7 * it.size);
+      if (full || (centered && (!tightOcr || it.size > bodySize * 1.2 || x1 - x0 < (pageR - pageL) * 0.45) && (g.loose ? gap < 2 * it.size : gap < 0.6 * it.size && gap < g.right - g.left)))
+        for (const o of row) if (!wide.includes(o)) wide.push(o);
+    }
   }
-  // (σελίδα με ζώνες που βρέθηκε από το κοινό κενό, `bandGutter`: επικεφαλίδα με μεγάλα γράμματα ανάμεσα στις ζώνες
-  // είναι σε όλο το πλάτος και ας πιάνει μόνο το αριστερό μισό· όχι σε άλλες σελίδες με χαλαρό κενό)
+  // (banded page detected via common gap, `bandGutter`: large-font heading between bands
+  // is full-width even if it only spans the left half; not on other pages with a loose gutter)
   if ('band' in g && g.band) {
     const sizes = items.filter((o) => !o.diagram && o.str.trim()).map((o) => o.size).sort((a, b) => a - b);
     const med = sizes[sizes.length >> 1] ?? 0;
     for (const it of items) if (!it.diagram && !wide.includes(it) && it.str.trim() && it.size >= 1.3 * med) for (const o of items) if (!o.diagram && !wide.includes(o) && Math.abs(o.y - it.y) <= Math.max(2, 0.35 * Math.min(o.size, it.size))) wide.push(o);
   }
   const rest = items.filter((it) => !wide.includes(it));
-  const leftX = Math.min(...rest.filter((it) => it.x + it.w / 2 < mid).map((it) => it.x));
-  const rightX = Math.min(...rest.filter((it) => it.x + it.w / 2 >= mid).map((it) => it.x));
+  // a word inside the column gap that does not reach the right column, one word space after a word of the left one on the same
+  // line: the end of that line ("26.♖xg6 ♕xf3", with the column gap measured wide on a page with diagrams
+  // on the left). With its centre right of the middle it went to the right column, and the move was lost from its line
+  const tail = new Set<Item>();
+  for (const it of [...rest].sort((p, q) => p.x - q.x)) {
+    if (it.diagram || it.x + it.w / 2 < mid || it.x + it.w > g.right || !it.str.trim()) continue;
+    const near = (o: Item) => !o.diagram && o !== it && Math.abs(o.y - it.y) <= Math.max(2, 0.35 * Math.min(o.size, it.size));
+    if (rest.some((o) => near(o) && (o.x + o.w / 2 < mid || tail.has(o)) && o.x < it.x && it.x - (o.x + o.w) >= -1 && it.x - (o.x + o.w) < 0.7 * it.size)) tail.add(it);
+  }
+  const isLeft = (it: Item) => it.x + it.w / 2 < mid || tail.has(it);
+  const leftX = Math.min(...rest.filter((it) => isLeft(it)).map((it) => it.x));
+  const rightX = Math.min(...rest.filter((it) => !isLeft(it)).map((it) => it.x));
   const out: Line[] = [];
   let top = Infinity;
   for (const w of [...groupLines(wide, page), null]) {
     const bottom = w ? w.y : -Infinity;
     const band = rest.filter((it) => it.y <= top && it.y > bottom);
-    out.push(...pageLines(band.filter((it) => it.x + it.w / 2 < mid), page, depth + 1, depth === 0 ? (hint?.sub?.[0] ?? undefined) : undefined));
-    const right = pageLines(band.filter((it) => it.x + it.w / 2 >= mid), page, depth + 1, depth === 0 ? (hint?.sub?.[1] ?? undefined) : undefined);
+    out.push(...pageLines(band.filter((it) => isLeft(it)), page, depth + 1, depth === 0 ? (hint?.sub?.[0] ?? undefined) : undefined));
+    const right = pageLines(band.filter((it) => !isLeft(it)), page, depth + 1, depth === 0 ? (hint?.sub?.[1] ?? undefined) : undefined);
     if (Number.isFinite(leftX) && Number.isFinite(rightX)) for (const l of right) l.x -= rightX - leftX;
     out.push(...right);
     if (w) out.push(w);
@@ -1830,14 +2067,14 @@ function groupLines(items: Item[], page: number): Line[] {
       continue;
     }
     const line = out.find((l) => !l.diagram && Math.abs(l.y - it.y) <= Math.max(2, 0.35 * Math.min(l.size, it.size)));
-    const seg: Seg = { text: it.str, font: it.font, x: it.x, end: it.x + it.w,...(it.inkY!==undefined?{inkY:it.inkY}:{}) };
+    const seg: Seg = { text: it.str, font: it.font, x: it.x, end: it.x + it.w };
     if (line) {
       line.segs.push(seg);
       line.size = Math.max(line.size, it.size);
-    } else out.push({ page, x: it.x, y: it.y, size: it.size, segs: [seg],...(it.systemOcr?{systemOcr:true}:{}) });
+    } else out.push({ page, x: it.x, y: it.y, size: it.size, segs: [seg] });
   }
-  // εκθέτες («2nd», «3rd»: μικρά γράμματα λίγο πάνω από τη γραμμή βάσης) στη γραμμή τους, όχι γραμμή μόνοι τους
-  // (χώριζαν μια επικεφαλίδα στα δύο: «…the development of the f1-» / «nd rd th» / «bishop (on the 2 , 3 or 4 move)»)
+  // superscripts ("2nd", "3rd": small characters slightly above baseline) stay on their line, not as a line of their own
+  // (they used to split a heading in two: "...the development of the f1-" / "nd rd th" / "bishop (on the 2 , 3 or 4 move)")
   for (let i = out.length - 1; i >= 0; i--) {
     const s = out[i];
     if (s.diagram) continue;
@@ -1861,43 +2098,71 @@ function groupLines(items: Item[], page: number): Line[] {
 const GLYPH_SEG = /^\s*[iIlLtJD:.'’*r1�@%>W]{1,5}$/;
 
 /**
- * Γραμμή του OCR μόνο με αριθμό και μία κίνηση («17 cxb3», «17 ... ♗f6», «20 e5!»): η κύρια γραμμή στα βιβλία όπου
- * κάθε κίνηση της παρτίδας είναι σε δική της γραμμή. Εκεί τα έντονα γράμματα τη χωρίζουν από τα σχόλια, αλλά το OCR
- * δεν τα βλέπει. Μόνο χωρίς τελεία μετά τον αριθμό, όπως γράφουν αυτά τα βιβλία: σε βιβλία με «17.♘xe5» μια τέτοια
- * γραμμή είναι απλώς το τέλος μιας βαριάντας που άλλαξε γραμμή.
+ * OCR line containing only a move number and one move ("17 cxb3", "17 ... ♗f6", "20 e5!"): the main-line format in
+ * books where each game move has its own line. Bold text normally separates it from commentary, which OCR misses.
+ * Restricted to numbers without a trailing dot, matching those books: in books using "17.♘xe5", such a line is
+ * just the end of a wrapped variation.
  */
-// (το κείμενο της γραμμής είναι τα κομμάτια της χωρίς κενά, «17cxb3»: η μία τελεία αποκλείεται, τα αποσιωπητικά όχι)
+// (line text is its fragments joined without spaces, "17cxb3": a single dot is excluded, ellipses are allowed)
 const OCR_MOVE_LINE_RE = /^\d{1,3}\s*(?:(?:\.\s?){2,3}|…)?\s*(?:[^\s.]{0,5}?[a-h]?[1-8]?x?[a-h][1-8lIS](?:=?[QRBN])?|[O0]-[O0](?:-[O0])?)[+#†‡]?[!?]{0,2}$/u;
 
-/** Γραμμή του αναγνώστη εικόνας μόνο με αριθμό και μία ή δύο κινήσεις: «6 ♘d4 d5», «3 … c6», «12 … 0-0». */
+/** Image recognizer line with only a move number and one or two moves: "6 ♘d4 d5", "3 … c6", "12 … 0-0". */
 const PP_MOVE = '(?:\\S{0,2}?[a-h]?[1-8]?x?[a-h][1-8](?:=?\\S)?|[O0]-[O0](?:-[O0])?)[+#†‡]?[!?]{0,2}';
 const PP_MOVE_ROW_RE = new RegExp(`^\\d{1,3}\\.?\\s*(?:(?:\\.\\s?){2,3}|…)?\\s*${PP_MOVE}(?:\\s+${PP_MOVE})?$`, 'u');
-/** μία κίνηση μόνη της */
+/** a single move on its own */
 const PP_MOVE_RE = new RegExp(`^${PP_MOVE}$`, 'u');
 
 /**
- * Γραμμή του αναγνώστη εικόνας «αριθμός, κάτι μικρό, κίνηση» («17 s ♔g7», «12 ●1 ♘xd7») ή «σημάδι, κίνηση»
- * («* exd5»): το μικρό είναι οι κουκκίδες της κίνησης του Μαύρου, που το μοντέλο διάβασε σκουπίδι.
+ * Image recognizer line "number, short noise, move" ("17 s ♔g7", "12 ●1 ♘xd7") or "symbol, move"
+ * ("* exd5"): the short token is Black's move ellipsis misread by the model as garbage.
  */
-function fixDotRow(segs: Seg[]): void {
+function fixDotRow(segs: Seg[], size = 0): void {
   if (segs.length < 2 || segs.length > 3 || !segs.every((s) => s.font.startsWith('ocr'))) return;
   const t = segs.map((s) => s.text.trim());
   const move = /^(?:\S{0,2}?[a-h]?[1-8]?x?[a-h][1-8]|[O0]-[O0])/;
   const last = t[t.length - 1];
   if (!move.test(last) || last.length > 9) return;
-  // (ως τέσσερις χαρακτήρες, «0香香»: όχι λέξη, δηλαδή ένα μόνο γράμμα ή κάτι που δεν είναι όλο γράμματα)
+  // (up to four characters, "0香香": not a word, i.e. a single letter or something not purely alphabetic)
   const junk = t[1].length <= 4 && (t[1].length === 1 || /[^\p{L}]/u.test(t[1])) && !/[a-h][1-8]|^\d+$|^…$|[-]|^[O0]-[O0]/.test(t[1]);
   if (segs.length === 3 && /^\d{1,3}$/.test(t[0]) && junk) segs[1].text = '…';
   else if (segs.length === 2 && /^[^\p{L}\p{N}-…]{1,2}…?$/u.test(t[0])) segs[0].text = '…';
+  // Black's move in the right table column when OCR completely dropped the "…" in the middle ("9          ♘e4")
+  else if (segs.length === 2 && /^\d{1,3}\.?$/.test(t[0]) && size > 0 && segs[1].x - segs[0].end >= 10 * size) {
+    segs[0].text = `${t[0].replace(/\.$/, '')} …`;
+  }
 }
 
-/** σύμβολα γραμματοσειράς figurine (ίδια με `epub.ts`): ιδιωτικής χρήσης ή Latin-1 σύμβολα (όχι γράμματα, όχι «±») */
+/** figurine font symbols (same as `epub.ts`): Private Use Area or Latin-1 symbols (not letters, not "±") */
 const FONT_FIG_RE = /[\p{Co}\xA1-\xAF\xB2-\xBF\xD7\xF7]/gu;
 const FIGURINE_FONT_RE = /figurine/i;
-/** τετράγωνο ή αιχμαλωσία αμέσως μετά από σύμβολο κομματιού («f3», «xd5», «bd7», «1f3», «a5!») */
+/** accented Latin-1 letters: some legacy text fonts keep a figurine there ("2.g3 ëf6 3.ëc3" = ♘f6, ♘c3) */
+const LETTER_FIG_RE = /[\xC0-\xD6\xD8-\xF6\xF8-\xFF]/g;
+/** target square or capture immediately following a piece symbol ("f3", "xd5", "bd7", "1f3", "a5!") */
 const AFTER_FIG_SQ_RE = /^[a-h]?[1-8]?[x×]?[a-h][1-8](?![a-z\d])/;
-/** κίνηση στο τέλος του προηγούμενου κομματιού (ώστε «12.e4² d5» να μένει αξιολόγηση και όχι κομμάτι) */
+/** move at the end of the previous item (so "12.e4² d5" stays an evaluation symbol rather than a piece) */
 const PREV_MOVE_END_RE = /(?:[a-h][1-8]|O-O(?:-O)?|0-0(?:-0)?)[+#†‡!?]*$/;
+/** piece symbol: Unicode, from image classifier (U+E000-U+E0FF), or from figurine font (U+F100-U+F1FF) */
+const BREAK_FIG = String.raw`[\u2654-\u265F\uE000-\uE0FF\uF100-\uF1FF]`;
+/** last token of the line: optional move number and the start of a move ("R", "Kg", "Qx", "gxf", "a") */
+const BREAK_WORD_RE = new RegExp(String.raw`^(\d{1,3}(?:\.{1,3}|…))?((${BREAK_FIG}|[KQRBN])?[a-h1-8]?[x×]?[a-h]?)$`);
+const BREAK_PIECE_RE = new RegExp(String.raw`^(?:${BREAK_FIG}|[KQRBN])[a-h]?[1-8]?[x×]?[a-h][1-8](?![a-z\d])`);
+const BREAK_PAWN_RE = /^[a-h](?:[x×][a-h])?[1-8](?![\d./a-z]|-\d)/;
+
+/**
+ * Move split across a line break (typesetting that breaks moves mid-token: "28.R" / "e4", "12.Kg" / "2",
+ * "24.Qx" / "c6", "24.gxf" / "4", "28.Kc1 a" / "6-+"): the two lines join with no space. `a`: text so far,
+ * `b`: next line. With a piece letter or pawn (also prose words: "plan B", "a") only with a move number or
+ * after a move; with a piece symbol always. Returns where the split move starts in `a` (with its number), or -1.
+ */
+export function brokenMove(a: string, b: string): number {
+  const words = a.slice(-48).split(/[\s([]+/);
+  const w = words[words.length - 1];
+  const m = BREAK_WORD_RE.exec(w);
+  if (!m?.[2]) return -1;
+  const [, num, body, piece] = m;
+  if (!num && !(piece && !/[KQRBN]/.test(piece)) && !PREV_MOVE_END_RE.test(words[words.length - 2] ?? '')) return -1;
+  return (piece ? BREAK_PIECE_RE : BREAK_PAWN_RE).test(body + b) ? a.length - w.length : -1;
+}
 
 function isMappableFig(ch: string): boolean {
   const code = ch.charCodeAt(0);
@@ -1925,10 +2190,10 @@ function isFigPos(segs: Seg[], idx: number, size: number, ch: string, offset: nu
   let ni = idx + 1;
   while (ni < segs.length && !segs[ni].text.trim()) ni++;
   const next = ni < segs.length ? segs[ni] : undefined;
-  // προαγωγή («e8=£»)
+  // promotion ("e8=£")
   if (/[a-h][18]=\s?$/.test(before)) return true;
   if (!before.trim() && prev && s.x - prev.end < 0.5 * size && /[a-h][18]=$/.test(prev.text.trimEnd())) return true;
-  // στο ίδιο segment: σύμβολο + προαιρετικό κενό + τετράγωνο («©a5», «© f3»)
+  // in the same segment: symbol + optional space + square ("©a5", "© f3")
   if (after.trim()) {
     if (/^[ \t]?[a-h]?[1-8]?[x×]?[a-h][1-8](?![a-z\d])/.test(after)) {
       if (/^[ \t]/.test(after) && PREV_MOVE_END_RE.test(before.trimEnd())) return false;
@@ -1936,9 +2201,9 @@ function isFigPos(segs: Seg[], idx: number, size: number, ch: string, offset: nu
     }
     return false;
   }
-  // στο επόμενο segment: τετράγωνο κοντά δεξιά («©» + «a5», «©» + «f3»)
+  // in the next segment: square close to the right ("©" + "a5", "©" + "f3")
   if (next && next.x - s.end < 0.8 * size && AFTER_FIG_SQ_RE.test(next.text.trimStart())) {
-    // «12.e4² d5»: σύμβολο αξιολόγησης κολλημένο στην προηγούμενη κίνηση, όχι κομμάτι για την επόμενη
+    // "12.e4² d5": evaluation symbol attached to the previous move, not a piece for the next one
     if (!before.trim() && prev && PREV_MOVE_END_RE.test(prev.text.trimEnd()) && s.x - prev.end <= 0.18 * size && next.x - s.end > 0.18 * size) {
       return false;
     }
@@ -1947,7 +2212,7 @@ function isFigPos(segs: Seg[], idx: number, size: number, ch: string, offset: nu
   return false;
 }
 
-/** Το κείμενο μιας γραμμής: κενό μόνο όπου τα κομμάτια απέχουν (το γράμμα του κομματιού κολλά στο τετράγωνο). */
+/** Line text: space only where pieces are separated (the piece letter sticks to the square). */
 function joinSegs(
   segs: Seg[],
   size: number,
@@ -1959,10 +2224,10 @@ function joinSegs(
   const runs: Run[] = [];
   let prevEnd = -Infinity;
   let prevFig = false;
-  // σελίδα από εικόνα: όταν τα `ocr-b` είναι η κύρια γραμμή και τα `ocr-h` έπεσαν σε `prose` (π.χ. επειδή
-  // μοιράζονται το ίδιο πάχος με επικεφαλίδες «Game N»), μια πολύ έντονη κίνηση (`rho ≥ 1,8`) ή κομμάτι δίπλα σε
-  // `ocr-b` σε γραμμή που περιέχει `ocr-b` μένει κύρια γραμμή (ποτέ αυτόνομη γραμμή `ocr-h` όπως επικεφαλίδα ή
-  // κατάλογος κεφαλαίου, καμία επίδραση όταν `ocr-h` είναι `top`)
+  // image-based page: when `ocr-b` is the main line and `ocr-h` fell into `prose` (e.g. because
+  // they share the same weight as "Game N" headings), a very bold move (`rho ≥ 1,8`) or piece next to
+  // `ocr-b` on a line containing `ocr-b` stays main line (never a standalone `ocr-h` line like a heading or
+  // chapter index, no effect when `ocr-h` is `top`)
   const hasOcrBold = ocrBoldMain && segs.some((q) => q.font === 'ocr-b');
   const effRole = (idx: number): FontRole => {
     const q = segs[idx];
@@ -1972,7 +2237,7 @@ function joinSegs(
   };
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i];
-    // σύμβολο αξιολόγησης από εικόνα («11.cxd4±»): ανήκει στην κίνηση πριν από αυτό, κολλητά, με τον ρόλο της
+    // evaluation symbol from image ("11.cxd4±"): belongs directly to the preceding move, with its role
     if (s.font === SYMBOL_FONT && runs.length && s.x - prevEnd < 0.8 * size) {
       runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/\s+$/, '') + s.text;
       prevEnd = s.end;
@@ -1980,30 +2245,30 @@ function joinSegs(
       continue;
     }
     let r = effRole(i);
-    // σύμβολο κομματιού που βγήκε «σκουπίδι» σε άλλη γραμματοσειρά από το τετράγωνο («'ii'» + «e2»): ανήκει στην
-    // κίνηση που ακολουθεί κολλητά
+    // piece symbol rendered as garbage in a different font from the square ("'ii'" + "e2"): belongs to the
+    // immediately following move
     const nextSeg = segs[i + 1];
     if (r !== 'piece' && nextSeg && GLYPH_SEG.test(s.text) && /[iIlLtJDrW�:*@%>]/.test(s.text) && /^x?[a-h]/.test(nextSeg.text) && nextSeg.x - s.end < 0.3 * size) {
       r = role(nextSeg.font, nextSeg.text);
     }
-    // το γράμμα/σύμβολο κομματιού παίρνει τον ρόλο του επόμενου (ή του προηγούμενου) κομματιού της γραμμής
+    // the piece letter/symbol takes the role of the next (or previous) piece on the line
     if (r === 'piece') {
       const next = segs.slice(i + 1).find((q) => role(q.font, q.text) !== 'piece');
       const prev = [...segs.slice(0, i)].reverse().find((q) => role(q.font, q.text) !== 'piece');
       r = next ? role(next.font, next.text) : prev ? role(prev.font, prev.text) : 'prose';
     }
-    // αριθμός κίνησης πριν από κίνηση της κύριας γραμμής, σε σελίδα από εικόνα («6» χωριστά από το «♘d4 d5», ή «3» +
-    // «…» + «f5»): το πάχος ενός μόνου ψηφίου δεν μετριέται καλά, και χωρίς αυτό η κύρια γραμμή κοβόταν εκεί
+    // move number before a main-line move on an image-based page ("6" separate from "♘d4 d5", or "3" +
+    // "..." + "f5"): a single digit's stroke weight is hard to measure, and without this the main line broke there
     if (r === 'prose' && s.font.startsWith('ocr') && /^\d{1,3}\.?$/.test(s.text.trim())) {
       const afterIdx = segs.findIndex((q, k) => k > i && !/^[\s•·.…]+$/.test(q.text));
       const ar = afterIdx >= 0 ? effRole(afterIdx) : 'prose';
       if (ar === 'main' || ar === 'top') r = ar;
     }
-    // «• • •» της κύριας γραμμής σε άλλη γραμματοσειρά (βιβλία από OCR: «8• • •c6»): μένει με την κίνηση
+    // "• • •" of the main line in another font (OCR books: "8• • •c6"): stays with the move
     if (r !== 'main' && r !== 'top' && /^[\s•·.…]+$/.test(s.text) && runs[runs.length - 1]?.main) r = runs[runs.length - 1].top ? 'top' : 'main';
     let rawText = s.text;
-    // παλιά figurine γραμματοσειρά με Latin-1 / PUA σύμβολα («©», «®», «£», PUA): χαρτογράφηση σε `DIGITAL_FIG_BASE`
-    // ανά `(font, char)` σε όλο το έγγραφο, χωρίς να αγγίζουμε κανονική πρόζα (π.χ. «© 2024»)
+    // legacy figurine font with Latin-1 / PUA symbols ("©", "®", "£", PUA): map to `DIGITAL_FIG_BASE`
+    // per `(font, char)` across the document, without touching normal prose (e.g. "© 2024")
     if (mapFig && figChars?.size && s.font !== SYMBOL_FONT && !s.font.startsWith('ocr')) {
       rawText = rawText
         .replace(FONT_FIG_RE, (ch, offset: number) => {
@@ -2011,15 +2276,21 @@ function joinSegs(
           if (ch === '×' && isCaptureSign(segs, i, offset)) return ch;
           return mapFig(s.font, ch);
         })
+        .replace(LETTER_FIG_RE, (ch) => (figChars.has(`${s.font}\0${ch}`) ? mapFig(s.font, ch) : ch))
         .replace(/([\uF100-\uF1FF])[ \t]+(?=[a-h]?[1-8]?[x×]?[a-h][1-8](?![a-z\d]))/g, '$1');
     }
     const gap = s.x - prevEnd;
-    // σαχ/σύμβολο κολλητά μετά από κίνηση, σε άλλη γραμματοσειρά («¦e1» + «†»): μένει με την κίνηση
+    // words from the image reader with exactly the same box: all the letters of the line became one piece of ink (e.g.
+    // a game header in white letters on a black bar, "V.Babula – M.Kaminski"), and the gap between them cannot be
+    // measured. The reader's space between them stays; without it, it became "V.Babula-M.Kaminski", which was no longer
+    // read as a players line
+    const sameBox = i > 0 && s.font.startsWith('ocr') && segs[i - 1].font.startsWith('ocr') && s.x === segs[i - 1].x && s.end === segs[i - 1].end;
+    // check/symbol attached after a move in another font ("¦e1" + "†"): stays with the move
     const tail = runs.length && gap < 0.3 * size ? /^[†‡+#!?]+/.exec(rawText) : null;
     if (tail) runs[runs.length - 1].text += tail[0];
     const segText = tail ? rawText.slice(tail[0].length) : rawText;
     const trimmedStart = segText.trimStart();
-    // σύμβολο figurine κολλητά στο τετράγωνο που ακολουθεί («8 ... © a5» → «8 ... \uF100a5», «2 © f3» → «2 \uF100f3»)
+    // figurine symbol attached to the following square ("8 ... © a5" → "8 ... \uF100a5", "2 © f3" → "2 \uF100f3")
     const glueFig = prevFig && runs.length > 0 && gap < 0.8 * size && AFTER_FIG_SQ_RE.test(trimmedStart);
     const gluePromo =
       !glueFig &&
@@ -2034,7 +2305,7 @@ function joinSegs(
       runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/[ \t]+$/, '');
     }
     const body = glueFig || gluePromo ? trimmedStart : segText;
-    const space = !glueFig && !gluePromo && runs.length > 0 && gap > 0.18 * size && !/\s$/.test(runs[runs.length - 1].text) && !/^\s/.test(body);
+    const space = !glueFig && !gluePromo && runs.length > 0 && (gap > 0.18 * size || sameBox) && !/\s$/.test(runs[runs.length - 1].text) && !/^\s/.test(body);
     const main = r === 'main' || r === 'top';
     const top = r === 'top';
     const text = (space ? ' ' : '') + body;
@@ -2053,9 +2324,9 @@ function joinSegs(
 }
 
 /**
- * Οι ρόλοι των γραμματοσειρών από τη χρήση τους: η πιο συχνή είναι το κείμενο· όσες έχουν σχεδόν μόνο ένα
- * γράμμα ή σύμβολο ανά κομμάτι είναι τα κομμάτια (figurines)· όσες γράφουν κυρίως κινήσεις είναι η κύρια
- * γραμμή· όσες εμφανίζονται κυρίως σε γραμμές «Position after»/«Diagram» είναι λεζάντες.
+ * Font roles inferred from usage: the most frequent is prose; fonts with almost only one letter or symbol
+ * per span are figurines; fonts writing mostly moves are the main line; fonts appearing mostly on
+ * "Position after"/"Diagram" lines are captions.
  */
 export function fontRoles(lines: Line[]): Record<string, FontRole> {
   const st = new Map<string, { chars: number; items: number; single: number; tokens: number; moves: number; caption: number; numbers: number }>();
@@ -2076,7 +2347,7 @@ export function fontRoles(lines: Line[]): Record<string, FontRole> {
       }
     }
   }
-  // (σε απόκομμα από εικόνα με περισσότερα έντονα από πρόζα, η πρόζα μένει η κανονική `ocr`, όχι η `ocr-b`/`ocr-h`)
+  // (in an image snip with more bold text than prose, prose remains regular `ocr`, not `ocr-b`/`ocr-h`)
   const prose = [...st.entries()].sort((a, b) => Number(/^ocr-[bh]/.test(a[0])) - Number(/^ocr-[bh]/.test(b[0])) || b[1].chars - a[1].chars)[0]?.[0];
   const roles: Record<string, FontRole> = {};
   for (const [font, f] of st) {
@@ -2092,10 +2363,10 @@ export function fontRoles(lines: Line[]): Record<string, FontRole> {
 }
 
 /**
- * Δύο επίπεδα κύριας γραμμής: η γραμμή του κεφαλαίου σε δική της γραμματοσειρά, σε γραμμές
- * μόνο με κινήσεις («1.e4 e5 2.♘f3 ♘c6 3.♗c4», «3…g6», «4.d4»), και οι κύριες γραμμές των ενοτήτων («E5) 5…♘a5!
- * 6.♗e2») μέσα στο κείμενο. Η πρώτη γίνεται 'top': οι κινήσεις της συνεχίζουν τη γραμμή του κεφαλαίου, όχι την
- * τελευταία ενότητα. Μόνο όταν οι δύο ξεχωρίζουν καθαρά (μόνη της στη γραμμή ≥ 60% / ≤ 35%).
+ * Two main-line levels: the chapter line in its own font on move-only lines ("1.e4 e5 2.♘f3 ♘c6 3.♗c4",
+ * "3…g6", "4.d4"), and section main lines ("E5) 5…♘a5! 6.♗e2") inline with prose. The former becomes 'top':
+ * its moves continue the chapter line, not the last section. Only when the two separate clearly
+ * (standalone on line ≥ 60% / ≤ 35%).
  */
 function topLevelFont(lines: Line[], roles: Record<string, FontRole>): void {
   const mains = Object.keys(roles).filter((f) => roles[f] === 'main');
@@ -2106,7 +2377,7 @@ function topLevelFont(lines: Line[], roles: Record<string, FontRole>): void {
     const fonts = new Set(segs.map((s) => s.font));
     for (const f of fonts) {
       if (roles[f] !== 'main') continue;
-      // μόνο γραμμές με κίνηση αυτής της γραμματοσειράς (όχι τίτλοι κεφαλαίων και λεζάντες)
+      // only lines containing a move in this font (excluding chapter titles and captions)
       const text = segs.filter((s) => s.font === f).map((s) => s.text).join(' ');
       if (!text.split(/\s+/).some((t) => MOVE_RE.test(t.replace(/[.,;:)\]!?]+$/, '')) || /^\d{1,3}\.(\.\.)?\S/.test(t))) continue;
       const a = st.get(f) ?? { lines: 0, alone: 0 };
@@ -2126,15 +2397,135 @@ function topLevelFont(lines: Line[], roles: Record<string, FontRole>): void {
 }
 
 /**
- * Γραμμές σε παραγράφους: νέα παράγραφος όταν το κενό από την προηγούμενη γραμμή είναι μεγάλο, όταν αλλάζει
- * η εσοχή, σε επικεφαλίδες και λεζάντες· έξω μένουν οι αριθμοί σελίδων και οι επαναλαμβανόμενες κεφαλίδες.
+ * Group lines into paragraphs: start a new paragraph on large vertical gaps, indentation changes, headings,
+ * and captions; strip page numbers and repeating headers.
  */
+/**
+ * Text line spacing on image-based pages: mode of the distance between consecutive lines on the same page
+ * (in 2% bins of `base`, combined with both adjacent bins), taking the median within 4%. Returns 0 when
+ * fewer than 40 distances exist.
+ */
+export function scanPitch(lines: Line[], base: number): number {
+  const scanned = (l: Line) => !l.diagram && l.segs.length > 0 && l.segs.every((s) => s.font.startsWith('ocr'));
+  const gaps: number[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const a = lines[i - 1];
+    const b = lines[i];
+    if (a.page !== b.page || !scanned(a) || !scanned(b)) continue;
+    const g = a.y - b.y;
+    if (g >= 0.9 * base && g <= 2.5 * base) gaps.push(g);
+  }
+  if (gaps.length < 40) return 0;
+  const bin = 0.02 * base;
+  const count = new Map<number, number>();
+  for (const g of gaps) count.set(Math.round(g / bin), (count.get(Math.round(g / bin)) ?? 0) + 1);
+  let best = 0;
+  let most = -1;
+  for (const k of count.keys()) {
+    const n = (count.get(k - 1) ?? 0) + count.get(k)! + (count.get(k + 1) ?? 0);
+    if (n > most || (n === most && k < best)) {
+      most = n;
+      best = k;
+    }
+  }
+  const near = gaps.filter((g) => Math.abs(g - best * bin) <= 0.04 * best * bin).sort((p, q) => p - q);
+  return near[near.length >> 1];
+}
+
+/**
+ * A chapter's number printed large beside its "CHAPTER" (a scanned chapter opening) is read as a line of its own,
+ * its baseline a little lower. Alone, "CHAPTER" at the top of many pages was dropped as a running head and the number
+ * as a page number, and no chapter began: the two make one line, "CHAPTER 2", as when the reader keeps them together.
+ */
+export function joinChapterNumbers(lines: Line[]): Line[] {
+  const textOf = (l: Line) => l.segs.map((s) => s.text).join('').trim();
+  const gone = new Set<Line>();
+  const out = lines.map((l) => {
+    if (l.diagram || !/^(?:chapter|κεφάλαιο|kapitel|глава)$/i.test(textOf(l))) return l;
+    const end = Math.max(...l.segs.map((s) => s.end));
+    const num = lines.find((o) => o !== l && !gone.has(o) && o.page === l.page && !o.diagram && /^\d{1,3}$/.test(textOf(o)) && Math.abs(o.y - l.y) <= 0.5 * Math.max(o.size, l.size) && Math.min(...o.segs.map((s) => s.x)) >= end - l.size && Math.min(...o.segs.map((s) => s.x)) - end < 3 * Math.max(o.size, l.size));
+    if (!num) return l;
+    gone.add(num);
+    return { ...l, size: Math.max(l.size, num.size), segs: [...l.segs.slice(0, -1), { ...l.segs[l.segs.length - 1], text: `${l.segs[l.segs.length - 1].text.trimEnd()} ` }, ...num.segs] };
+  });
+  return gone.size ? out.filter((l) => !gone.has(l)) : lines;
+}
+
+/**
+ * A chapter's first page in a scanned book with a "Contents" box at the left and the chapter's title and
+ * opening text at the right: the reader returns the two columns interleaved by height ("Contents" and the title
+ * "Trapping pieces" four points apart made one paragraph), and now and then one line of both ("Candidate moves are
+ * missed" + "calculating variations", the title's second line). Over the box's height the lines are split at the
+ * widest empty gap between the columns and put in order: the box first, then the right column.
+ */
+export function contentsBoxColumn(lines: Line[]): Line[] {
+  let out = lines;
+  for (const c of lines) {
+    if (c.diagram || !c.segs.every((s) => s.font.startsWith('ocr')) || c.segs.length !== 1 || !/^contents$/i.test(c.segs[0].text.trim())) continue;
+    const sz = c.size;
+    const page = out.filter((l) => l.page === c.page && !l.diagram);
+    // the box: lines below with a word starting under "Contents", each close to the one before
+    const box: Line[] = [];
+    let y = c.y;
+    for (const o of page.filter((o) => o.y < c.y && o.segs.some((sg) => sg.x < c.x + 3 * sz)).sort((p, q) => q.y - p.y)) {
+      if (y - o.y > (box.length ? 2.2 : 3.2) * sz) break;
+      box.push(o);
+      y = o.y;
+    }
+    if (box.length < 2) continue;
+    const top = c.y + 2.5 * sz;
+    const bottom = y - 0.6 * sz;
+    const region = page.filter((l) => l.y <= top && l.y >= bottom);
+    // the widest gap between columns no word covers, right of "Contents"
+    const lo = c.x + 4 * sz;
+    const hi = c.x + 25 * sz;
+    const covered = new Uint8Array(Math.ceil(hi - lo));
+    for (const l of region) for (const sg of l.segs) for (let x = Math.max(lo, sg.x); x < Math.min(hi, sg.end); x++) covered[Math.floor(x - lo)] = 1;
+    let best: [number, number] = [0, 0];
+    for (let a = 0; a < covered.length; a++) {
+      if (covered[a]) continue;
+      let b = a;
+      while (b < covered.length && !covered[b]) b++;
+      if (b - a > best[1] - best[0]) best = [a, b];
+      a = b;
+    }
+    if (best[1] - best[0] < 2 * sz || best[1] >= covered.length) continue;
+    const cut = lo + (best[0] + best[1]) / 2;
+    const left: Line[] = [];
+    const right: Line[] = [];
+    for (const l of region) {
+      const a = l.segs.filter((sg) => sg.end <= cut);
+      const b = l.segs.filter((sg) => sg.x >= cut);
+      if (a.length + b.length !== l.segs.length) return out;
+      // (the box's lines at the box's size: one line of both columns has the title's)
+      if (a.length) left.push(b.length ? { ...l, x: a[0].x, size: Math.min(l.size, sz), segs: a } : l);
+      if (b.length) right.push(a.length ? { ...l, x: b[0].x, segs: b } : l);
+    }
+    if (!right.length || !left.some((l) => box.includes(l))) continue;
+    const byY = (p: Line, q: Line) => q.y - p.y;
+    right.sort(byY);
+    // (the title beside "Contents", which the reader measured at the box's size although its letters are wider than
+    // those of "Contents": the size its letters show)
+    const per = (l: Line) => l.segs.reduce((m, sg) => m + sg.end - sg.x, 0) / Math.max(1, l.segs.reduce((m, sg) => m + sg.text.length, 0));
+    const t = right[0];
+    if (Math.abs(t.y - c.y) <= 1.5 * sz && t.size <= sz * 1.05 && t.segs.length <= 6 && t.segs.every((sg) => /^\p{L}[\p{L}'’-]*$/u.test(sg.text)) && per(t) >= 1.25 * per(c))
+      right[0] = { ...t, size: (sz * per(t)) / per(c) };
+    const set = new Set(region);
+    const at = out.findIndex((l) => set.has(l));
+    const rest = out.filter((l) => !set.has(l));
+    out = [...rest.slice(0, at), ...left.sort(byY), ...right, ...rest.slice(at)];
+  }
+  return out;
+}
+
 export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Paragraph[] {
   if (!lines.length) return [];
+  lines = joinChapterNumbers(lines);
+  lines = contentsBoxColumn(lines);
   const all = lines;
   lines = lines.filter((l) => !l.diagram);
   if (!lines.length) return [];
-  // βασικό μέγεθος γραμμάτων και αριστερό περιθώριο: τα πιο συχνά
+  // base font size and left margin: the most frequent values
   const mode = (xs: number[]) => {
     const c = new Map<number, number>();
     for (const x of xs) c.set(x, (c.get(x) ?? 0) + 1);
@@ -2142,15 +2533,15 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
   };
   const base = mode(lines.map((l) => Math.round(l.size)));
   const left = mode(lines.map((l) => Math.round(l.x)));
-  // το δεξί περιθώριο: το πιο συχνό τέλος γραμμής (γραμμές πλήρους πλάτους)
+  // right margin: the most frequent line end (full-width lines)
   const endOf = (l: Line) => l.segs[l.segs.length - 1].end;
   const right = mode(lines.map((l) => Math.round(endOf(l))));
   const centered = (l: Line) => !l.diagram && l.x - left > 3 * base && Math.abs(l.x - left - (right - endOf(l))) < 1.5 * base;
-  // κεφαλίδες/υποσέλιδα που επαναλαμβάνονται σε πολλές σελίδες
+  // headers/footers repeated across many pages
   const pages = new Set(lines.map((l) => l.page)).size;
   const textOf = (l: Line) => l.segs.map((s) => s.text).join('').trim();
-  // μόνο η πάνω και η κάτω γραμμή κάθε σελίδας: αλλιώς γραμμές με μία κίνηση («5 ... d6» → «# ... d#»)
-  // μοιάζουν μεταξύ τους και χάνονταν ως κεφαλίδες (βιβλία με μία κίνηση ανά γραμμή)
+  // only the top and bottom line of each page: otherwise single-move lines ("5 ... d6" → "# ... d#")
+  // look identical and were dropped as headers (books with one move per line)
   const top = new Map<number, number>();
   const bottom = new Map<number, number>();
   for (const l of lines) {
@@ -2158,22 +2549,10 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     bottom.set(l.page, Math.min(bottom.get(l.page) ?? Infinity, l.y));
   }
   const edge = (l: Line) => l.y >= top.get(l.page)! - 1 || l.y <= bottom.get(l.page)! + 1;
-  const spreadFolios=new Set<Line>();
-  if(all.some(l=>l.segs.some(s=>s.text.includes('⟦')))){
-    const candidates=lines.flatMap(l=>{
-      if(l.y<top.get(l.page)!-3*base||l.segs.some(s=>s.text.includes('⟦')))return [];
-      const t=textOf(l),m=/^(\d{1,4})(?=\D)|(?<=\D)(\d{1,4})$/.exec(t);
-      if(!m||t.length>=80||!/\p{L}{3}/u.test(t)||/(?:^|\s)[KQRBN]?[a-h][1-8]/.test(l.segs.map(s=>s.text).join(' ')))return [];
-      return [{line:l,offset:Number(m[1]??m[2])-2*l.page}];
-    });
-    const offsets=new Map<number,Set<number>>();
-    for(const c of candidates){if(!offsets.has(c.offset))offsets.set(c.offset,new Set());offsets.get(c.offset)!.add(c.line.page);}
-    for(const c of candidates)if(offsets.get(c.offset)!.size>=3)spreadFolios.add(c.line);
-  }
   const repeated = new Map<string, number>();
   for (const l of lines) if (edge(l)) repeated.set(textOf(l).replace(/\d+/g, '#'), (repeated.get(textOf(l).replace(/\d+/g, '#')) ?? 0) + 1);
-  // κεφαλίδα με τον αριθμό της σελίδας, και σε λίγες σελίδες («Solutions to Advanced Exercises 351», «348 Chapter
-  // Title» στις ζυγές): ο αριθμός απέχει πάντα το ίδιο από τη σελίδα του PDF
+  // header with page number, even on a few pages ("Solutions to Advanced Exercises 351", "348 Chapter
+  // Title" on even pages): the number always keeps a constant offset from the PDF page
   const folio = (l: Line) => {
     const t = textOf(l);
     const m = /^(\d{1,4})(?=\D)|(?<=\D)(\d{1,4})$/.exec(t);
@@ -2185,8 +2564,8 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     const k = edge(l) ? folio(l) : null;
     if (k) folios.set(k, (folios.get(k) ?? 0) + 1);
   }
-  // κεφαλίδα με κείμενο που αλλάζει (όνομα παρτίδας ή κεφαλαίου: «GAME 2: A. KHALIFMAN – E. SVESHNIKOV 17»): ο αριθμός
-  // της απέχει από τη σελίδα του PDF όσο σε όλο το βιβλίο (η ίδια απόσταση στο 30% των σελίδων τουλάχιστον)
+  // header with changing text (game or chapter name: "GAME 2: A. KHALIFMAN - E. SVESHNIKOV 17"): its number
+  // keeps the same offset from the PDF page as the rest of the book (same offset on at least 30% of pages)
   const folioOff = (l: Line): number | null => {
     const t = textOf(l);
     const m = /^(\d{1,4})(?=\D)|(?<=\D)(\d{1,4})$/.exec(t);
@@ -2201,7 +2580,7 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
   }
   let usualOff: number | null = null;
   for (const [o, ps] of offs) if (ps.size >= Math.max(4, pages * 0.3) && (usualOff === null || ps.size > offs.get(usualOff)!.size)) usualOff = o;
-  // και η ίδια κεφαλίδα μισή (ο αναγνώστης εικόνας δεν βρήκε το υπόλοιπο: «GAME 1: A. CHERNIN»)
+  // and the same header truncated (OCR missed the rest: "GAME 1: A. CHERNIN")
   const headerKeys = new Set<string>();
   for (const l of lines) {
     if (!edge(l)) continue;
@@ -2213,42 +2592,83 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     for (const h of headerKeys) if (h.length > key.length && h.startsWith(key)) return true;
     return false;
   };
-  // κεφαλίδα που αλλάζει ανά μέρος του βιβλίου, χωρίς αριθμό σελίδας (οι κινήσεις του μέρους, «1.e4 c5
-  // 2.♘f3 e6» πάνω από την αριστερή στήλη και «3.d4 cd4 4.♘d4 …» πάνω από τη δεξιά): η ίδια πάνω γραμμή σε τρεις σελίδες
-  // τουλάχιστον. Μόνο σε σελίδες από εικόνα (στα ψηφιακά αρκούν οι κανόνες πιο πάνω)· τα σύμβολα κομματιών όλα ίδια,
-  // γιατί η ομάδα σχήματος του ίδιου κομματιού αλλάζει από σελίδα σε σελίδα.
+  // running header changing per book section, without page number (section moves, "1.e4 c5
+  // 2.♘f3 e6" over the left column and "3.d4 cd4 4.♘d4 …" over the right): same top line on at least three pages
+  // Only on image-based pages (digital PDFs are covered above); normalize all piece symbols,
+  // since the shape cluster of the same piece varies from page to page.
   const scannedLine = (l: Line) => l.segs.every((s) => s.font.startsWith('ocr'));
-  const topKey = (l: Line) => textOf(l).replace(/[-]/g, '').replace(/\s+/g, '');
+  // paragraph-break gap: 1.55x the font size. On image-based pages it stays between 1.08
+  // and 1.25x the book's line spacing, because measured font size alone does not reflect leading:
+  // in a book with 1.53x line spacing, lines within a paragraph (gap 15.8 or 16.0 with threshold 16.0) split
+  // randomly, while with 1.19x line spacing, paragraphs (gap 23.2 with threshold 23.25) failed to split
+  const pitch = scanPitch(lines, base);
+  const paraGap = (l: Line, prev: Line | null) => {
+    const limit = 1.55 * Math.max(base, prev?.size ?? base);
+    return pitch > 0 && prev !== null && scannedLine(prev) && scannedLine(l) ? Math.min(Math.max(limit, 1.08 * pitch), 1.25 * pitch) : limit;
+  };
+  const stripEdgePageNum = (s: string) =>
+    s
+      .replace(/^\d{1,4}\s+(?=(?:1\s?\.|1\s+[a-hKQRBN♔-♟¢£¤¥¦-]|[A-Z][\p{L}]{2,}))/u, '')
+      .replace(/(?<=\s)\d{1,4}$/, '')
+      .trim();
+  const topKey = (l: Line) => stripEdgePageNum(textOf(l)).replace(/[-♔-♟¢£¤¥¦]/g, '').replace(/\s+/g, '');
+  const isOpeningMoveHeader = (raw: string) => {
+    const s = stripEdgePageNum(raw);
+    return (
+      s.length >= 6 &&
+      s.length <= 90 &&
+      /^1\s?\.?\s?(?:[KQRBN♔-♟¢£¤¥¦-]?[a-h][1-8]|O-O|0-0)/.test(s) &&
+      (s.match(/[a-h][1-8]/g)?.length ?? 0) >= 2 &&
+      !/\b(?!O-O)[A-Za-z]{6,}\b/.test(s)
+    );
+  };
   const topPages = new Map<string, Set<number>>();
   for (const l of lines) {
-    if (l.y < top.get(l.page)! - 1 || !scannedLine(l)) continue;
+    if (l.y < top.get(l.page)! - 2) continue;
     const k = topKey(l);
-    // (και σύντομη κεφαλίδα μέρους όπως «1 e4 e5» στις μονές σελίδες: αρκεί που είναι η ίδια στην κορυφή τριών σελίδων)
+    // (also short section header like "1 e4 e5" or "1.e4 c5 2.Nf3 e6" across pages)
     if (k.length < 5) continue;
     if (!topPages.has(k)) topPages.set(k, new Set());
     topPages.get(k)!.add(l.page);
   }
-  // (μόνο στο ύψος όπου είναι η κεφαλίδα στις περισσότερες σελίδες: ο τίτλος στην αρχή μιας ενότητας, πιο χαμηλά,
-  // επαναλαμβάνεται κι αυτός σε κάθε ενότητα του μέρους αλλά είναι κείμενο του βιβλίου)
+  // (only at the y-position of headers on most pages: a section title lower down
+  // also repeats in every section of the part but is body text)
+  const allTops = [...top.values()].sort((a, b) => a - b);
+  const usualTopAll = allTops.length ? allTops[allTops.length >> 1] : 0;
   const scannedTops = [...top].filter(([p]) => lines.some((l) => l.page === p && scannedLine(l))).map(([, y]) => y).sort((a, b) => a - b);
-  const usualTop = scannedTops.length ? scannedTops[scannedTops.length >> 1] : 0;
-  // το συνηθισμένο μέγεθος κάθε σελίδας από εικόνα: ο αναγνώστης μετρά τα μεγέθη στην κλίμακα της εικόνας της σελίδας, που
-  // αλλάζει από σελίδα σε σελίδα· με τη βάση όλου του βιβλίου, σε μια σελίδα 15% μεγαλύτερη κάθε γραμμή με έντονη λέξη
-  // γινόταν επικεφαλίδα και οι λύσεις έσπαγαν σε κομμάτια
+  const usualTop = scannedTops.length ? scannedTops[scannedTops.length >> 1] : usualTopAll;
+  // typical font size per image-based page: the reader measures sizes in each page image's scale, which
+  // varies per page; using the book-wide base, on a 15% larger page every line with a bold word
+  // became a heading and solutions broke into fragments
   const pageBase = new Map<number, number>();
   {
     const by = new Map<number, number[]>();
     for (const l of lines) if (scannedLine(l)) (by.get(l.page) ?? by.set(l.page, []).get(l.page)!).push(Math.round(l.size * 10) / 10);
     for (const [pg, xs] of by) if (xs.length >= 5) pageBase.set(pg, mode(xs));
   }
-  const runningTop = (l: Line) => scannedLine(l) && l.y >= top.get(l.page)! - 1 && l.y >= usualTop - 1.5 * base && (topPages.get(topKey(l))?.size ?? 0) >= 3;
-  // (σελίδες από εικόνα με έντονα: η κύρια γραμμή φαίνεται από το πάχος, όχι από το σχήμα της γραμμής)
+  // a chapter's score table ("25 points and above  Excellent", "15 points  Pass mark") is printed larger than the
+  // body text; its rows became headings, named games after "Excellent" and opened empty games of their own
+  const rowOf = (l: Line) => l.segs.map((s) => s.text).join(' ').trim();
+  const scoreRow = (l: Line) => /^\W{0,3}(?:\S\s)?\d{1,3}\s?points?/i.test(rowOf(l));
+  const scorePages = new Set(lines.filter(scoreRow).map((l) => l.page));
+  const scoreLine = (l: Line) => scoreRow(l) || (scorePages.has(l.page) && /^\W{0,3}(?:excellent|very good|good|pass\s?mark)\W{0,3}$/i.test(rowOf(l)));
+  const runningTop = (l: Line) => {
+    if (l.y < top.get(l.page)! - 2) return false;
+    const refTop = scannedLine(l) ? usualTop : usualTopAll;
+    if (l.y < refTop - 1.5 * base) return false;
+    const count = topPages.get(topKey(l))?.size ?? 0;
+    if (scannedLine(l) && count >= 3) return true;
+    // Digital / embedded-OCR PDFs: strip repeating opening-move running headers ("1.e4 c5 2.Nf3 e6 3.c3 Nf6")
+    // or any top-margin running header repeating verbatim on >= 3 pages
+    if (isOpeningMoveHeader(textOf(l)) && count >= 2) return true;
+    return !scannedLine(l) && count >= 3 && textOf(l).length < 85;
+  };
+  // (image-based pages with bold text: main line is detected by stroke weight, not line geometry)
   const ppBold =Object.keys(roles).some((f) => f.startsWith('ocr-') && (roles[f] === 'main' || roles[f] === 'top'));
   const role = (font: string, text: string): FontRole => (roles[font] === 'piece' && text.trim().length > 2 ? 'prose' : (roles[font] ?? 'prose'));
-  // παλιές figurine γραμματοσειρές με Latin-1 / PUA σύμβολα: συλλέγουμε τα (font, char) που εμφανίζονται ως κομμάτια
-  // (πριν από τετράγωνο ή σε προαγωγή) και τα χαρτογραφούμε σταθερά σε `DIGITAL_FIG_BASE` (U+F100–U+F1FF) σε όλο το έγγραφο
+  // legacy figurine fonts with Latin-1 / PUA symbols: collect (font, char) pairs appearing as pieces
+  // (before a square or in promotion) and map them consistently to `DIGITAL_FIG_BASE` (U+F100-U+F1FF) document-wide
   const figChars = new Set<string>();
-  const repeatedFigPositions=new Map<string,number>();
   for (const l of lines) {
     for (let i = 0; i < l.segs.length; i++) {
       const s = l.segs[i];
@@ -2258,7 +2678,6 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       for (let m = FONT_FIG_RE.exec(s.text); m; m = FONT_FIG_RE.exec(s.text)) {
         const ch = m[0];
         if (!isMappableFig(ch)) continue;
-        if(isFigPos(l.segs,i,l.size,ch,m.index)) {const key=s.font+'\0'+ch;repeatedFigPositions.set(key,(repeatedFigPositions.get(key)??0)+1);}
         if (pieceFont) {
           if (FIGURINE_FONT_RE.test(s.font) || isFigPos(l.segs, i, l.size, ch, m.index)) figChars.add(`${s.font}\0${ch}`);
         } else if (/\p{Co}/u.test(ch) && isFigPos(l.segs, i, l.size, ch, m.index)) {
@@ -2267,7 +2686,21 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       }
     }
   }
-  for(const [key,n]of repeatedFigPositions)if(n>=3&&!/[²³¹×÷]/.test(key.slice(-1)))figChars.add(key);
+  // (a letter of a text font, only when every use of it in that font is before a square, at least 3 times:
+  // never a letter of a word, such as a name with "ë")
+  const letterFigs = new Map<string, number>();
+  for (const l of lines) {
+    for (const s of l.segs) {
+      if (s.font === SYMBOL_FONT || s.font.startsWith('ocr')) continue;
+      for (const m of s.text.matchAll(LETTER_FIG_RE)) {
+        const key = `${s.font}\0${m[0]}`;
+        if (letterFigs.get(key) === -1) continue;
+        const fig = /(?:^|[\s(.…])$/.test(s.text.slice(0, m.index)) && AFTER_FIG_SQ_RE.test(s.text.slice(m.index + 1));
+        letterFigs.set(key, fig ? (letterFigs.get(key) ?? 0) + 1 : -1);
+      }
+    }
+  }
+  for (const [key, n] of letterFigs) if (n >= 3) figChars.add(key);
   const figs = new Map<string, string>();
   const mapFig = (font: string, ch: string): string => {
     const key = `${font}\0${ch}`;
@@ -2279,10 +2712,10 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     }
     return c;
   };
-  // σελίδες από εικόνα, βιβλία με μία κίνηση ανά γραμμή: ο αριθμός, η κίνηση του
-  // Λευκού και η κίνηση του Μαύρου είναι πάντα στο ίδιο x. Από εκεί σώζονται: γραμμή-κίνηση που δεν βγήκε έντονη (το
-  // πάχος δύο λεπτών γραμμάτων, «♖e1», δεν μετριέται πάντα) και κίνηση του Μαύρου που έμεινε μόνη της («c5» από το
-  // «1 … c5»: ο εντοπισμός γραμμών δεν είδε ούτε τον αριθμό ούτε τις κουκκίδες).
+  // image-based pages, one-move-per-line books: the move number, White's move,
+  // and Black's move are always at the same x. This recovers: a move line not detected as bold (the
+  // weight of two thin glyphs, "♖e1", is not always measured) and an orphaned Black move ("c5" from
+  // "1 ... c5": line detection missed both the number and the dots).
   const isMain = (s: Seg) => role(s.font, s.text) === 'main' || role(s.font, s.text) === 'top';
   const rowText = (l: Line) => l.segs.map((s) => s.text.trim()).join(' ');
   const pageLeft = new Map<number, number>();
@@ -2308,9 +2741,9 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       if (!l.segs.some(isMain) || !PP_MOVE_ROW_RE.test(rowText(l))) continue;
       const off = pageLeft.get(l.page)!;
       starts.push(l.x - off);
-      // (οι θέσεις των κινήσεων από τον αριθμό της γραμμής τους: η σελίδα μπορεί να είναι σκαναρισμένη λοξά)
-      // (από το τέλος του αριθμού: ο αριθμός αρχίζει πάντα στο ίδιο x και η κίνηση ακολουθεί, άρα με δύο ψηφία πάει
-      // δεξιότερα· και από τα κομμάτια, όχι τη γραμμή: στη δεξιά στήλη μόνο το x της γραμμής είναι μετατοπισμένο)
+      // (move positions relative to their line's move number: the page may be scanned skewed)
+      // (from the end of the number: the number always starts at the same x and the move follows, so two digits shift
+      // right; and from spans, not the line: in the right column only the line's x is shifted)
       if (l.segs.length === 3 && /^[.…\s]+$/.test(l.segs[1].text)) black.push(l.segs[2].x - l.segs[0].end);
       else if (l.segs.length === 2) white.push(l.segs[1].x - l.segs[0].end);
     }
@@ -2319,22 +2752,59 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     whiteX = usualOf(white);
     blackX = usualOf(black);
   }
-  /** ο αριθμός της τελευταίας γραμμής-κίνησης της παρτίδας: σελίδα και x */
+  /** move number of the game's last move-line: page and x */
   let lastNum: { page: number; x: number; end: number; num: string; white: boolean } | null = null;
-  // σελίδα από εικόνα: τίτλος με κεφαλαία σε έντονα ή βαριά γράμματα στο μέγεθος του κειμένου («QUICK REPERTOIRE»,
-  // «COMPLETE GAMES»: το μέγεθος δεν τον ξεχωρίζει)
+  // image-based page: uppercase title in bold or heavy text at body size ("QUICK REPERTOIRE",
+  // "COMPLETE GAMES": font size alone does not distinguish it)
+  // heading whose size the image reader measured as the body's ("Pawn endings" beside "CHAPTER 3", 9.5 pt like the text
+  // below it): its letters are over twice as wide as the text's (bold, at heading weight, a few words of letters only). Width per letter of each word box, as a fraction of the
+  // line's size; only words with boxes of their own (one box for a whole line of words, on a black bar, measures nothing)
+  const perLetter = (l: Line): number | null => {
+    const ws = l.segs.filter((sg) => /\p{L}{2,}/u.test(sg.text));
+    if (!ws.length || ws.some((sg, k) => k && sg.x < ws[k - 1].end - 1)) return null;
+    const n = ws.reduce((m, sg) => m + sg.text.length, 0);
+    return n >= 5 && l.size > 0 ? ws.reduce((m, sg) => m + sg.end - sg.x, 0) / n / l.size : null;
+  };
+  const letterW = (() => {
+    const ws = lines.filter((l) => scannedLine(l) && !l.diagram && l.segs.length >= 6).map(perLetter).filter((w): w is number => w !== null).sort((p, q) => p - q);
+    return ws.length >= 20 ? ws[ws.length >> 1] : null;
+  })();
+  const wideLine = (l: Line) => letterW !== null && !l.diagram && l.segs.length <= 4 && l.segs.every((sg) => sg.font === 'ocr-h' && /^\p{L}[\p{L}'’-]*$/u.test(sg.text)) && l.size <= base * 1.02 && (perLetter(l) ?? 0) >= 2.2 * letterW;
+  // section headings of a scanned chapter printed in bold at body size ("Positions without pawns"), which the reader also
+  // marks bold in plain text now and then: a short line of words from a capital, mostly bold, without a final stop, that repeats part of
+  // the chapter's "Contents" box (its lines, without their √ marks, joined), on a later page of the same chapter
+  const norm = (t: string) => t.replace(/[√✓✔]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const contents: Array<{ page: number; text: string }> = [];
+  for (const c of lines) {
+    if (c.diagram || !scannedLine(c) || !/^contents$/i.test(textOf(c))) continue;
+    const box: string[] = [];
+    let y = c.y;
+    for (const o of lines.filter((o) => o.page === c.page && o.y < c.y && !o.diagram && Math.min(...o.segs.map((sg) => sg.x)) < c.x + 3 * c.size).sort((p, q) => q.y - p.y)) {
+      if (y - o.y > (box.length ? 2.2 : 3.2) * c.size) break;
+      box.push(o.segs.map((sg) => sg.text).join(' '));
+      y = o.y;
+    }
+    if (box.length >= 2) contents.push({ page: c.page, text: ` ${norm(box.join(' '))} ` });
+  }
+  const subhead = (l: Line): boolean => {
+    if (!contents.length || l.diagram || !scannedLine(l) || l.segs.length > 8) return false;
+    const box = contents.filter((c) => c.page < l.page).pop();
+    if (!box || contents.some((c) => c.page === l.page) || !/^\p{Lu}/u.test(l.segs[0].text) || !l.segs.every((sg) => /^\p{L}[\p{L}'’-]*$/u.test(sg.text))) return false;
+    const t = norm(l.segs.map((sg) => sg.text).join(' '));
+    return t.replace(/ /g, '').length >= 5 && l.segs.filter((sg) => /^ocr-[bh]/.test(sg.font)).length * 2 > l.segs.length && box.text.includes(` ${t} `);
+  };
   const capsLine = (l: Line) => ppBold && !l.diagram && l.segs.every((s) => /^ocr-[bh]$/.test(s.font)) && /^[\p{Lu}\d\s.,:'’&–-]{4,40}$/u.test(textOf(l)) && /\p{Lu}{4}/u.test(textOf(l));
-  // τίτλος ενότητας στην κορυφή σελίδας από εικόνα («1.e4 c5 2.♘f3 e6 3.d4 cd4» / «4.♘d4 ♘c6 5.♘b5 d6
-  // 6.♗f4 e5» / «QUICK REPERTOIRE», πάνω δεξιά): οι κινήσεις του μέρους και από κάτω ο τίτλος με κεφαλαία. Η διάταξη σε
-  // στήλες τον βάζει στην αρχή της δεξιάς στήλης, δηλαδή μετά από όλο το κείμενο της αριστερής. Πάει στην αρχή της
-  // σελίδας, ο τίτλος πρώτος (από αυτόν ξεκινά η νέα ενότητα) και μετά οι κινήσεις της.
+  // section title at the top of an image page ("1.e4 c5 2.♘f3 e6 3.d4 cd4" / "4.♘d4 ♘c6 5.♘b5 d6
+  // 6.♗f4 e5" / "QUICK REPERTOIRE", top right): the part's moves with the uppercase title below. Column
+  // layout places it at the start of the right column, after all the left-column text. It belongs at the top of
+  // the page, title first (the new section starts from it) followed by its moves.
   let seq = all;
   if (ppBold) {
     for (let k = 0; k < seq.length; k++) {
       const h = seq[k];
       if (!capsLine(h) || h.y < top.get(h.page)! - 9 * base) continue;
-      // οι έντονες γραμμές με κινήσεις ακριβώς από πάνω του (ως 6: «Part 11 1.e4 c5 2.♘f3 e6 rare lines» / «3.b4» /
-      // «3.b3» / «3.c4» / «3.♘c3»· ένα διάγραμμα ανάμεσα δεν μετρά)
+      // bold move lines directly above it (up to 6: "Part 11 1.e4 c5 2.♘f3 e6 rare lines" / "3.b4" /
+      // "3.b3" / "3.c4" / "3.♘c3"; a diagram in between does not count)
       const block: number[] = [];
       let below = h;
       for (let j = k - 1; j >= 0 && block.length < 6; j--) {
@@ -2346,8 +2816,8 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
         below = l;
       }
       if (!block.length) continue;
-      // (όχι το τέλος μιας παρτίδας με την παραπομπή από κάτω: «… 66.a7 ♖g1 0-1» / «ENDING 22», και σε απόκομμα λίγων
-      // γραμμών, όπου όλα είναι «στην κορυφή»· οι κινήσεις μιας κεφαλίδας ενότητας δεν έχουν αποτέλεσμα)
+      // (not the end of a game with a reference below: "… 66.a7 ♖g1 0-1" / "ENDING 22", or in a few-line snip
+      // where everything is "at the top"; section header moves have no game result)
       if (block.some((j) => /(?:^|\s)(?:1[-–]0|0[-–]1|½[-–]½|1\/2[-–]1\/2)(?=\s|$)/.test(rowText(seq[j])))) continue;
       const first = seq.findIndex((l) => l.page === h.page);
       const rest = seq.filter((_, j) => j !== k && !block.includes(j));
@@ -2355,10 +2825,138 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       seq = rest;
     }
   }
+  // a diagram in a different column from its text, with a label above it ("Diagram 10-2") that the text repeats on its own
+  // line where the position applies: the board goes in before the reference and not at the height of its top, where
+  // it cut the solution in half ("2...♔c6 3.♔a7 ♔c7!" stayed before the board and the main line was lost). The label above
+  // the board is dropped (also from the line where it stuck to the text of the other column); the reference stays.
+  {
+    const LABEL_RE = /^Diagram\s?(?:Ex\.\s?)?\d{1,3}\s?-\s?\d{1,3}/;
+    const squeeze = (t: string) => t.replace(/\s+/g, '');
+    for (const d of seq.filter((l) => l.diagram)) {
+      // (the label in the board's column, a little above it; lines of the other column may come between)
+      const lab = seq.find((l) => l.page === d.page && !l.diagram && scannedLine(l) && Math.abs(l.x - d.x) <= 2 * base && l.y >= d.y && l.y - d.y <= 2.5 * base);
+      if (!lab) continue;
+      const m = LABEL_RE.exec(textOf(lab));
+      if (!m) continue;
+      const key = squeeze(m[0]);
+      const refs = seq.filter((l) => l !== lab && l.page === d.page && !l.diagram && scannedLine(l) && Math.abs(l.x - d.x) > 3 * base && squeeze(textOf(l)) === key);
+      if (refs.length !== 1) continue;
+      // the pieces of the label at the start of the line
+      let n = 0;
+      let got = '';
+      while (n < lab.segs.length && got.length < key.length) got += squeeze(lab.segs[n++].text);
+      if (got !== key) continue;
+      const rest = lab.segs.slice(n).filter((g, i) => i > 0 || g.text.trim());
+      const next = seq.filter((l) => l !== d);
+      if (rest.length) next[next.indexOf(lab)] = { ...lab, x: rest[0].x, segs: rest };
+      else next.splice(next.indexOf(lab), 1);
+      next.splice(next.indexOf(refs[0]), 0, d);
+      seq = next;
+    }
+  }
+  // a test's boards labeled by a letter code just above each one, at its left edge ("F-4 ★★", two columns of boards
+  // with both labels on one line): the board's label, taken out of the line; only in a book with at least 3 of them
+  {
+    const CODE_RE = /^[A-Z][-–]\d{1,2}$/;
+    const found: Array<{ d: Line; lab: Line; k: number }> = [];
+    for (const d of seq) {
+      if (!d.diagram || d.diagram.label || !scannedLine(d)) continue;
+      // (the board's own left edge, not its line's column)
+      const x = d.diagram.x ?? d.x;
+      const code = (sg: Line['segs'][number]) => CODE_RE.test(sg.text.trim().replace(/^>|<$/g, '')) && Math.abs(sg.x - x) <= 2 * base;
+      const lab = seq.find((l) => l.page === d.page && !l.diagram && scannedLine(l) && l.y >= d.y && l.y - d.y <= 2.5 * base && l.segs.some(code));
+      if (lab) found.push({ d, lab, k: lab.segs.findIndex(code) });
+    }
+    if (found.length >= 3) {
+      const drop = new Map<Line, Set<number>>();
+      for (const { d, lab, k } of found) {
+        seq[seq.indexOf(d)] = { ...d, diagram: { ...d.diagram!, label: lab.segs[k].text.trim().replace(/^>|<$/g, '').replace('–', '-') } };
+        const gone = drop.get(lab) ?? new Set<number>();
+        // (with the difficulty stars that follow it)
+        for (let j = k; j < lab.segs.length && (j === k || /^[★☆*]+$/.test(lab.segs[j].text.trim())); j++) gone.add(j);
+        drop.set(lab, gone);
+      }
+      for (const [lab, gone] of drop) {
+        const rest = lab.segs.filter((_, j) => !gone.has(j));
+        const at = seq.indexOf(lab);
+        if (rest.length) seq[at] = { ...lab, x: rest[0].x, segs: rest };
+        else seq.splice(at, 1);
+      }
+    }
+  }
+  // an exercise page's boards labeled "Ex. 1-5" just above each one, at its left edge, two columns to a page: the label
+  // comes in pieces (">Ex." | "1-5<"), both labels of a row on one line, or not at all where the reader lost it. Each
+  // label read goes to its board; on a page of two columns with as many boards each, the boards the reader left
+  // without one are numbered from those read, down each column, when at least two of them agree
+  {
+    const num = (t: string) => (t === 'to' ? '10' : t.replace(/[lI|]/g, '1').replace(/[oO]/g, '0'));
+    const EX_RE = /^[>)\-–\s]*Ex\s?\.?\s?([\dlI|oO]{1,2})\s?[-–]\s?([\dlI|oO]{1,2}|to)(?![\d])\s?[<(\-–:]*$/;
+    const boards = seq.filter((d) => d.diagram && !d.diagram.label && scannedLine(d));
+    const read = new Map<Line, { ch: number; n: number; lab: Line; segs: number[] }>();
+    for (const d of boards) {
+      const x = d.diagram!.x ?? d.x;
+      for (const l of seq) {
+        if (l.page !== d.page || l.diagram || !scannedLine(l) || l.y < d.y || l.y - d.y > 2.5 * base) continue;
+        const k = l.segs.findIndex((sg) => Math.abs(sg.x - x) <= 2 * base);
+        if (k < 0) continue;
+        let m: RegExpExecArray | null = null;
+        let j = k;
+        for (; j < Math.min(l.segs.length, k + 3) && l.segs[j].x < x + 10 * base; j++) {
+          m = EX_RE.exec(l.segs.slice(k, j + 1).map((sg) => sg.text.trim()).join(' '));
+          if (m) break;
+        }
+        if (!m) continue;
+        const used = [];
+        for (let u = k; u <= j; u++) used.push(u);
+        // (with the difficulty stars that follow it)
+        for (let u = j + 1; u < l.segs.length && /^[★☆*]+$/.test(l.segs[u].text.trim()); u++) used.push(u);
+        read.set(d, { ch: Number(num(m[1])), n: Number(num(m[2])), lab: l, segs: used });
+        break;
+      }
+    }
+    if (read.size >= 3) {
+      const label = new Map<Line, string>();
+      for (const [d, r] of read) if (r.n >= 1) label.set(d, `${r.ch}-${r.n}`);
+      for (const page of new Set(boards.map((d) => d.page))) {
+        const on = boards.filter((d) => d.page === page).sort((p, q) => (p.diagram!.x ?? p.x) - (q.diagram!.x ?? q.x));
+        const cols: Line[][] = [];
+        for (const d of on) {
+          const last = cols[cols.length - 1];
+          if (last && (d.diagram!.x ?? d.x) - (last[0].diagram!.x ?? last[0].x) < 8 * base) last.push(d);
+          else cols.push([d]);
+        }
+        const k = cols[0]?.length ?? 0;
+        if (cols.length !== 2 || k < 2 || k > 4 || cols[1].length !== k) continue;
+        for (const c of cols) c.sort((p, q) => q.y - p.y);
+        const known = cols.flatMap((c, ci) => c.map((d, ri) => ({ d, at: ci * k + ri, r: read.get(d) }))).filter((o) => o.r);
+        // (the numbering most of them agree on: a label read with a digit lost, "Ex. 4-11" for 14-11, follows it too)
+        const votes = new Map<string, number>();
+        for (const o of known) votes.set(`${o.r!.ch}:${o.r!.n - o.at}`, (votes.get(`${o.r!.ch}:${o.r!.n - o.at}`) ?? 0) + 1);
+        const [top, second] = [...votes.entries()].sort((p, q) => q[1] - p[1]);
+        if (!top || top[1] < 2 || (second && second[1] >= top[1])) continue;
+        const [ch, first] = top[0].split(':').map(Number);
+        if (first < 1) continue;
+        cols.forEach((c, ci) => c.forEach((d, ri) => label.set(d, `${ch}-${first + ci * k + ri}`)));
+      }
+      const drop = new Map<Line, Set<number>>();
+      for (const [, r] of read) {
+        const gone = drop.get(r.lab) ?? new Set<number>();
+        for (const u of r.segs) gone.add(u);
+        drop.set(r.lab, gone);
+      }
+      for (const [d, lb] of label) seq[seq.indexOf(d)] = { ...d, diagram: { ...d.diagram!, label: lb } };
+      for (const [lab, gone] of drop) {
+        const rest = lab.segs.filter((_, j) => !gone.has(j));
+        const at = seq.indexOf(lab);
+        if (rest.length) seq[at] = { ...lab, x: rest[0].x, segs: rest };
+        else seq.splice(at, 1);
+      }
+    }
+  }
   const out: Paragraph[] = [];
   let cur: Paragraph | null = null;
   let prev: Line | null = null;
-  // η εσοχή της τελευταίας γραμμής της παραγράφου (η πρώτη έχει συχνά δική της εσοχή)
+  // indentation of the paragraph's last line (the first line often has its own indentation)
   let lastIndent = 0;
   for (const l of seq) {
     if (l.diagram) {
@@ -2368,9 +2966,9 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       continue;
     }
     if (ppBold) {
-      fixDotRow(l.segs);
-      // κίνηση του Μαύρου χωρίς τον αριθμό της, αμέσως μετά από γραμμή με κίνηση του Λευκού μόνο: παίρνει τον αριθμό
-      // εκείνης. Μόνη της στη θέση των κινήσεων του Μαύρου («c5» → «1 … c5»), ή με τις κουκκίδες της («… exd5»).
+      fixDotRow(l.segs, l.size);
+      // Black's move without its move number, immediately after a White-only move line: it takes that line's
+      // number. Alone in Black's move column ("c5" -> "1 … c5"), or with its ellipsis ("… exd5").
       const before = lastNum && lastNum.page === l.page && lastNum.white ? lastNum : null;
       if (before && l.segs.length === 1 && blackX !== null && isMain(l.segs[0]) && PP_MOVE_RE.test(l.segs[0].text.trim())) {
         const off = l.x - before.end;
@@ -2381,46 +2979,69 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     }
     const t = textOf(l);
     if (!t) continue;
-    if(spreadFolios.has(l))continue;
-    // αριθμός σελίδας ή κεφαλίδα που επαναλαμβάνεται
+    // page number or repeating header
     if (/^\d{1,4}$/.test(t) || (pages > 8 && edge(l) && (repeated.get(t.replace(/\d+/g, '#')) ?? 0) > pages * 0.3 && t.length < 80)) continue;
     if (edge(l) && (folios.get(folio(l) ?? '') ?? 0) >= 3) continue;
     if (usualOff !== null && edge(l) && folioOff(l) === usualOff) continue;
     if (edge(l) && l.y >= top.get(l.page)! - 1 && halfHeader(t)) continue;
     if (runningTop(l)) continue;
-    // (στο OCR το μέγεθος βγαίνει από τα πλαίσια των λέξεων, άρα θέλει περισσότερη διαφορά· γραμμή χωρίς γράμματα
-    // λατινικού/ελληνικού/κυριλλικού αλφαβήτου ή γραμμή κινήσεων στη μέση παρτίδας δεν γίνεται επικεφαλίδα από ύψος γλύφων)
+    // (in OCR, size is derived from word boxes, so it needs a larger difference; a line without letters
+    // from the Latin/Greek/Cyrillic alphabet or a move line mid-game is not treated as a heading by glyph height)
     const scan = scannedLine(l);
     const rt = scan ? rowText(l) : t;
     const hasLetter = !scan || /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(rt);
     const midMove =
       scan &&
-      /^(?:(?:[2-9]|\d{2,3})(?:\s?\.(?:\s?\.\.)?|\s+)|1\s?(?:\.\.\.|…))\s?[KQRBNa-h-O0]/.test(rt) &&
+      /^(?:(?:[2-9]|\d{2,3})\s?\.(?:\s?\.\.)?|1\s?(?:\.\.\.|…))\s?[KQRBNa-h-O0]/.test(rt) &&
       /(?:[a-h][1-8]|[0O][-–][0O])/.test(rt) &&
       !/\b(?!O-O)[A-Za-z]{4,}\b/.test(rt)
-        ? (rt.match(/(?:^|\s)\d{1,3}(?:\s?\.(?:\s?\.\.)?\s?|\s+)[KQRBNa-h-O0]/g)?.length ?? 0) >= 2
+        ? (rt.match(/(?:^|\s)\d{1,3}\s?\.(?:\s?\.\.)?\s?[KQRBNa-h-O0]/g)?.length ?? 0) >= 2
           ? 'multi'
           : 'single'
         : false;
     const headScale = l.segs.every((s) => s.font === 'ocr') || midMove === 'single' ? 1.35 : 1.12;
-    const proseContinuation=l.systemOcr&&scan&&rt.trim().split(/\s+/).length>=10&&l.size<=(pageBase.get(l.page)??base)*1.6&&!capsLine(l)&&!/^(?:chapter|unit|part|section)\b/i.test(rt.trim());
-    const heading = !l.moveTable && !proseContinuation && (/^partie(?:\s+\((?:schluß|schluss|fragment|fortsetzung)\))?\s+(?:Nr\.?\s*)?\d{1,3}\.?$/i.test(t.trim()) || hasLetter && midMove !== 'multi' && (capsLine(l) || l.size > (scan ? Math.max(base, pageBase.get(l.page) ?? base) : base) * headScale));
-    // γραμμή μόνο με σύμβολα-εικόνες («⩲» που έπεσε στην επόμενη γραμμή μετά το «15.♕xa7»): συνέχεια της παραγράφου
+    const heading = hasLetter && midMove !== 'multi' && !scoreLine(l) && (capsLine(l) || wideLine(l) || subhead(l) || l.size > (scan ? Math.max(base, pageBase.get(l.page) ?? base) : base) * headScale);
+    // a heading broken over two lines whose second line the size alone missed ("The most important methods of play with the" /
+    // "bishop pair"): a short line of words right under it, at its margin and in its bold, after a line that reached the
+    // column's end without a stop
+    if (
+      !heading &&
+      scan &&
+      cur !== null &&
+      cur.heading &&
+      prev !== null &&
+      !prev.diagram &&
+      prev.page === l.page &&
+      prev.y - l.y > 0 &&
+      prev.y - l.y <= 1.7 * l.size &&
+      Math.abs(l.segs[0].x - prev.segs[0].x) <= base &&
+      l.segs.length <= 4 &&
+      /^ocr-[bh]/.test(prev.segs[0].font) &&
+      prev.segs.every((sg) => sg.font === prev!.segs[0].font) &&
+      l.segs.every((sg) => sg.font === prev!.segs[0].font && /^\p{L}[\p{L}'’-]*$/u.test(sg.text)) &&
+      endOf(prev) >= right - 3 * base &&
+      !/[.:;!?]$/.test(textOf(prev))
+    ) {
+      cur.runs.push({ text: ' ' + rowText(l), main: false });
+      prev = l;
+      continue;
+    }
+    // line with image symbols only ("⩲" wrapped to the next line after "15.♕xa7"): paragraph continuation
     const symbolsOnly = l.segs.every((s) => s.font === SYMBOL_FONT || !s.text.trim()) && cur !== null && !cur.diagram && !cur.heading;
     const caption = !symbolsOnly && (l.segs.every((s) => role(s.font, s.text) === 'caption' || roles[s.font] === 'piece') || /^(position after|(analysis )?diagram)\b/i.test(t));
     const indent = Math.round(l.x) - left;
     const gap = prev && prev.page === l.page ? prev.y - l.y : Infinity;
-    // στην αλλαγή σελίδας η παράγραφος συνεχίζει όταν η προηγούμενη δεν τελείωσε (χωρίς τελεία) με το ίδιο στυλ και την ίδια εσοχή
+    // across a page break, the paragraph continues if the previous one did not end (no period) with the same style and indentation
     const runsHere = joinSegs(l.segs, l.size, role, roles['ocr-b'] === 'main', figChars, mapFig);
     const moveLine = (x: Line | null) => !ppBold && x !== null && !x.diagram && x.segs.every((s) => s.font === 'ocr') && OCR_MOVE_LINE_RE.test(textOf(x));
-    // σελίδα από εικόνα: κεφαλίδα παρτίδας («Game 1», «GAME 12 – ...») μένει δική της παράγραφος ώστε οι επόμενες
-    // γραμμές (παίκτες, τόπος-χρονιά, κινήσεις) να ξεχωρίζουν και να διαβάζονται από το `gameHeadOf`
+    // image page: game header ("Game 1", "GAME 12 - ...") stays its own paragraph so the following
+    // lines (players, place-year, moves) stay separate and get parsed by `gameHeadOf`
     const gameLine = (x: Line | null) =>
       x !== null && !x.diagram && scannedLine(x) && /^game\s*\d{1,3}(?:$|\s*[:–—■-]\s*\S|\s+\p{Lu}\p{Ll}?\.\p{Lu})/iu.test(rowText(x));
-    if (moveLine(l)||l.moveTable) for (const r of runsHere){r.main = true;if(l.sourceBare)r.bare=true;}
-    // σελίδα από εικόνα: γραμμή μόνο με αριθμό και μία-δύο κινήσεις όπου ένα κομμάτι της βγήκε έντονο είναι όλη κύρια
-    // γραμμή (το πάχος μιας μόνης λέξης δύο γραμμάτων, «c6», δεν μετριέται πάντα: «3 … c6» έχανε την κίνηση)
-    // (ή καμία έντονη, αλλά με την εσοχή των κινήσεων της παρτίδας)
+    if (moveLine(l)) for (const r of runsHere) r.main = true;
+    // image page: a line with only a move number and one or two moves where part of it is bold is all mainline
+    // (stroke weight of a single two-letter word, "c6", isn't always measured: "3 … c6" used to drop the move)
+    // (or none bold, but matching the indentation of the game's moves)
     const moveRow = ppBold && PP_MOVE_ROW_RE.test(rowText(l));
     const atMoveIndent = moveIndent !== null && (Math.abs(l.x - (pageLeft.get(l.page) ?? left) - moveIndent) <= 5 || (lastNum !== null && lastNum.page === l.page && Math.abs(l.x - lastNum.x) <= 3));
     if (moveRow && (runsHere.some((r) => r.main) || atMoveIndent)) lastNum = { page: l.page, x: l.x, end: l.x + (l.segs[0].end - l.segs[0].x), num: l.segs[0].text.trim(), white: l.segs.length === 2 && /^[0-9]{1,3}$/.test(l.segs[0].text.trim()) };
@@ -2441,10 +3062,18 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       !/[.:!?\]]\s*$/.test(cur.runs.map((r) => r.text).join('')) &&
       (cur.runs[cur.runs.length - 1]?.main ?? false) === (runsHere.find((r) => r.text.trim())?.main ?? false) &&
       !/^[A-Za-z]{1,2}\d{0,2}(?:\.\d{1,2}){0,3}\)/.test(t);
+    // move split across a line break in a column with stretched line spacing (typesetting that spreads the column to the bottom: step
+    // 20.5 instead of 16.2, above the paragraph threshold, "20.hxg" / "6 Qxa2"): a paragraph cannot end mid-move
+    const lastRun = cur && cur.runs.length ? cur.runs[cur.runs.length - 1] : undefined;
+    const cutAcross =
+      prev !== null &&
+      prev.page === l.page &&
+      lastRun !== undefined &&
+      gap < 3 * Math.max(base, prev.size) &&
+      brokenMove(lastRun.text.trimEnd(), runsHere.find((r) => r.text.trim())?.text.trimStart() ?? '') >= 0;
     const newPara =
       !symbolsOnly &&
       (!cur ||
-      Boolean(l.moveTable) || Boolean(prev?.moveTable) ||
       Boolean(cur.diagram) ||
       centered(l) ||
       (prev !== null && centered(prev)) ||
@@ -2452,35 +3081,53 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
       moveLine(prev) ||
       gameLine(l) ||
       gameLine(prev) ||
-      // σελίδα από εικόνα: ενότητα με ετικέτα και τελεία («A. 8.a3», «B1. 11.f4»), και οι γραμμές του
-      // καταλόγου των ενοτήτων πριν από αυτήν («A. 8.a3 – page 79»)
+      // image page: section with a dotted label ("A. 8.a3", "B1. 11.f4"), and lines of the
+      // section index before it ("A. 8.a3 - page 79")
       (ppBold && /^[A-Z]\d{0,2}[a-z]?\.\s*\d{1,3}\.\S/.test(t)) ||
-      // αρχή λύσης ή παρτίδας: «859. Laurent Fressinet – Vladimir Kramnik, Paris 2016»
+      // start of a solution or game: "859. Laurent Fressinet - Vladimir Kramnik, Paris 2016"
       /^\d{1,4}[.)]\s+\p{Lu}[^\d]{0,60}?\s[–—-]\s\p{Lu}/u.test(t) ||
       heading ||
       caption ||
       cur.heading ||
       cur.caption ||
-      (gap > 1.55 * Math.max(base, prev?.size ?? base) && !carry) ||
+      (gap > paraGap(l, prev) && !carry && !cutAcross) ||
       (prev !== null && prev.page !== l.page && /^[A-Za-z]{1,2}\d{0,2}(?:\.\d{1,2}){0,3}\)\s/.test(t)) ||
       (Math.abs(indent - cur.indent) > 4 && /^[A-Za-z]{1,2}\d{0,2}(?:\.\d{1,2}){0,3}\)/.test(t)));
     const runs = runsHere;
+    // (move split across a line break: start index in the paragraph's last span, or -1)
+    let glue = -1;
     if (newPara) {
       cur = { page: l.page, indent, heading, caption, runs: [], text: '', ...(centered(l) ? { centered: true } : {}) };
       out.push(cur);
     } else if (cur && cur.runs.length) {
-      // συνέχεια της παραγράφου στην επόμενη γραμμή: κενό, ή ένωση λέξης που κόπηκε με παύλα
+      // paragraph continuation on the next line: space, or joining a hyphenated word
       const last = cur.runs[cur.runs.length - 1];
       const next = runs.find((r) => r.text.trim())?.text.trimStart() ?? '';
+      const cut = brokenMove(last.text.trimEnd(), next);
       if (/\S-$/.test(last.text) && (/(?:^|[^\p{L}])\p{L}-$|\d-$/u.test(last.text) || /^\p{Lu}/u.test(next) || (/(?:^|[\s.…])[0O]-(?:[0O]-)?$/.test(last.text) && /^[0O]/.test(next)))) {
-        // η παύλα μένει, χωρίς κενό: «d-» «pawn», «f1-» «bishop», «e7-» «e5», «Vasiukov-» «Gheorghiu», το ροκέ «10.0-» «0»
+        // keep the hyphen, no space: "d-" "pawn", "f1-" "bishop", "e7-" "e5", "Vasiukov-" "Gheorghiu", castling "10.0-" "0"
       } else if (/[a-zα-ω]-$/i.test(last.text) && /^[a-zα-ω]/.test(next)) last.text = last.text.slice(0, -1);
       else if (/[\uF100-\uF1FF]$/.test(last.text) && AFTER_FIG_SQ_RE.test(next)) {
-        // σύμβολο κομματιού στο τέλος γραμμής πριν από τετράγωνο στην επόμενη: χωρίς κενό
+        // piece symbol at end of line before a square on the next: no space
+      } else if (cut >= 0) {
+        // move split across a line break: no space
+        last.text = last.text.trimEnd();
+        glue = cut;
       } else if (!/\s$/.test(last.text)) last.text += ' ';
       (cur.lineStarts ??= []).push(cur.runs.reduce((n, r) => n + r.text.length, 0));
     }
-    for (const r of runs) {
+    for (const run of runs) {
+      // move split across a line break: strip leading spaces and keep it in one span; if weight
+      // changes there ("15.♖" regular, "xf1 c4" bold), its prefix joins the continuation, like the move number in `tokenize`
+      const r = glue >= 0 ? { ...run, text: run.text.trimStart() } : run;
+      if (glue >= 0 && !r.text) continue;
+      const prevRun = cur!.runs[cur!.runs.length - 1];
+      if (glue >= 0 && prevRun && (prevRun.main !== r.main || Boolean(prevRun.top) !== Boolean(r.top))) {
+        r.text = prevRun.text.slice(glue) + r.text;
+        prevRun.text = prevRun.text.slice(0, glue);
+        if (!prevRun.text) cur!.runs.pop();
+      }
+      glue = -1;
       const last = cur!.runs[cur!.runs.length - 1];
       if (last && last.main === r.main && Boolean(last.top) === Boolean(r.top)) last.text += r.text;
       else cur!.runs.push({ ...r });
@@ -2488,224 +3135,39 @@ export function toParagraphs(lines: Line[], roles: Record<string, FontRole>): Pa
     lastIndent = indent;
     prev = l;
   }
-  const ocrPages = new Set(all.filter((l) => l.segs.some((s) => s.font.startsWith('ocr'))).map((l) => l.page));
-  for (const p of out) {
-    p.text = p.runs.map((r) => r.text).join('');
-    if (ocrPages.has(p.page)) p.ocr = true;
-  }
+  for (const p of out) p.text = p.runs.map((r) => r.text).join('');
   return out;
 }
 
-/** Isolated numbered OCR move rows can lose bold styling. Promote only a
- * consecutive legal opening of at least four printed plies from move one. */
-export function recoverOcrMoveRows(paragraphs: Paragraph[]): Paragraph[] {
-  const candidates = paragraphs.flatMap((p,i) => {
-    if (!p.ocr || p.diagram) return [];
-    const reversed=/^([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?[!?]*|O-O(?:-O)?)\s+(\d{1,3})\s*(?:[.…*]\s*){2,}$/.exec(p.text.trim());
-    const source=reversed?`${reversed[2]}...${reversed[1]}`:p.text;
-    const ts = tokenize([{text:source,main:true,ocr:true}]);
-    const ms = ts.filter((t) => t.k === 'move');
-    if (ms.length !== 1 || ms[0].num === null) return [];
-    const prose = ts.filter(t=>t.k==='text').map(t=>t.raw).join('').replace(/diagramm?/ig,'');
-    if (/[\p{L}\p{N}]/u.test(prose)) return [];
-    return [{i,ply:(ms[0].num-1)*2+(ms[0].black?1:0),san:ms[0].san,reordered:reversed?source:null}];
-  });
-  const promoted = new Set<number>();
-  const inside = new Set<number>();
-  for (let k=0;k<candidates.length;k++) {
-    if(candidates[k].ply!==0)continue;
-    const pos=Position.fromFen(START_FEN);const chain:number[]=[];
-    for(let j=k;j<candidates.length;j++) {
-      const c=candidates[j];if(c.ply!==chain.length)break;
-      const move=pos.parseSan(c.san);if(!move||!pos.legalMoves().includes(move))break;
-      pos.makeMove(move);chain.push(c.i);
-    }
-    if(chain.length>=4){for(const i of chain)promoted.add(i);for(let i=chain[0];i<=chain[chain.length-1];i++)inside.add(i);}
-  }
-  return paragraphs.map((p,i)=>{
-    if(promoted.has(i)){
-      const reordered=candidates.find(c=>c.i===i)?.reordered;
-      return reordered?{...p,heading:false,text:reordered,runs:[{text:reordered,main:true}],lineStarts:undefined}:{...p,heading:false,runs:p.runs.map(r=>({...r,main:true}))};
-    }
-    if(inside.has(i)&&p.ocr&&p.heading&&p.text.trim().split(/\s+/).length<=6&&/^(?:schwarz|weiß|wenn|dann|einfach|black|white|if|then)\b/i.test(p.text.trim())&&!turnOf(p.text))return {...p,heading:false};
-    return p;
-  });
-}
-
-/** Normalize a consistently German PDF before generic OCR/glyph inference.
- * Conversion keeps character positions and run styling intact. */
+/**
+ * Book using German notation (Sf3, Dd1-e2, Td8: `hasGermanPieceNotation`, contributed by R. L.): piece letters
+ * are converted to English before the parser, across digital text, OCR, and snips. Positions and styles are preserved.
+ */
 export function normalizePdfNotation(paragraphs: Paragraph[]): Paragraph[] {
   if (!hasGermanPieceNotation(paragraphs.map((p) => p.text).join('\n'))) return paragraphs;
   return paragraphs.map((p) => {
     if (!p.runs.length) return p;
-    const source = p.runs.map((r) => r.text).join('');
-    const text = germanPieceLetters(source);
-    let at = 0;
-    const runs = p.runs.map((r) => {
-      const part = text.slice(at, at + r.text.length);
-      at += r.text.length;
-      return { ...r, text: part };
-    });
-    return { ...p, text, runs };
+    const runs = germanRuns(p.runs);
+    return { ...p, runs, text: runs.map((r) => r.text).join('') };
   });
 }
 
-export function recoverMoveTableRows(lines:Line[]):void{
-  for(const l of lines){
-    if(l.diagram||!l.segs.every(s=>s.font.startsWith('ocr')))continue;
-    let text=l.segs.map(s=>s.text).join(' ').trim();
-    if(!/^\d{1,3}\s*\.?\s*(?:Castles|Kt|[KQRBPO])/.test(text))continue;
-    text=splitDescriptivePair(normalizeDescriptiveOcr(text));
-    const matches=[...text.matchAll(new RegExp(DESC_SRC,'g'))];
-    if(matches.length<2||text.replace(new RegExp(DESC_SRC,'g'),'').replace(/\([a-z]\)|[\d.#!?+,;\s-]/g,'').trim())continue;
-    text=text.replace(/^(\d{1,3})\s*\.?\s*/,'$1. ');
-    l.segs=[{text,x:l.segs[0].x,end:l.segs.at(-1)!.end,font:'ocr-b'}];
-    l.moveTable=true;
-  }
-  const rows=lines.filter(l=>!l.diagram&&l.segs.every(s=>s.font.startsWith('ocr'))&&/^\d{1,3}\s+/.test(l.segs.map(s=>s.text).join(' '))&&l.segs.length<=4);
-  const groups:Line[][]=[];
-  for(const row of rows){const g=groups.find(g=>g[0].page===row.page&&Math.abs(g[0].segs[0].x-row.segs[0].x)<row.size*1.5);if(g)g.push(row);else groups.push([row]);}
-  for(const group of groups){
-    const algebraic=(s:string)=>isOcrMove(s.replace(/×/g,'x'))||/^(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)$/.test(s.trim());
-    const pairs=group.filter(l=>l.segs.length===3&&l.segs.slice(1).every(s=>algebraic(s.text)));
-    if(pairs.length<3)continue;
-    const xs=pairs.map(l=>l.segs[1].x).sort((a,b)=>a-b),zs=pairs.map(l=>l.segs.at(-1)!.x).sort((a,b)=>a-b);
-    const white=xs[xs.length>>1],black=zs[zs.length>>1];if(black-white<group[0].size*3)continue;
-    for(const l of group){
-      const moves=l.segs.slice(1).filter(s=>!/^\.{2,3}$/.test(s.text.trim()));
-      if(!moves.length||moves.length>2||!moves.every(s=>algebraic(s.text)))continue;
-      const n=l.segs[0];if(!/^\d{1,3}$/.test(n.text.trim()))continue;
-      l.sourceBare=true;
-      n.text=n.text.trim()+(l.segs.some(s=>/^\.{2,3}$/.test(s.text.trim()))||moves[0].x>(white+black)/2?'...':'.');
-      for(const s of moves)if(/^(?:ab|ba|bc|cb|cd|dc|de|ed|ef|fe|fg|gf|gh|hg)$/.test(s.text.trim()))s.text=s.text.trim()[0]+'x'+s.text.trim()[1];
-      l.segs=[n,...moves];
-      for(const s of l.segs)s.font='ocr-b';
-      l.moveTable=true;
-    }
-  }
-}
-
-/** Numbered exercise questions can precede a board across a page break. */
-export function linkQuestionPrompts(paragraphs:Paragraph[]):Paragraph[]{
-  for(let i=0;i<paragraphs.length;i++){
-    const p=paragraphs[i];if(p.diagram)continue;
-    const m=/^(\d{1,4})[.)]\s+((?:White|Black)\b.*(?:move|play).*)$/i.exec(p.text.trim());if(!m)continue;
-    const next=paragraphs.slice(i+1,i+4).find(q=>q.diagram);
-    if(!next?.diagram||next.diagram.label||next.page>p.page+1)continue;
-    Object.assign(next.diagram,{label:m[1],labelExplicit:true,caption:m[2],turn:turnOf(m[2])});
-    p.text='';p.runs=[];
-  }
-  return paragraphs;
-}
-
-/** A printed move number can be separated from its move by a page or column
- * break. Transfer only an explicitly introduced pending number, never a folio. */
-export function bridgeOcrMoveNumbers(paragraphs:Paragraph[]):void{
-  for(let i=1;i<paragraphs.length;i++){
-    const prev=paragraphs[i-1],next=paragraphs[i];
-    if(!prev.ocr||!next.ocr||prev.diagram||next.diagram||next.heading||next.page-prev.page>1||!next.runs.length)continue;
-    let number=/\b(?:clearly|error|move|played|plays)\s+(\d{1,3})\s*$/i.exec(prev.text)?.[1];
-    if(!number){
-      const end=prev.text.trimEnd();
-      for(let digits=1;digits<=3;digits++){
-        const n=end.slice(-digits);if(!/^\d+$/.test(n))continue;
-        const prefix=end.slice(0,-digits);
-        if(!/(?:⟦[^⟧]+⟧|[KQRBN♔-♟\uE000-\uF8FF][a-h1-8]?[x×]?[a-h][1-8])[+#!?]*\s*$/.test(prefix))continue;
-        const last=tokenize([{text:prefix,main:true}],true).filter(t=>t.k==='move').at(-1);
-        if(last?.num!==null&&last?.num!==undefined&&last.black&&Number(n)===last.num+1){number=n;break;}
-      }
-    }
-    if(!number||!/^\s*(?:(?:\.\s*){2,3}|…|⟦|[KQRBN♔-♟\uE000-\uF8FF][a-h1-8x×])/.test(next.text))continue;
-    const cut=prev.text.lastIndexOf(number);let length=cut;
-    prev.runs=prev.runs.flatMap(r=>{const n=Math.min(length,r.text.length);length-=n;return n?[{...r,text:r.text.slice(0,n)}]:[];});
-    prev.text=prev.text.slice(0,cut);
-    next.runs[0]={...next.runs[0],text:number+' '+next.runs[0].text.trimStart(),bare:true};
-    next.text=next.runs.map(r=>r.text).join('');
-  }
-}
-
-/** Ολόκληρο το βιβλίο σε παραγράφους. */
+/** The entire book split into paragraphs. */
 export async function readPdfBook(file: string, opts: ReadOptions = {}): Promise<PdfBook> {
-  return pdfBookFromLines(await readPdfLines(file,opts));
-}
-
-/** Deterministic layout/notation stage, also reusable for extraction regressions. */
-export function pdfBookFromLines(reading:Awaited<ReturnType<typeof readPdfLines>>):PdfBook {
-  const { title, author, pages, ocrPages, boards } = reading;
-  const warnings=[...(reading.warnings??[])];
-  const lines=reconstructDescriptiveTables(reading.lines,(page,raw,corrected)=>warnings.push({page,text:`Ανάκτηση αριθμού κίνησης ${raw} → ${corrected} / Move number recovered from table order.`}));
-  recoverMoveTableRows(lines);
+  const { title, author, pages, lines, ocrPages, boards, boardPngs } = await readPdfLines(file, opts);
   const fonts = fontRoles(lines);
-  const paragraphs=linkQuestionPrompts(recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts))));
-  if(paragraphs.some(p=>p.text.includes('⟦')))bridgeOcrMoveNumbers(paragraphs);
-  if(paragraphs.some(p=>p.text.includes('⟦'))){
-    const firstDiagram=paragraphs.findIndex(p=>p.diagram);
-    const prefix=paragraphs.slice(0,firstDiagram<0?paragraphs.length:firstDiagram);
-    const numbered=prefix.flatMap(p=>tokenize(p.runs,true).flatMap(t=>t.k==='move'&&t.num!==null?[{page:p.page,move:t}]:[]));
-    if(numbered.length&&numbered[0].move.num!>1)warnings.push({page:numbered[0].page,text:'Απόσπασμα πριν από το πρώτο διάγραμμα / Opening fragment has no starting position in this page range; review the preceding pages.'});
-  }
-  // In older books move tables use the same weight as the prose. Geometry and
-  // complete descriptive tokens, rather than a font-wide bold guess, identify them.
-  for(const p of paragraphs){
-    if(!p.ocr||p.diagram)continue;
-    const text=squeezeDescriptive(p.text.replace(/[—–−]/g,'-').replace(/×/g,'x'));
-    const moves=[...text.matchAll(new RegExp(DESC_SRC,'g'))];
-    if(moves.length<2||!/(?:^|\s)\d{1,3}\.\s*/.test(text))continue;
-    const rest=text.replace(new RegExp(DESC_SRC,'g'),'').replace(/\([a-z]\)|[\d.#!?+,;\s—–−-]/g,' ').trim().split(/\s+/).filter(Boolean);
-    const headers=/^White\s+Black/i.test(text)&&moves.length>=4;
-    if(rest.length>(headers?8:Math.min(10,moves.length/2)))continue;
-    p.text=text;p.heading=false;p.caption=false;p.runs=[{text,main:true}];
-  }
-  for(const p of paragraphs){
-    if(!p.ocr||p.diagram||!p.text.includes('⟦'))continue;
-    const ts=tokenize([{text:p.text,main:true}],true),moves=ts.filter(t=>t.k==='move');
-    const prose=ts.filter(t=>t.k==='text').map(t=>t.raw).join('').replace(/[\s\d.,;:!?+−–—…-]/g,'');
-    if(moves.length>=4&&moves.filter(t=>t.num!==null).length>=2&&!prose){p.heading=false;p.caption=false;p.runs=[{text:p.text,main:true,bare:true}];}
-    else {
-      const lead=/^\s*\d{1,3}\s+(?:⟦[^⟧]+⟧[!?]*)/.exec(p.text);
-      if(lead){p.heading=false;p.caption=false;p.runs=[{text:lead[0],main:true,bare:true},{text:p.text.slice(lead[0].length),main:false,bare:true}];}
-    }
-  }
-  // Numbered illustrations referenced by the surrounding explanation are not
-  // exercise IDs. Keep their display number without splitting the discussion.
-  if(paragraphs.some(p=>p.text.includes('⟦'))){
-    const labels=new Set(paragraphs.flatMap(p=>p.diagram?.label?[p.diagram.label]:[])),refs=new Set<string>();
-    for(const p of paragraphs)for(const m of p.text.matchAll(/\bdiagram\s*(\d{1,4})|\((\d{1,4})\)/gi)){const n=m[1]??m[2];if(labels.has(n))refs.add(n);}
-    for(const p of paragraphs)if(p.diagram?.label&&refs.has(p.diagram.label)){p.diagram.displayLabel=p.diagram.label;p.diagram.inlineIllustration=paragraphs.some(q=>q.text.includes('('+p.diagram!.label+')'));p.diagram.illustration=true;p.diagram.label=null;p.diagram.labelExplicit=false;}
-    const used=new Set(paragraphs.flatMap(p=>p.diagram?.displayLabel?[p.diagram.displayLabel]:[]));
-    for(let i=0;i<paragraphs.length;i++){
-      const d=paragraphs[i].diagram;if(!d||d.label||d.displayLabel)continue;
-      const nearby=paragraphs.slice(i+1,i+4).filter(p=>p.page===paragraphs[i].page&&!p.diagram).map(p=>p.text).join(' ');
-      const m=/\bposition\s*\(\s*(\d{1,4})\s*\)/i.exec(nearby);
-      if(m&&!used.has(m[1])){d.displayLabel=m[1];d.illustration=true;d.inlineIllustration=false;used.add(m[1]);}
-    }
-    for(let i=0;i<paragraphs.length;i++){
-      const range=/\bdiagrams?\s+(\d{1,4})\s*[-–—]\s*(\d{1,4})/i.exec(paragraphs[i].text);if(!range)continue;
-      const first=+range[1],count=+range[2]-first+1;if(count<4||count>20)continue;
-      const grid=paragraphs.slice(i+1).filter(p=>p.diagram&&p.page<=paragraphs[i].page+1).slice(0,count);
-      if(grid.length!==count||new Set(grid.map(p=>p.page)).size!==1||grid.some(p=>!p.diagram!.label))continue;
-      const xs=grid.map(p=>p.diagram!.x??0),lo=Math.min(...xs),hi=Math.max(...xs);if(hi-lo<30)continue;
-      const col=(p:Paragraph)=>Math.round(((p.diagram!.x??0)-lo)/(hi-lo));
-      grid.sort((a,b)=>col(a)-col(b)||(b.diagram!.y??0)-(a.diagram!.y??0));
-      const matches=grid.filter((p,j)=>Number(p.diagram!.label)===first+j).length;
-      if(matches<count-1)continue;
-      grid.forEach((p,j)=>{if(Number(p.diagram!.label)!==first+j){const old=p.diagram!.label;p.diagram!.label=String(first+j);warnings.push({page:p.page,text:`Ανάκτηση αριθμού διαγράμματος ${old} → ${first+j} / Diagram number recovered from printed range and grid.`});}});
-    }
-  }
-  const ordinals=['first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
-  for(const p of paragraphs){const m=/^(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+game[. ]*$/i.exec(p.text.trim());if(m){p.text='Game '+(ordinals.indexOf(m[1].toLowerCase())+1);p.heading=true;p.runs=[{text:p.text,main:false}];}}
-  return { title, author, pages, paragraphs, fonts, ocrPages, boards, warnings };
+  return { title, author, pages, paragraphs: normalizePdfNotation(toParagraphs(lines, fonts)), fonts, ocrPages, boards, ...(boardPngs ? { boardPngs } : {}) };
 }
 
-/** Ένα ορθογώνιο μιας σελίδας («Απόκομμα»): σε κλάσματα της σελίδας όπως φαίνεται, 0–1 από πάνω αριστερά. */
+/** A rectangle on a page ("Snip"): in fractions of the displayed page, 0-1 from top-left. */
 export interface PdfClip {
   page: number;
   box: { x: number; y: number; w: number; h: number };
 }
 
 /**
- * Ένα κομμάτι της σελίδας (`pw` × `ph` pt) μέσα στο ορθογώνιο `box`: το κέντρο του. Το y των κομματιών είναι προς τα πάνω:
- * του κειμένου η γραμμή βάσης, ενός διαγράμματος η πάνω πλευρά του (τετράγωνο πλάτους `w`).
+ * A page item (`pw` × `ph` pt) inside `box`: checked by its center. Item y points upward:
+ * baseline for text, top edge for a diagram (square of width `w`).
  */
 export function insideBox(box: PdfClip['box'], pw: number, ph: number): (it: Item) => boolean {
   return (it) => {
@@ -2716,22 +3178,21 @@ export function insideBox(box: PdfClip['box'], pw: number, ph: number): (it: Ite
 }
 
 /**
- * «Απόκομμα» σε ψηφιακό PDF: το κείμενο του ίδιου του PDF μέσα σε κάθε ορθογώνιο, με τη σειρά τους και χωρίς OCR (τα
- * figurines και τα έντονα της κύριας γραμμής όπως είναι στο PDF), με τα διαγράμματα (γραμματοσειρά ή εικόνα) και τα
- * σύμβολα-εικόνες που είναι μέσα του. Οι ρόλοι των γραμματοσειρών κρίνονται από όλες τις σελίδες των αποκομμάτων, όχι
- * μόνο από τα κομμάτια τους (σε λίγες γραμμές οι κινήσεις σε έντονα μπορεί να είναι περισσότερες από το κείμενο).
- * `null`: κάποιο ορθογώνιο δεν έχει κανονικό κείμενο (σκαναρισμένη σελίδα, κείμενο-«σκουπίδια», τίποτα μέσα του), οπότε
- * τα αποκόμματα διαβάζονται από την εικόνα τους. Με τον αναγνώστη σελίδων (PP-OCR) και όταν οι κινήσεις του κειμένου δεν
- * διαβάζονται (σύμβολα κομματιών χωρίς ToUnicode, κείμενο από OCR του Acrobat/ABBYY): επίσης `null`.
+ * "Snip" on a digital PDF: the PDF's own text within each rectangle, in order and without OCR (preserving
+ * figurines and bold mainline moves as in the PDF), along with diagrams (font or image) and
+ * inline symbol images inside it. Font roles are inferred across all snip pages, not
+ * just their selected items (in a few lines, bold moves may outnumber prose).
+ * `null`: a rectangle has no valid text (scanned page, garbage text, or empty), so
+ * snips are read from their images instead. Also `null` when using the page reader (PP-OCR) or when text moves are
+ * unreadable (piece glyphs missing ToUnicode, or Acrobat/ABBYY OCR text).
  */
 export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<ReadOptions, 'signal' | 'diagramNet' | 'ppocr'> = {}): Promise<PdfBook | null> {
-  const glyphNet=new GlyphNet();
   const lib = await loadPdfjs();
   const task = openDocument(lib, file);
   const net = opts.diagramNet === undefined ? findDiagramNet() : opts.diagramNet;
   const pack = opts.ppocr === undefined ? findPpocr() : opts.ppocr;
-  // χαλασμένες κινήσεις: κάτω από το 60% των λέξεων με τετράγωνο είναι καθαρές κινήσεις (όπως στο `textWarning`), από
-  // `min` λέξεις και πάνω (σε καθαρά ψηφιακά βιβλία, με 12 στις σελίδες τους, σχεδόν ποτέ)
+  // garbled moves: under 60% of words containing a square are clean moves (as in `textWarning`), for
+  // `min` or more words (almost never happens in clean digital books, with 12 across their pages)
   const badMoves = (s: { squares: number; clean: number }, min: number) => s.squares >= min && s.clean < s.squares * 0.6;
   const scan = { squares: 0, clean: 0 };
   const crops: Array<Gray | null> | undefined = net ? [] : undefined;
@@ -2740,7 +3201,7 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
     const doc = await task.promise.catch((e: unknown) => {
       throw openError(e);
     });
-    /** κάθε σελίδα μία φορά (και με πολλά αποκόμματα): τα κομμάτια της και οι γραμμές της για τους ρόλους */
+    /** each page once (even with multiple snips): its items and lines for font role detection */
     const pages = new Map<number, { rest: Item[]; diagrams: Item[]; syms: Item[]; boards: Item[]; pics: Array<ReturnType<typeof imageRect>>; pw: number; ph: number }>();
     const whole: Line[] = [];
     const lines: Line[] = [];
@@ -2756,14 +3217,14 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
           const { diagrams, rest } = findDiagrams(textItems(lib, await page.getTextContent().catch(() => null), view, vp.height));
           if (textQuality(rest) !== 'good') return null;
           const imgs = await pageImages(lib, page).catch(() => []);
-          // σκαναρισμένη σελίδα με κρυφό κείμενο OCR: μια εικόνα καλύπτει τη σελίδα
+          // scanned page with hidden OCR text: an image covers the page
           if (imgs.some((im) => Math.abs(im.ctm[0] * im.ctm[3] - im.ctm[1] * im.ctm[2]) > vp.width * vp.height * 0.5)) return null;
           const mt = moveTokens(rest.map((it) => it.str).join(' '));
           scan.squares += mt.squares;
           scan.clean += mt.clean;
-          const syms = await symbolItems(lib, page, view, vp.height,glyphNet).catch(() => []);
+          const syms = await symbolItems(lib, page, view, vp.height).catch(() => []);
           const boards = (await pictureBoards(imgs, view, vp.width, vp.height, cells, crops)).items;
-          // οι μεγάλες εικόνες (όχι σύμβολα στο μέγεθος γράμματος): σελίδα από σκανάρισμα σε λωρίδες, φόντο, διαγράμματα
+          // large images (not glyph-sized symbols): striped scan page, background, diagrams
           const pics = imgs.map((im) => imageRect(im.ctm, view)).filter((r) => r.w > 40 && r.h > 40);
           d = { rest, diagrams, syms, boards, pics, pw: vp.width, ph: vp.height };
           pages.set(c.page, d);
@@ -2777,8 +3238,8 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
       const boards = d.boards.filter(inside);
       const diags = d.diagrams.filter(inside);
       if (!rest.length && !boards.length && !diags.length) return null;
-      // κείμενο πάνω σε εικόνα (κρυφό στρώμα OCR πάνω από σκανάρισμα): και λίγες χαλασμένες κινήσεις αρκούν (σελίδα
-      // ασκήσεων)· με καθαρές κινήσεις μένει το κείμενο (ψηφιακά βιβλία με φόντο-εικόνα κάτω από το κείμενο)
+      // text over image (hidden OCR layer above a scan): even a few garbled moves suffice (puzzle
+      // page); with clean moves the text is kept (digital books with a background image behind text)
       if (pack && rest.length) {
         const { pics, ph } = d;
         const onPic = rest.filter((it) => {
@@ -2790,18 +3251,17 @@ export async function readPdfClips(file: string, clips: PdfClip[], opts: Pick<Re
       }
       lines.push(...pageLines([...annotateDiagrams(boards, rest), ...diags, ...boards, ...d.syms.filter(inside)], c.page));
     }
-    // χαλασμένες κινήσεις στις σελίδες των αποκομμάτων: από την εικόνα, με τον αναγνώστη σελίδων
+    // garbled moves on snip pages: fall back to image reading via the page reader
     if (pack && badMoves(scan, 12)) return null;
     const fonts = fontRoles(whole);
     const boards = await finishBoards(lines, cells, net, crops, opts.signal);
-    return { title: '', author: '', pages: doc.numPages, paragraphs: linkQuestionPrompts(recoverOcrMoveRows(normalizePdfNotation(toParagraphs(lines, fonts)))), fonts, ocrPages: 0, boards };
+    return { title: '', author: '', pages: doc.numPages, paragraphs: normalizePdfNotation(toParagraphs(lines, fonts)), fonts, ocrPages: 0, boards };
   } finally {
-    await glyphNet.close();
     await task.destroy();
   }
 }
 
-/** Ένα ορθογώνιο της εικόνας (μέσα στα όριά της). */
+/** A rectangle within the image (clamped to its bounds). */
 export function cropGray(img: Gray, x0: number, y0: number, x1: number, y1: number): Gray {
   const a = Math.max(0, Math.floor(x0));
   const b = Math.max(0, Math.floor(y0));

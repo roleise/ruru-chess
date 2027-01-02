@@ -1,24 +1,33 @@
 /**
- * Σύνδεση με ένα δωμάτιο της «Παρτίδας με φίλο» (WebSocket προς τον server του relay/). Ξανασυνδέεται μόνη της,
- * κρατά τη διαφορά ρολογιού με τον server και δίνει την κατάσταση που στέλνει εκείνος.
- * Χωρίς εξαρτήσεις από το υπόλοιπο Ruru: τη χρησιμοποιεί και η σελίδα του φίλου.
+ * Connection to a "Play with a Friend" room (WebSocket to the relay/ server). Reconnects automatically,
+ * tracks clock offset against the server, and exposes server-sent state.
+ * Zero dependencies on the rest of Ruru: also used by the friend web page.
  */
 import { useEffect, useRef, useState } from 'react';
-import { isOwlEmote, type OwlEmoteId } from '../../core/emotes.ts';
-import type { ClientMsg, RoomState, ServerMsg } from '../../core/online.ts';
+import type { OwlEmoteId } from '../../core/emotes.ts';
+import { retryDelay, type ClientMsg, type RoomState, type ServerMsg } from '../../core/online.ts';
 
 export type Role = 'host' | 'guest' | 'spectator';
+
+export interface RoomEmote {
+  seq: number;
+  by: 'host' | 'guest';
+  name: string;
+  id: OwlEmoteId;
+  at: number;
+}
 
 export interface RoomConn {
   status: 'connecting' | 'open' | 'retrying' | 'gone';
   role: Role | null;
   state: RoomState | null;
   online: { host: boolean; guest: boolean };
-  /** ώρα του server − ώρα μας (χιλιοστά) */
+  /** server time minus local time (milliseconds) */
   offset: number;
-  /** τελευταίο σφάλμα από τον server (π.χ. «illegal») */
+  /** latest error from the server (e.g. "illegal") */
   error: string | null;
-  lastEmote: { seq: number; by: 'host' | 'guest'; name: string; id: OwlEmoteId } | null;
+  /** latest ephemeral Owl Emote received from the relay */
+  lastEmote: RoomEmote | null;
   send: (m: ClientMsg) => void;
 }
 
@@ -39,7 +48,7 @@ export function useOnlineRoom(server: string, id: string, token: string | null, 
   const [online, setOnline] = useState({ host: false, guest: false });
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [lastEmote, setLastEmote] = useState<RoomConn['lastEmote']>(null);
+  const [lastEmote, setLastEmote] = useState<RoomEmote | null>(null);
   const emoteSeq = useRef(0);
   const wsRef = useRef<WebSocket | null>(null);
   const tokenRef = useRef(token);
@@ -79,18 +88,18 @@ export function useOnlineRoom(server: string, id: string, token: string | null, 
           setState(m.state);
           setOnline(m.online);
           setError(null);
-        } else if (m.t === 'emote' && (m.by === 'host' || m.by === 'guest') && isOwlEmote(m.id)) {
-          setLastEmote({ seq: ++emoteSeq.current, by: m.by, name: String(m.name ?? ''), id: m.id });
+        } else if (m.t === 'emote') {
+          setLastEmote({ seq: ++emoteSeq.current, by: m.by, name: m.name, id: m.id, at: m.at });
         } else if (m.t === 'error') setError(m.msg);
       };
       ws.onclose = (ev) => {
         clearInterval(ping);
         if (wsRef.current === ws) wsRef.current = null;
         if (!alive) return;
-        // 4404: το δωμάτιο δεν υπάρχει (έληξε ή λάθος link)
+        // 4404: room does not exist (expired or invalid link)
         if (ev.code === 4404) return setStatus('gone');
         setStatus('retrying');
-        timer = setTimeout(connect, Math.min(10_000, 1000 * 2 ** retry++));
+        timer = setTimeout(connect, retryDelay(retry++, 10_000));
       };
     };
     connect();

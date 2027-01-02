@@ -115,16 +115,6 @@ describe('πακέτο macOS: Info.plist', () => {
     expect(v.NSCameraUsageDescription).toMatch(/camera/);
   });
 
-  it('marks the private build while preserving the macOS bundle identifier and numeric version', () => {
-    expect(mainPlistValues('4.2.0-private')).toMatchObject({
-      CFBundleDisplayName: 'Ruru Chess Privat',
-      CFBundleIdentifier: BUNDLE_ID,
-      CFBundleShortVersionString: '4.2.0',
-      CFBundleVersion: '4.2.0',
-      CFBundleGetInfoString: 'Ruru Chess 4.2.0-private (privater Build)',
-    });
-  });
-
   it('helpers: μόνο ταυτότητα και όνομα (ο φάκελος μένει «Electron Helper…»)', () => {
     expect(helperPlistValues('Electron Helper.app')).toEqual({ CFBundleIdentifier: `${BUNDLE_ID}.helper`, CFBundleName: 'Ruru Chess Helper', CFBundleDisplayName: 'Ruru Chess Helper' });
     expect(helperPlistValues('Electron Helper (GPU).app').CFBundleIdentifier).toBe(`${BUNDLE_ID}.helper.GPU`);

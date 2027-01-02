@@ -1,14 +1,14 @@
 /**
- * Οι Φίλοι μέσα στις καρτέλες «Παίξε με φίλο» και «Κοινή ανάλυση»:
- *  - `GameFriendList`: οι online φίλοι κάτω από το «Φτιάξε link»· «Πρόσκληση» = παρτίδα με το χρώμα και το
- *    ρολόι της κάρτας.
- *  - `AnalysisInvitePick`: κουτάκια για φίλους και ομάδες· η πρόσκληση φεύγει μόλις ξεκινήσει η ανάλυση.
- *  - `ShareInvite`: «Κάλεσε φίλους» μέσα σε κοινή ανάλυση που τρέχει.
+ * Friends inside the "Play" and "Shared analysis" tabs:
+ *  - `GameInviteList`: online friends, or teams (open challenge), in the match invitation; "Invite" =
+ *    game with the chosen color and clock.
+ *  - `AnalysisInvitePick`: checkboxes for friends and teams; the invite is sent once analysis starts.
+ *  - `ShareInvite`: "Invite friends" inside a running shared analysis.
  */
 import { useState } from 'react';
 import { Check, Swords, UserPlus } from 'lucide-react';
 import type { Friend, TeamRow } from '../../core/social.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { accountOf, inviteToGame, inviteToRoom, SOCIAL_HERE, togglePending, useSocial, type InviteInfo } from './social.ts';
 import { Avatar, statusLabel, TeamAvatar } from './FriendsPanel.tsx';
@@ -20,7 +20,7 @@ const ORDER = { analysis: 0, game: 1, online: 1, away: 2, offline: 3 } as const;
 const sortFriends = (a: Friend, b: Friend) => ORDER[a.p.s] - ORDER[b.p.s] || a.name.localeCompare(b.name);
 const trim = (s: string) => s.replace(/\/+$/, '');
 
-/** Ο λογαριασμός των Φίλων, μόνο στο κύριο παράθυρο (εκεί είναι η σύνδεση). */
+/** Friends account, only in the main window (where the connection lives). */
 function useAccount() {
   const ui = useApp((s) => s.settings?.ui) as Record<string, unknown> | undefined;
   return SOCIAL_HERE ? accountOf(ui) : null;
@@ -54,13 +54,13 @@ function TeamWho({ t }: { t: TeamRow }) {
       <TeamAvatar t={t} size={28} />
       <span className="fr-who">
         <span className="fr-name">{t.name}</span>
-        <span className="fr-status">{LT("όλη η ομάδα · {count} {unit}", "whole team · {count} {unit}", { count: t.count, unit: t.count === 1 ? L('μέλος', 'member') : L('μέλη', 'members') })}</span>
+        <span className="fr-status">{L(`όλη η ομάδα · ${t.count} ${t.count === 1 ? 'μέλος' : 'μέλη'}`, `whole team · ${t.count} ${t.count === 1 ? 'member' : 'members'}`)}</span>
       </span>
     </>
   );
 }
 
-/** Μηνύματα όταν δεν υπάρχει ποιον να καλέσεις (ή null όταν υπάρχει). */
+/** Messages when there is no one to invite (or null when there is). */
 function emptyNote(status: string, accepted: number, online: number): string | null {
   if (status === 'terms') return L('Δέξου πρώτα τους όρους στη στήλη «Φίλοι» των Βάσεων.', 'First accept the terms in the Friends column of Databases.');
   if (status !== 'open') return L('Σύνδεση με τους Φίλους…', 'Connecting to Friends…');
@@ -70,73 +70,77 @@ function emptyNote(status: string, accepted: number, online: number): string | n
 }
 
 // ---------------------------------------------------------------------------
-// «Παίξε με φίλο»
+// "Match" in "Play": the Friend and Team choices of the invitation (InvitePanel)
 
-export function GameFriendList({ color, tc, onSend }: { color: Color; tc: string; onSend?: () => void }) {
+export function GameInviteList({ to, color, tc, onSend }: { to: 'friend' | 'team'; color: Color; tc: string; onSend?: () => void }) {
   const acc = useAccount();
   const status = useSocial((s) => s.status);
+  const teams = useSocial((s) => s.teams);
   const { accepted, online, offline } = useFriends();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (!SOCIAL_HERE) return null;
-  const head = (
-    <div className="kb-card-h">
-      <h2>{L('ή κάλεσε φίλο', 'or invite a friend')}</h2>
-      {acc && status === 'open' && online.length > 0 && (
-        <span className="kb-pill plain">
-          <span className="kb-dot on" />
-          {online.length} online
-        </span>
-      )}
-    </div>
-  );
   if (!acc)
     return (
-      <section className="kb-card ff" aria-label={L('Κάλεσε φίλο', 'Invite a friend')}>
-        {head}
-        <p className="ff-hint">
-          {L('Με λογαριασμό στους Φίλους (στήλη «Φίλοι» στις Βάσεις) καλείς φίλους κατευθείαν από εδώ.', 'With a Friends account (the Friends column in Databases) you can invite friends straight from here.')}
-        </p>
-      </section>
+      <p className="ff-hint">
+        {L('Με λογαριασμό στους Φίλους (στήλη «Φίλοι» στις Βάσεις) καλείς φίλους και ομάδες κατευθείαν από εδώ.', 'With a Friends account (the Friends column in Databases) you can invite friends and teams straight from here.')}
+      </p>
     );
-  const note = emptyNote(status, accepted.length, online.length);
+  const myTeams = teams.filter((t) => t.state === 'member').sort((a, b) => a.name.localeCompare(b.name));
+  const note =
+    to === 'friend'
+      ? emptyNote(status, accepted.length, online.length)
+      : status !== 'open'
+        ? emptyNote(status, 0, 0)
+        : myTeams.length
+          ? null
+          : L('Δεν είσαι μέλος σε καμία ομάδα· φτιάξε μία στη στήλη «Φίλοι» των Βάσεων.', 'You are not in any team; create one in the Friends column of Databases.');
 
-  const send = async (f: Friend) => {
-    setBusy(f.id);
+  // "Play" opens the game (waiting for the opponent) as soon as the invite is sent
+  const send = async (key: string, t: { peer?: string; team?: string }) => {
+    setBusy(key);
     setError(null);
     onSend?.();
-    // η «Παίξε με φίλο» ανοίγει την παρτίδα (που περιμένει τον φίλο) μόλις φύγει η πρόσκληση
-    const e = await inviteToGame(f.id, { color, tc });
+    const e = await inviteToGame(t, { color, tc });
     setBusy(null);
     if (e) setError(e);
   };
+  const button = (key: string, t: { peer?: string; team?: string }) => (
+    <button type="button" className="kb-btn sm" disabled={busy !== null} onClick={() => void send(key, t)}>
+      <Swords aria-hidden />
+      {busy === key ? L('Αποστολή…', 'Sending…') : L('Πρόσκληση', 'Invite')}
+    </button>
+  );
 
   return (
-    <section className="kb-card ff" aria-label={L('Κάλεσε φίλο', 'Invite a friend')}>
-      {head}
+    <>
       {note ? (
         <p className="ff-hint">{note}</p>
       ) : (
         <div className="ff-list">
-          {online.map((f) => (
-            <div key={f.id} className="ff-row">
-              <Who f={f} />
-              <button type="button" className="kb-btn sm" disabled={busy !== null} onClick={() => void send(f)}>
-                <Swords aria-hidden />
-                {busy === f.id ? L('Αποστολή…', 'Sending…') : L('Πρόσκληση', 'Invite')}
-              </button>
-            </div>
-          ))}
+          {to === 'team'
+            ? myTeams.map((t) => (
+                <div key={t.id} className="ff-row">
+                  <TeamWho t={t} />
+                  {button(`t:${t.id}`, { team: t.id })}
+                </div>
+              ))
+            : online.map((f) => (
+                <div key={f.id} className="ff-row">
+                  <Who f={f} />
+                  {button(f.id, { peer: f.id })}
+                </div>
+              ))}
         </div>
       )}
-      {status === 'open' && offline > 0 && <p className="ff-foot">{LT("{count} εκτός σύνδεσης", "{count} offline", { count: offline })}</p>}
+      {to === 'friend' && status === 'open' && offline > 0 && <p className="ff-foot">{L(`${offline} εκτός σύνδεσης`, `${offline} offline`)}</p>}
+      {to === 'team' && !note && <p className="ff-foot">{L('Ανοιχτή πρόκληση: παίζει όποιος δεχτεί πρώτος, οι άλλοι βλέπουν.', 'Open challenge: whoever accepts first plays, the others watch.')}</p>}
       {error && <div className="kb-callout danger ff-err">{error}</div>}
-    </section>
+    </>
   );
 }
 
 // ---------------------------------------------------------------------------
-// «Κοινή ανάλυση»: πριν ξεκινήσει
+// "Shared analysis": before starting
 
 export function AnalysisInvitePick() {
   const acc = useAccount();
@@ -147,7 +151,7 @@ export function AnalysisInvitePick() {
   const { accepted, online } = useFriends();
   if (!acc) return null;
   const myTeams = teams.filter((t) => t.state === 'member').sort((a, b) => a.name.localeCompare(b.name));
-  // οι online φίλοι, και όσοι έχουν ήδη επιλεγεί (π.χ. από τη στήλη «Φίλοι») ακόμη κι αν είναι εκτός σύνδεσης
+  // online friends, plus those already selected (e.g. from the "Friends" sidebar) even if offline
   const shown = [...online, ...friends.filter((f) => f.state === 'friend' && f.p.s === 'offline' && pending?.peers.includes(f.id))];
   const note = myTeams.length ? (status === 'open' ? null : emptyNote(status, 0, 0)) : emptyNote(status, accepted.length, shown.length);
 
@@ -189,7 +193,7 @@ export function AnalysisInvitePick() {
 }
 
 // ---------------------------------------------------------------------------
-// «Κοινή ανάλυση»: ενώ τρέχει
+// "Shared analysis": while running
 
 export function ShareInvite({ server, room, info }: { server: string; room: string; info?: InviteInfo }) {
   const acc = useAccount();
@@ -198,7 +202,7 @@ export function ShareInvite({ server, room, info }: { server: string; room: stri
   const { accepted, online } = useFriends();
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState<string[]>([]);
-  // το δωμάτιο πρέπει να είναι στον ίδιο server με τους Φίλους, αλλιώς ο φίλος δεν μπορεί να μπει
+  // the room must be on the same server as Friends, otherwise the friend cannot join
   if (!acc || trim(acc.server) !== trim(server)) return null;
   const myTeams = teams.filter((t) => t.state === 'member').sort((a, b) => a.name.localeCompare(b.name));
   const note = myTeams.length ? (status === 'open' ? null : emptyNote(status, 0, 0)) : emptyNote(status, accepted.length, online.length);

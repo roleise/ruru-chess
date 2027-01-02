@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { reasonText, type EndReason } from '../../src/web/play/session.ts';
 import { setLanguage, setLocaleDict } from '../../src/web/i18n.ts';
+import privateDe from '../../src/web/locales/private/de.json';
 import de from '../../src/web/locales/de.json';
 
 describe('Spielausgang in der Oberfläche', () => {
@@ -18,7 +19,7 @@ describe('Spielausgang in der Oberfläche', () => {
     ['flag', false, 'Der Bot hat die Zeit überschritten'],
   ];
   it.each(outcomes)('zeigt %s für Verlierer %s auf Deutsch', (reason, loserIsUser, expected) => {
-    setLocaleDict('de', de);
+    setLocaleDict('de', { ...de, ...privateDe });
     setLanguage('de');
     expect(reasonText(reason, loserIsUser)).toBe(expected);
   });

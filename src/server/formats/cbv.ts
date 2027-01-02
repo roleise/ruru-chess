@@ -1,21 +1,21 @@
 /**
- * Αρχειοθήκες ChessBase (.cbv): κατάλογος μελών και αποσυμπίεση των μπλοκ τους.
- * Υλοποίηση από την ανοιχτή περιγραφή της μορφής του cbvault (itshak, MIT) — όχι
- * κώδικας της ChessBase.
+ * ChessBase archives (.cbv): member directory and block decompression.
+ * Implemented from the open cbvault format specification (itshak, MIT), not
+ * ChessBase code.
  *
- * - Κεφαλίδα 8 B: u16 8, u16 πλήθος μελών, u16 μέγεθος εγγραφής (149 στα παλιά
- *   αρχεία, 173 στα νέα), u16 3.
- * - Εγγραφή μέλους: όνομα 128 B (τελειώνει με \0), u32 θέση, u32 συμπιεσμένο και
- *   u32 αρχικό μέγεθος (οι νέες εγγραφές έχουν και 64-bit αντίγραφα).
- * - Δεδομένα μέλους: μπλοκ [u16 μήκος][u16 άγνωστο][μέθοδος u8][σώμα]· η μέθοδος
- *   είναι ανά μπλοκ: 0 αποθηκευμένο, 1 LZ, 2 Huffman, 3 Huffman και μετά LZ.
- * - LZ: ομάδες με λέξη ελέγχου u16 LE και ως 16 tokens (από το bit 15· 0 = byte,
- *   1 = κωδικός). Κωδικός: tag με high / low nibble — 0: low+3 φορές το επόμενο
- *   byte· 1: low + (b1<<4) + 0x13 φορές το b2· 2: b2 + 0x10 bytes από απόσταση
- *   (b1<<4) + low + 3· 3–15: high bytes από την ίδια απόσταση. Οι αποστάσεις
- *   φτάνουν και σε προηγούμενα μπλοκ του ίδιου μέλους.
- * - Huffman: [16 bit μέγεθος εξόδου, big-endian][256 × (4 bit μήκος n, n bit
- *   διαδρομή)][κωδικοί], όλα από το σημαντικότερο bit, χωρίς ευθυγράμμιση.
+ * - 8 B header: u16 8, u16 member count, u16 record size (149 in old
+ *   files, 173 in new), u16 3.
+ * - Member record: 128 B name (null-terminated with \0), u32 offset, u32 compressed and
+ *   u32 uncompressed size (newer records also have 64-bit copies).
+ * - Member data: blocks [u16 length][u16 unknown][u8 method][body]; method is
+ *   per block: 0 stored, 1 LZ, 2 Huffman, 3 Huffman then LZ.
+ * - LZ: groups with a u16 LE control word and up to 16 tokens (from bit 15; 0 = byte,
+ *   1 = code). Code: tag with high / low nibble: 0: next byte repeated low+3
+ *   times; 1: b2 repeated low + (b1<<4) + 0x13 times; 2: b2 + 0x10 bytes from distance
+ *   (b1<<4) + low + 3; 3-15: high bytes from the same distance. Distances
+ *   can span into previous blocks of the same member.
+ * - Huffman: [16-bit output size, big-endian][256 × (4-bit length n, n-bit
+ *   path)][codes], all MSB-first, unaligned.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,7 +28,7 @@ export interface CbvMember {
   size: number;
 }
 
-/** Έξοδος που μεγαλώνει (το δηλωμένο μέγεθος δεν είναι πάντα ακριβές). */
+/** Growable output buffer (the declared size is not always exact). */
 class Out {
   buf: Uint8Array;
   len = 0;
@@ -55,7 +55,7 @@ class Out {
     this.buf.fill(b, this.len, this.len + n);
     this.len += n;
   }
-  /** `n` bytes από `dist` πίσω (με επικάλυψη: επανάληψη με περίοδο `dist`). */
+  /** Copies `n` bytes from `dist` back (with overlap: repeats with period `dist`). */
   copyBack(dist: number, n: number): void {
     const from = this.len - dist;
     if (from < 0) throw new Error('Αναφορά πριν από την αρχή της εξόδου');
@@ -69,11 +69,11 @@ class Out {
   }
 }
 
-/** Αποκωδικοποίηση ροής LZ, με προσθήκη στο `out`. */
+/** Decodes an LZ stream, appending to `out`. */
 function lzDecode(input: Uint8Array, out: Out): void {
   let at = 0;
   while (at < input.length) {
-    // ένα μόνο byte στο τέλος: τελευταίο κυριολεκτικό
+    // single trailing byte: final literal
     if (at + 1 >= input.length) {
       out.push(input[at]);
       return;
@@ -81,7 +81,7 @@ function lzDecode(input: Uint8Array, out: Out): void {
     const control = input[at] | (input[at + 1] << 8);
     at += 2;
     for (let bit = 15; bit >= 0; bit--) {
-      // η ροή τελειώνει όταν τελειώσει η είσοδος (τα υπόλοιπα bits δεν σημαίνουν τίποτα)
+      // stream ends when input is exhausted (remaining bits are meaningless)
       if (at >= input.length) return;
       const t = input[at++];
       if (!(control & (1 << bit))) {
@@ -109,7 +109,7 @@ function lzDecode(input: Uint8Array, out: Out): void {
   }
 }
 
-/** Αποκωδικοποίηση μπλοκ Huffman (πίνακας με ρητές διαδρομές ανά byte). */
+/** Decodes a Huffman block (table with explicit bit paths per byte). */
 function huffmanDecode(input: Uint8Array, out: Out): void {
   let pos = 0;
   const total = input.length * 8;
@@ -120,7 +120,7 @@ function huffmanDecode(input: Uint8Array, out: Out): void {
   };
   const want = read(16);
   if (!want) return;
-  // δέντρο: κόμβος → [αριστερά, δεξιά]· θετικό = κόμβος, αρνητικό = φύλλο −(σύμβολο + 1)
+  // tree: node → [left, right]; positive = node, negative = leaf -(symbol + 1)
   const kids = new Int32Array(2 * 512);
   let nodes = 1;
   let kraft = 0;
@@ -158,7 +158,7 @@ function huffmanDecode(input: Uint8Array, out: Out): void {
   }
 }
 
-/** Αποσυμπίεση της ροής ενός μέλους (όλα τα μπλοκ με τη σειρά). */
+/** Decompresses a member stream (all blocks in order). */
 export function decodeMember(stream: Uint8Array, size: number): Uint8Array {
   const out = new Out(size);
   let at = 0;
@@ -190,7 +190,7 @@ const decodeName = (bytes: Uint8Array) => {
   }
 };
 
-/** Ο κατάλογος των μελών. */
+/** The member directory. */
 export function readCbvDirectory(fd: number, fileSize: number): CbvMember[] {
   const head = Buffer.alloc(8);
   fs.readSync(fd, head, 0, 8, 0);
@@ -211,74 +211,24 @@ export function readCbvDirectory(fd: number, fileSize: number): CbvMember[] {
   return out;
 }
 
-/** Αποσυμπιέζει όλα τα μέλη ενός .cbv στον φάκελο `dir`· επιστρέφει τις διαδρομές. */
-export function selectCbvDatabase(members: CbvMember[]): CbvMember[] {
-  const cbh = members.find((m) => /\.cbh$/i.test(m.name));
-  if (!cbh) {
-    const pgn = members.find((m) => /\.pgn$/i.test(m.name));
-    if (!pgn) throw new Error('Archive contains no database (.cbh or .pgn)');
-    return [pgn];
-  }
-  const stem = cbh.name.slice(0, -4).toLowerCase();
-  const selected = members.filter((m) => m.name.slice(0, -4).toLowerCase() === stem && /\.(cbh|cbg|cba|cbp|cbt|cbc|cbs)$/i.test(m.name));
-  for (const ext of ['.cbg', '.cbp']) {
-    if (!selected.some((m) => m.name.toLowerCase() === stem + ext)) throw new Error(`Incomplete ChessBase database: missing ${ext}`);
-  }
-  return selected;
-}
-
-export interface CbvExtractOptions {
-  databaseOnly?: boolean;
-  onProgress?: (progress: { bytes: number; totalBytes: number; member: string }) => void;
-}
-
-export function extractCbv(file: string, dir: string, options: CbvExtractOptions = {}): string[] {
+/** Decompresses all members of a .cbv archive into `dir`; returns their paths. */
+export function extractCbv(file: string, dir: string): string[] {
   const fd = fs.openSync(file, 'r');
   try {
-    const directory = readCbvDirectory(fd, fs.fstatSync(fd).size);
-    const members = options.databaseOnly ? selectCbvDatabase(directory) : directory;
-    const totalBytes = members.reduce((sum, m) => sum + m.packed, 0);
-    let completed = 0;
+    const members = readCbvDirectory(fd, fs.fstatSync(fd).size);
     fs.mkdirSync(dir, { recursive: true });
     const out: string[] = [];
     for (const m of members) {
-      const target = path.join(dir, safeFileName(path.win32.basename(m.name)));
-      const output = fs.openSync(target, 'w');
+      const stream = Buffer.alloc(m.packed);
+      fs.readSync(fd, stream, 0, m.packed, m.offset);
+      let data: Uint8Array;
       try {
-        // LZ references reach back at most 4098 bytes, including across block boundaries.
-        // Keep only that history rather than both the full compressed and decoded member.
-        let history = new Uint8Array(0);
-        let at = 0;
-        while (at < m.packed) {
-          const header = Buffer.alloc(4);
-          if (m.packed - at < 4 || fs.readSync(fd, header, 0, 4, m.offset + at) !== 4) throw new Error('Truncated block header');
-          const len = header.readUInt16LE(0);
-          at += 4;
-          if (len > m.packed - at) throw new Error('Truncated block');
-          if (len) {
-            const body = Buffer.alloc(len);
-            if (fs.readSync(fd, body, 0, len, m.offset + at) !== len) throw new Error('Truncated block');
-            const out = new Out(history.length + 65536);
-            out.append(history);
-            const mode = body[0];
-            if (mode === 0) out.append(body.subarray(1));
-            else if (mode === 1) lzDecode(body.subarray(1), out);
-            else if (mode === 2) huffmanDecode(body.subarray(1), out);
-            else if (mode === 3) {
-              const stage = new Out(65536);
-              huffmanDecode(body.subarray(1), stage);
-              lzDecode(stage.view(), out);
-            } else throw new Error(`Unknown compression method ${mode}`);
-            fs.writeFileSync(output, out.view().subarray(history.length));
-            history = out.view().slice(Math.max(0, out.len - 4098));
-          }
-          at += len;
-          options.onProgress?.({ bytes: completed + at, totalBytes, member: m.name });
-        }
+        data = decodeMember(stream, m.size);
       } catch (e) {
         throw new Error(`${path.basename(file)} → ${m.name}: ${(e as Error).message}`);
-      } finally { fs.closeSync(output); }
-      completed += m.packed;
+      }
+      const target = path.join(dir, safeFileName(path.win32.basename(m.name)));
+      fs.writeFileSync(target, data);
       out.push(target);
     }
     return out;

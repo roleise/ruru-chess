@@ -120,7 +120,7 @@ export function AutocompleteInput({
   }, [enabled, focused, dbId, kind, value]);
 
   const pick = (item: NameEntry) => {
-    suppressRef.current = true;
+    suppressRef.current = item.name !== value; // the same text brings no new search to hold back
     onChange(item.name);
     onSelectExtra?.(item);
     setOpen(false);

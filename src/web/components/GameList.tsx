@@ -1,12 +1,16 @@
-/** Λίστα παρτίδων με εικονική κύλιση (φορτώνονται μόνο οι ορατές γραμμές). */
+/** Virtualized game list (only visible rows are loaded) with resizable columns persisted in ui settings. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { api, type GameRow } from '../api.ts';
 import { L, fmtDate, fmtNum, resultText } from '../i18n.ts';
+import { useApp } from '../store.ts';
+import { setUiLater } from '../tactics/store.ts';
 import { medalsOfFlags } from '../../core/medals.ts';
 
 const PAGE = 100;
+const MIN_COL_W = 36;
+const MAX_COL_W = 520;
 
 export interface Column {
   key: string;
@@ -38,8 +42,15 @@ export const COLUMNS: Column[] = [
   { key: 'annotator', label: () => L('Σχολιαστής', 'Annotator'), width: 90, render: (r) => r.annotator },
 ];
 
+const DEFAULT_WIDTHS: Record<string, number> = Object.fromEntries(COLUMNS.map((c) => [c.key, c.width]));
+
+function clampColWidth(w: number): number {
+  return Math.max(MIN_COL_W, Math.min(MAX_COL_W, Math.round(w)));
+}
+
 interface Props {
   dbId: string;
+  previewOnly?: boolean;
   viewKey: string | null;
   count: number;
   sort: { col: string; desc: boolean };
@@ -48,21 +59,76 @@ interface Props {
   onSelect: (ids: Set<number>, focus: GameRow | null) => void;
   onOpen: (row: GameRow) => void;
   onContext?: (row: GameRow, x: number, y: number) => void;
-  /** πλήκτρο Delete στη λίστα */
+  /** Delete key in the list */
   onDeleteKey?: () => void;
-  /** ← / → στη λίστα: κίνηση πίσω / μπροστά στην προεπισκόπηση της επιλεγμένης παρτίδας */
+  /** ← / → in the list: step backward / forward in the selected game preview */
   onStep?: (dir: -1 | 1) => void;
-  /** αλλαγή δεδομένων χωρίς αλλαγή κλειδιού */
+  /** data change without key change */
   refreshToken?: number | string;
-  previewOnly?: boolean;
 }
 
-export function GameList({ dbId, viewKey, count, sort, onSort, selected, onSelect, onOpen, onContext, onDeleteKey, onStep, refreshToken, previewOnly = false }: Props) {
+export function GameList({ previewOnly, dbId, viewKey, count, sort, onSort, selected, onSelect, onOpen, onContext, onDeleteKey, onStep, refreshToken }: Props) {
+  const headRef = useRef<HTMLDivElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState<Map<number, GameRow[]>>(new Map());
   const loading = useRef(new Set<number>());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [cursor, setCursor] = useState<number>(-1);
+
+  const savedCols = useApp((s) => (s.settings?.ui as Record<string, unknown> | undefined)?.gameListCols as Record<string, number> | undefined);
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() => ({ ...DEFAULT_WIDTHS }));
+  const widthsRef = useRef(colWidths);
+  widthsRef.current = colWidths;
+
+  useEffect(() => {
+    if (!savedCols || typeof savedCols !== 'object') return;
+    const merged: Record<string, number> = { ...DEFAULT_WIDTHS };
+    for (const c of COLUMNS) {
+      const v = Number(savedCols[c.key]);
+      if (Number.isFinite(v) && v >= MIN_COL_W) merged[c.key] = clampColWidth(v);
+    }
+    setColWidths(merged);
+  }, [savedCols]);
+
+  const startResize = (colKey: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = widthsRef.current[colKey] ?? DEFAULT_WIDTHS[colKey] ?? 100;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.cursor = 'col-resize';
+    const onMove = (ev: MouseEvent) => {
+      const nextW = clampColWidth(startW + (ev.clientX - startX));
+      setColWidths((prev) => (prev[colKey] === nextW ? prev : { ...prev, [colKey]: nextW }));
+    };
+    const onUp = () => {
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      const custom: Record<string, number> = {};
+      for (const c of COLUMNS) {
+        const w = widthsRef.current[c.key];
+        if (w && w !== c.width) custom[c.key] = w;
+      }
+      setUiLater({ gameListCols: custom });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const resetColWidth = (colKey: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const def = DEFAULT_WIDTHS[colKey];
+    if (!def) return;
+    const next = { ...widthsRef.current, [colKey]: def };
+    setColWidths(next);
+    const custom: Record<string, number> = {};
+    for (const c of COLUMNS) {
+      if (next[c.key] !== c.width) custom[c.key] = next[c.key];
+    }
+    setUiLater({ gameListCols: custom });
+  };
 
   useEffect(() => {
     setPages(new Map());
@@ -78,14 +144,18 @@ export function GameList({ dbId, viewKey, count, sort, onSort, selected, onSelec
   });
   const items = rowVirtualizer.getVirtualItems();
 
+  const shown = useRef('');
+  shown.current = `${viewKey}:${refreshToken}`;
   const loadPage = useCallback(
     (p: number) => {
       if (!viewKey || loading.current.has(p)) return;
       loading.current.add(p);
+      const asked = shown.current;
       api
-        .get<{ rows: GameRow[] }>(`/api/db/${dbId}/rows?key=${encodeURIComponent(viewKey)}&offset=${p * PAGE}&limit=${PAGE}${previewOnly ? '&preview=1' : ''}`)
-        .then((r) => setPages((m) => new Map(m).set(p, r.rows)))
-        .catch(() => loading.current.delete(p));
+        .get<{ rows: GameRow[] }>(`/api/db/${dbId}/rows?key=${encodeURIComponent(viewKey)}&offset=${p * PAGE}&limit=${PAGE}${previewOnly ? "&preview=1" : ""}`)
+        // (rows of the previous list, that arrive after a new search or order, are not of this one)
+        .then((r) => shown.current === asked && setPages((m) => new Map(m).set(p, r.rows)))
+        .catch(() => shown.current === asked && loading.current.delete(p));
     },
     [dbId, viewKey, previewOnly],
   );
@@ -152,19 +222,49 @@ export function GameList({ dbId, viewKey, count, sort, onSort, selected, onSelec
     }
   };
 
-  const totalWidth = useMemo(() => COLUMNS.reduce((a, c) => a + c.width, 0), []);
+  const totalWidth = useMemo(() => COLUMNS.reduce((a, c) => a + (colWidths[c.key] ?? c.width), 0), [colWidths]);
 
   return (
     <div className="game-list" tabIndex={0} onKeyDown={onKey}>
-      <div className="gl-head" style={{ minWidth: totalWidth }}>
-        {COLUMNS.map((c) => (
-          <div key={c.key} className={`gl-cell ${c.align ?? ''}`} style={{ width: c.width }} onClick={() => c.key !== 'flags' && onSort(c.key)} title={c.key === 'flags' ? L('V βαριάντες · C σχόλια · ! σύμβολα · ↗ γραφικά · P θέση · ★ μετάλλια', 'V variations · C comments · ! symbols · ↗ graphics · P position · ★ medals') : L('Ταξινόμηση', 'Sort')}>
-            {c.label()}
-            {sort.col === c.key && (sort.desc ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
-          </div>
-        ))}
+      <div className="gl-head" ref={headRef}>
+        <div className="gl-head-inner" style={{ minWidth: totalWidth }}>
+          {COLUMNS.map((c) => {
+            const w = colWidths[c.key] ?? c.width;
+            return (
+              <div
+                key={c.key}
+                className={`gl-cell ${c.align ?? ''}`}
+                style={{ width: w }}
+                onClick={() => c.key !== 'flags' && onSort(c.key)}
+                title={
+                  c.key === 'flags'
+                    ? L('V βαριάντες · C σχόλια · ! σύμβολα · ↗ γραφικά · P θέση · ★ μετάλλια', 'V variations · C comments · ! symbols · ↗ graphics · P position · ★ medals')
+                    : L('Ταξινόμηση (σύρε το όριο για αλλαγή πλάτους)', 'Sort (drag edge to resize column)')
+                }
+              >
+                <span className="gl-label">{c.label()}</span>
+                {sort.col === c.key && (sort.desc ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+                <span
+                  className="gl-resizer"
+                  role="separator"
+                  aria-orientation="vertical"
+                  onMouseDown={(e) => startResize(c.key, e)}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => resetColWidth(c.key, e)}
+                  title={L('Σύρε για αλλαγή πλάτους · διπλό κλικ για επαναφορά', 'Drag to resize · double-click to reset')}
+                />
+              </div>
+            );
+          })}
+        </div>
       </div>
-      <div className="gl-body" ref={parentRef}>
+      <div
+        className="gl-body"
+        ref={parentRef}
+        onScroll={(e) => {
+          if (headRef.current) headRef.current.scrollLeft = e.currentTarget.scrollLeft;
+        }}
+      >
         <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', minWidth: totalWidth }}>
           {items.map((vi) => {
             const row = rowAt(vi.index);
@@ -186,7 +286,7 @@ export function GameList({ dbId, viewKey, count, sort, onSort, selected, onSelec
               >
                 {row ? (
                   COLUMNS.map((c) => (
-                    <div key={c.key} className={`gl-cell ${c.align ?? ''}${c.key === 'result' ? ` res${row.result}` : ''}`} style={{ width: c.width }}>
+                    <div key={c.key} className={`gl-cell ${c.align ?? ''}${c.key === 'result' ? ` res${row.result}` : ''}`} style={{ width: colWidths[c.key] ?? c.width }}>
                       {c.render(row)}
                     </div>
                   ))

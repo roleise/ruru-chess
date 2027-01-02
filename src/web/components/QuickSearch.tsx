@@ -1,13 +1,13 @@
 /**
- * Γρήγορη αναζήτηση στη γραμμή εργαλείων των Βάσεων (δίπλα στη μικρή σκακιέρα): γράφεις παίκτη (με προτάσεις από
- * τη βάση) ή επικολλάς FEN, ή στήνεις θέση, και ανοίγει η βάση με τα αποτελέσματα. Η ίδια αναζήτηση υπήρχε μέσα σε
- * κάθε βάση («Αναζήτηση / φίλτρο», «Παίκτες»)· εδώ είναι ένα βήμα από την αρχική.
+ * Quick search on the Databases toolbar (next to the mini board): type a player (with suggestions
+ * from the database), paste a FEN, or set up a position to open the database with matching results.
+ * The same search exists inside each database ("Search / filter", "Players"); here it is one step from home.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, LayoutGrid, SlidersHorizontal, Target, X } from 'lucide-react';
 import { Position, START_FEN } from '../../core/chess.ts';
 import { api, type SearchCriteria } from '../api.ts';
-import { LT, L, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { setUiLater } from '../tactics/store.ts';
 import { SetupDialog } from './GameDialogs.tsx';
@@ -22,11 +22,11 @@ interface PlayerRow {
   last: number;
 }
 
-/** Έγκυρο FEN (όχι απλώς λέξεις με «/»). */
+/** Valid FEN (not just words containing "/"). */
 function asFen(text: string): string | null {
   const t = text.trim();
   if (!/^[pnbrqkPNBRQK1-8]+(\/[pnbrqkPNBRQK1-8]+){7}(\s|$)/.test(t)) return null;
-  // μόνο η τοποθέτηση: λευκά παίζουν, χωρίς ροκέ
+  // placement only: White to move, no castling rights
   const full = t.split(/\s+/).length >= 2 ? t : `${t} w - - 0 1`;
   try {
     return Position.fromFen(full).fen();
@@ -41,7 +41,7 @@ export interface DbSearch {
   openSearch?: boolean;
 }
 
-/** Ανοίγει τη βάση με φίλτρο / θέση (και σε καρτέλα που είναι ήδη ανοιχτή, όταν οι βάσεις ανοίγουν σε καρτέλες). */
+/** Opens the database with a filter / position (or focuses its existing tab when databases open in tabs). */
 export function openDbWith(dbId: string, title: string, s: DbSearch): void {
   useApp.getState().openTab({ id: `db-${dbId}`, kind: 'db', dbId, title, ...(s.filter ? { filter: s.filter } : {}), ...(s.fen ? { fen: s.fen } : {}), ...(s.openSearch ? { openSearch: true } : {}) });
   const detail = { dbId, filter: s.filter ?? {}, fen: s.fen ?? null, openSearch: s.openSearch };
@@ -53,23 +53,28 @@ export function QuickSearch() {
   const ui = (useApp((s) => s.settings?.ui) ?? {}) as Record<string, unknown>;
   const activate = useApp((s) => s.activate);
 
-  // η βάση: όποια διάλεξε ο χρήστης τελευταία, αλλιώς η βάση αναφοράς, αλλιώς η μεγαλύτερη
+  // target database: last user selection, otherwise reference database, otherwise largest
   const dbs = useMemo(() => library.filter((d) => d.games > 0 && d.busy?.kind !== 'import').sort((a, b) => a.name.localeCompare(b.name)), [library]);
   const saved = ui.quickSearchDb as string | undefined;
   const ref = ui.referenceDb as string | undefined;
   const fallback = [...dbs].sort((a, b) => b.games - a.games)[0]?.id ?? '';
   const dbId = [saved, ref].find((id) => id && dbs.some((d) => d.id === id)) ?? fallback;
   const db = dbs.find((d) => d.id === dbId);
-  // βάση που εισάγεται ακόμη (π.χ. η βάση αναφοράς μετά τη λήψη): δεν ψάχνεται μέχρι να τελειώσει
+  // database still importing (e.g. reference database after download): skip searching until finished
   const importing = library.find((d) => d.busy?.kind === 'import' && d.busy.status === 'running');
   const pct = importing?.busy?.progress.totalBytes ? Math.min(99, Math.floor((importing.busy.progress.bytes / importing.busy.progress.totalBytes) * 100)) : null;
   const importNote = importing
-    ? LT("Η «{name}» εισάγεται ακόμη{progress}· η αναζήτηση σε αυτήν θα δουλέψει μόλις τελειώσει.", "“{name}” is still importing{progress}; searching it will work once it finishes.", { name: importing.name, progress: pct !== null ? ` (${pct}%)` : '' })
+    ? L(
+        `Η «${importing.name}» εισάγεται ακόμη${pct !== null ? ` (${pct}%)` : ''}· η αναζήτηση σε αυτήν θα δουλέψει μόλις τελειώσει.`,
+        `“${importing.name}” is still importing${pct !== null ? ` (${pct}%)` : ''}; searching it will work once it finishes.`,
+      )
     : '';
 
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<PlayerRow[]>([]);
+  /** the text the suggestions belong to: Enter right after the last letter must not take one of the previous text */
+  const rowsFor = useRef('');
   const [err, setErr] = useState('');
   const [hi, setHi] = useState(0);
   const [setup, setSetup] = useState(false);
@@ -77,7 +82,7 @@ export function QuickSearch() {
   const fen = asFen(q);
   const text = q.trim();
 
-  // προτάσεις παικτών (από το επώνυμο, όπως στην καρτέλα «Παίκτες» της βάσης)
+  // player suggestions (by last name, matching the database "Players" tab)
   useEffect(() => {
     if (!dbId || fen || text.length < 2) {
       setRows([]);
@@ -89,6 +94,7 @@ export function QuickSearch() {
         .get<PlayerRow[]>(`/api/db/${dbId}/players?prefix=${encodeURIComponent(text)}&limit=8`)
         .then((r) => {
           if (!live) return;
+          rowsFor.current = text;
           setRows(r);
           setErr('');
         })
@@ -105,7 +111,7 @@ export function QuickSearch() {
   }, [dbId, text, fen]);
   useEffect(() => setHi(0), [rows]);
 
-  // κλείσιμο της λίστας με κλικ αλλού
+  // close dropdown on outside click
   useEffect(() => {
     if (!open) return;
     const fn = (e: MouseEvent) => {
@@ -124,8 +130,8 @@ export function QuickSearch() {
   const run = () => {
     if (fen) return show({ fen });
     if (!text) return show({ openSearch: true });
-    const r = rows[hi];
-    show({ filter: { player: r && open ? r.name : text } });
+    const r = open && rowsFor.current === text ? rows[hi] : undefined;
+    show({ filter: r ? { player: r.name, exact: true } : { player: text } });
   };
 
   const prepare = (name: string) => {
@@ -137,11 +143,11 @@ export function QuickSearch() {
   const years = (r: PlayerRow) => (r.first ? `${Math.floor(r.first / 10000)}–${Math.floor(r.last / 10000)}` : '');
   const showList = open && Boolean(text) && Boolean(db);
 
-  // μαζεμένο σαν κουμπί· ανοίγει (και δείχνει τη βάση) όταν γράφεις ή κάνεις κλικ
+  // collapsed like a button; expands (and shows the database) on input or click
   const wide = open || Boolean(q);
   return (
     <div className={`quick-search${wide ? ' on' : ''}`} ref={box} data-guide="quick-search">
-      <div className="qs-field" title={wide ? undefined : db ? LT("Αναζήτηση παρτίδων (παίκτης ή FEN) στη «{name}»", "Search games (player or FEN) in “{name}”", { name: db.name }) : undefined}>
+      <div className="qs-field" title={wide ? undefined : db ? L(`Αναζήτηση παρτίδων (παίκτης ή FEN) στη «${db.name}»`, `Search games (player or FEN) in “${db.name}”`) : undefined}>
         <Search size={16} className="qs-ic" aria-hidden />
         <input
           value={q}
@@ -215,7 +221,7 @@ export function QuickSearch() {
           ) : (
             <>
               {rows.map((r, i) => (
-                <div key={r.id} className={`qs-row${i === hi ? ' hi' : ''}`} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onClick={() => show({ filter: { player: r.name } })}>
+                <div key={r.id} className={`qs-row${i === hi ? ' hi' : ''}`} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onClick={() => show({ filter: { player: r.name, exact: true } })}>
                   <span className="qs-main">{r.name}</span>
                   <span className="qs-aux">
                     {fmtNum(r.games)} {L('παρτ.', 'g.')}
@@ -223,10 +229,10 @@ export function QuickSearch() {
                     {years(r) ? ` · ${years(r)}` : ''}
                   </span>
                   <span className="qs-acts">
-                    <button className="qs-mini" title={L('Παρτίδες με τα λευκά', 'Games with White')} onClick={(e) => (e.stopPropagation(), show({ filter: { white: r.name } }))}>
+                    <button className="qs-mini" title={L('Παρτίδες με τα λευκά', 'Games with White')} onClick={(e) => (e.stopPropagation(), show({ filter: { white: r.name, exact: true } }))}>
                       {L('Λευκά', 'White')}
                     </button>
-                    <button className="qs-mini" title={L('Παρτίδες με τα μαύρα', 'Games with Black')} onClick={(e) => (e.stopPropagation(), show({ filter: { black: r.name } }))}>
+                    <button className="qs-mini" title={L('Παρτίδες με τα μαύρα', 'Games with Black')} onClick={(e) => (e.stopPropagation(), show({ filter: { black: r.name, exact: true } }))}>
                       {L('Μαύρα', 'Black')}
                     </button>
                     <button className="qs-mini" title={L('Προετοιμασία για αυτόν τον αντίπαλο (ρεπερτόριο, αδύνατα σημεία, και παρτίδες από Lichess / Chess.com)', 'Prepare for this opponent (repertoire, weak spots, plus games from Lichess / Chess.com)')} onClick={(e) => (e.stopPropagation(), prepare(r.name))}>
@@ -242,7 +248,7 @@ export function QuickSearch() {
                 </span>
                 <span className="qs-aux">{db?.name} · Enter</span>
               </button>
-              {err && <div className="qs-note error-text">{LT("Η βάση δεν απάντησε: {error}", "The database did not answer: {error}", { error: err })}</div>}
+              {err && <div className="qs-note error-text">{L(`Η βάση δεν απάντησε: ${err}`, `The database did not answer: ${err}`)}</div>}
               {importNote && <div className="qs-note">{importNote}</div>}
               {!err && !rows.length && text.length >= 2 && <div className="qs-note">{L('Κανένας παίκτης με αυτό το επώνυμο στη βάση· δοκίμασε «Επώνυμο, Όνομα» ή άλλη βάση.', 'No player with this surname in the database; try “Surname, Name” or another database.')}</div>}
             </>

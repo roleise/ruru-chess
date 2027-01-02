@@ -12,6 +12,7 @@ export const APP_LANGS = [
   { code: 'uk', name: 'Українська', intl: 'uk-UA' },
   { code: 'tr', name: 'Türkçe', intl: 'tr-TR' },
   { code: 'uz', name: "O'zbekcha", intl: 'uz-UZ' },
+  { code: 'pt', name: 'Português (Brasil)', intl: 'pt-BR' },
   { code: 'zh', name: '中文 (简体)', intl: 'zh-CN' },
 ] as const;
 

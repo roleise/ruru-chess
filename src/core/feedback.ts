@@ -1,6 +1,6 @@
 /**
- * Feedback από την εφαρμογή (κουμπί πάνω δεξιά) προς τον relay (`POST /api/feedback`). Ο ίδιος έλεγχος τρέχει στη
- * φόρμα και στον relay. Ο υπεύθυνος τα διαβάζει με `node admin.mjs feedback` και στο Κέντρο Ελέγχου.
+ * In-app feedback (top-right button) sent to the relay (`POST /api/feedback`). Shared validation runs in both
+ * the form and the relay. Maintainers read submissions via `node admin.mjs feedback` and in the Control Center.
  */
 import { normalizeLang, type AppLang } from './lang.ts';
 
@@ -9,15 +9,15 @@ export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 
 export const FEEDBACK_MIN = 3;
 export const FEEDBACK_MAX = 4000;
-/** μέρες που κρατιέται ένα μήνυμα στον relay, μαζί με το email του (αν δόθηκε) */
+/** days a message is retained on the relay, along with its email (if provided) */
 export const FEEDBACK_DAYS = 365;
-/** μηνύματα ανά IP την ώρα (η IP σβήνεται μετά από μία ώρα) */
+/** messages per IP per hour (IP is purged after one hour) */
 export const FEEDBACK_PER_HOUR = 5;
 
 export interface FeedbackIn {
   kind: FeedbackKind;
   text: string;
-  /** προαιρετικό, μόνο για απάντηση· κενό αν δεν δόθηκε */
+  /** optional, for replies only; empty if not provided */
   email: string;
   version: string;
   lang: AppLang;
@@ -27,7 +27,7 @@ const EMAIL_RE = /^[^\s@]{1,64}@[^\s@.]+(\.[^\s@.]+)+$/;
 
 export const validEmail = (s: string) => s.length <= 254 && EMAIL_RE.test(s);
 
-/** Το μήνυμα όπως αποθηκεύεται, ή null αν δεν είναι έγκυρο (πολύ μικρό/μεγάλο κείμενο, λάθος email). */
+/** Normalized message to store, or null if invalid (text too short/long, invalid email). */
 export function cleanFeedback(v: unknown): FeedbackIn | null {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   const text = typeof o.text === 'string' ? o.text.trim() : '';

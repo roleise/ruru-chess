@@ -1,0 +1,156 @@
+/* The scoresheet: its photo, the moves that were found, and the board where a doubtful one is put right. */
+.sheet-win {
+  display: grid;
+  gap: 16px;
+}
+.sheet-win.has-game {
+  grid-template-columns: minmax(280px, 1.15fr) minmax(230px, 0.8fr) minmax(280px, 1fr);
+  align-items: start;
+}
+.sheet-photos {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.sheet-photo {
+  display: block;
+  max-height: min(62vh, 640px);
+  padding: 0;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--panel-2);
+  cursor: zoom-in;
+}
+.sheet-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.sheet-photo.is-big {
+  cursor: zoom-out;
+}
+.sheet-photo.is-big img {
+  width: 230%;
+  max-width: none;
+}
+.sheet-pages,
+.sheet-picks,
+.sheet-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sheet-drop {
+  flex-direction: column;
+  justify-content: center;
+  min-height: 170px;
+  border-style: dashed;
+  background: var(--panel-2);
+}
+.sheet-error {
+  margin: 0;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+.sheet-game,
+.sheet-check {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.sheet-game p,
+.sheet-photos p {
+  margin: 0;
+}
+.sheet-heads {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+.sheet-heads label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sheet-heads input,
+.sheet-heads select {
+  width: 100%;
+  min-width: 0;
+}
+.sheet-moves {
+  max-height: min(44vh, 430px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.sheet-row {
+  display: grid;
+  grid-template-columns: 36px 1fr 1fr;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+}
+.sheet-row > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  padding-right: 4px;
+}
+.sheet-mv {
+  justify-content: flex-start;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+}
+.sheet-mv.is-doubt {
+  border-color: var(--warn-text);
+  border-style: dashed;
+}
+.sheet-mv.is-doubt::after {
+  content: '?';
+  margin-left: auto;
+  color: var(--warn-text);
+}
+.sheet-mv.is-fixed::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--ok-text);
+}
+.sheet-mv[aria-current] {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.sheet-board {
+  width: 100%;
+  max-width: 360px;
+}
+.sheet-nav > span {
+  flex: 1;
+  min-width: 0;
+}
+.sheet-picks .small-btn {
+  min-height: 28px;
+}
+@media (max-width: 1000px) {
+  .sheet-win.has-game {
+    grid-template-columns: 1fr 1fr;
+  }
+  .sheet-win.has-game .sheet-photos {
+    grid-column: 1 / -1;
+  }
+  .sheet-win.has-game .sheet-photo {
+    max-height: 34vh;
+  }
+}
+@media (max-width: 640px) {
+  .sheet-win.has-game {
+    grid-template-columns: 1fr;
+  }
+}

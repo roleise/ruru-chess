@@ -1,24 +1,42 @@
 /**
- * Κοινή ανάλυση live: συνδέει ένα GameController με ένα δωμάτιο του relay/. Ό,τι αλλάζει εδώ (κινήσεις,
- * βαριάντες, σχόλια, σύμβολα, βέλη, στοιχεία) φεύγει ως PGN· ό,τι αλλάζει ο άλλος έρχεται και μπαίνει στο δέντρο.
- * Με το «ίδια θέση» βλέπετε και οι δύο την ίδια κίνηση. Χωρίς εξαρτήσεις από το υπόλοιπο Ruru (store, api),
- * ώστε να τη χρησιμοποιεί και η σελίδα του φίλου.
+ * Live shared analysis: connects a GameController to a relay/ room. Changes here (moves,
+ * variations, comments, symbols, arrows, headers) are sent as PGN; peer changes arrive and merge into the tree.
+ * With "same position" both users view the same move. No dependencies on the rest of Ruru (store, api),
+ * so the friend's page can use it too.
  */
 import { useEffect, useRef, useState } from 'react';
+import type { OwlEmoteId } from '../../core/emotes.ts';
 import type { Game } from '../../core/game.ts';
+import { retryDelay } from '../../core/online.ts';
 import { parseGames, writeGame } from '../../core/pgn.ts';
+import type { QuizView } from '../../core/quiz.ts';
 import { canEdit, cleanRules, nodeAt, pathOf, samePath, SHARE_ENDED, SHARE_KICKED, SHARE_LOCKED, type ChatMsg, type EngineInfo, type Pid, type Presence, type RtcSignal, type ShareClientMsg, type ShareLiveInfo, type ShareRules, type ShareServerMsg, type VideoSyncState, type VoiceState } from '../../core/share.ts';
-import { isOwlEmote, type OwlEmoteId } from '../../core/emotes.ts';
 import type { GameController } from '../gameModel.ts';
+import { Lv } from '../i18n.ts';
 import { socketUrl } from '../online/useRoom.ts';
 import { useVoice, type VoiceConn } from './useVoice.ts';
+
+export interface ShareEmote {
+  seq: number;
+  by: Pid;
+  name: string;
+  id: OwlEmoteId;
+  at: number;
+}
+
+/** `until`: when the time ends, on this computer's clock. */
+export type LiveQuiz = QuizView & { until: number };
 
 export interface ShareConn {
   status: 'connecting' | 'open' | 'retrying' | 'gone' | 'full' | 'kicked' | 'locked' | 'ended';
   pid: Pid | null;
   host: Pid;
   role: 'host' | 'guest' | null;
+  isHost: boolean;
   presence: Presence;
+  /** the host keeps the names of the others from this screen */
+  namesHidden: boolean;
+  nameOf: (pid: Pid) => string;
   chat: ChatMsg[];
   engine: EngineInfo | null;
   live: ShareLiveInfo | null;
@@ -27,25 +45,33 @@ export interface ShareConn {
   cursors: Record<Pid, string[]>;
   follow: boolean;
   setFollow: (on: boolean) => void;
+  setHideMoves: (on: boolean) => void;
   send: (m: ShareClientMsg) => void;
-  /** το relay ξέρει φωνή και δικαιώματα (έκδοση 2) */
+  /** relay supports voice and permissions (version 2) */
   v: number;
-  /** null: παλιό δωμάτιο, αλλάζουν όλοι */
+  /** null: legacy room, everyone can edit */
   rules: ShareRules | null;
   canEdit: boolean;
-  /** πότε προσπάθησε τελευταία φορά να αλλάξει κάτι χωρίς άδεια */
+  /** timestamp of last edit attempt without permission */
   blockedAt: number;
-  /** ποιοι είναι μέσα στη φωνή */
+  /** participants currently in voice */
   voices: Record<Pid, VoiceState>;
   voice: VoiceConn;
-  hands: Pid[] | null;
-  emotes: boolean;
-  lastEmote: { seq: number; id: OwlEmoteId; name: string; by: Pid } | null;
+  /** participants with a raised hand, ordered FIFO */
+  hands: Pid[];
+  /** whether our own hand is currently raised */
+  handUp: boolean;
   toggleHand: () => void;
   lowerHand: (pid: Pid | '*') => void;
+  /** latest ephemeral Owl Emote received from the relay */
+  lastEmote: ShareEmote | null;
+  /** the question everyone is asked now */
+  quiz: LiveQuiz | null;
+  /** hides the final standings on this screen (only the host closes it for everyone) */
+  closeQuiz: () => void;
 }
 
-/** Το PGN όπως το γράφουμε εμείς (μία γραμμή): ίδια μορφή παντού, ώστε να συγκρίνεται. */
+/** PGN as serialized by us (single line): consistent format everywhere for comparison. */
 export const sharePgn = (g: Game) => writeGame(g, { maxLine: 0 });
 
 export function useShare(ctrl: GameController, server: string, id: string, token: string | null, opts: { name?: string; onToken?: (t: string) => void } = {}): ShareConn {
@@ -66,12 +92,13 @@ export function useShare(ctrl: GameController, server: string, id: string, token
   const [v, setV] = useState(0);
   const [rules, setRules] = useState<ShareRules | null>(null);
   const [voices, setVoices] = useState<Record<Pid, VoiceState>>({});
-  const [hands, setHands] = useState<Pid[] | null>(null);
-  const [emotes, setEmotes] = useState(false);
-  const [lastEmote, setLastEmote] = useState<ShareConn['lastEmote']>(null);
-  const emoteSeq = useRef(0);
+  const [hands, setHands] = useState<Pid[]>([]);
   const [blockedAt, setBlockedAt] = useState(0);
-  /** τα σήματα WebRTC πάνε κατευθείαν στη φωνή (όχι μέσα από το React) */
+  const [lastEmote, setLastEmote] = useState<ShareEmote | null>(null);
+  const [quiz, setQuizState] = useState<LiveQuiz | null>(null);
+  const setQuiz = (q: QuizView | null | undefined) => setQuizState(q ? { ...q, until: Date.now() + q.left } : null);
+  const emoteSeq = useRef(0);
+  /** WebRTC signals go directly to voice (bypassing React) */
   const rtcRef = useRef<((by: Pid, data: RtcSignal) => void) | null>(null);
   const followRef = useRef(follow);
   followRef.current = follow;
@@ -80,11 +107,11 @@ export function useShare(ctrl: GameController, server: string, id: string, token
   const tokenRef = useRef(token);
   const optsRef = useRef(opts);
   optsRef.current = opts;
-  /** το τελευταίο PGN που ξέρουμε ότι έχει και ο server (για να μη στέλνουμε ό,τι ήρθε από εκεί) */
+  /** last PGN known to be on the server (avoids echoing back incoming updates) */
   const synced = useRef<string | null>(null);
-  /** η τελευταία θέση που στείλαμε ή που ήρθε (για να μη γυρίζει πίσω η ίδια) */
+  /** last position sent or received (prevents echo loops) */
   const lastPath = useRef<string[]>([]);
-  /** θέση άλλου που περιμένει (π.χ. ήρθε πριν από το PGN με τη νέα κίνηση) */
+  /** pending peer position (e.g., arrived before the PGN containing the new move) */
   const pendingPath = useRef<string[] | null>(null);
 
   const send = (m: ShareClientMsg) => {
@@ -106,7 +133,7 @@ export function useShare(ctrl: GameController, server: string, id: string, token
     const parsed = parseGames(pgn)[0];
     if (!parsed) return;
     const text = sharePgn(parsed.game);
-    // πρώτα ενημερώνουμε τι ξέρει ο server και πού είμαστε, ώστε η αλλαγή να μη σταλεί πίσω
+    // update server-known state and current position first so the change is not echoed back
     synced.current = text;
     if (text === sharePgn(ctrl.game)) return;
     const want = followRef.current && pendingPath.current ? pendingPath.current : pathOf(ctrl.node);
@@ -116,7 +143,7 @@ export function useShare(ctrl: GameController, server: string, id: string, token
     ctrl.applyRemote(parsed.game, () => target);
   };
 
-  // σύνδεση
+  // connect
   useEffect(() => {
     let alive = true;
     let retry = 0;
@@ -159,12 +186,12 @@ export function useShare(ctrl: GameController, server: string, id: string, token
             hostRef.current = initHost;
             setHost(initHost);
             const mine = sharePgn(ctrl.game);
-            // αν ο οικοδεσπότης έχει ήδη κινήσεις (π.χ. ήρθαν από Watch Live) ενώ το δωμάτιο φτιάχτηκε άδειο, κρατάμε τις δικές του
+            // if the host already has moves (e.g. from Watch Live) while the room was created empty, keep the host's moves
             const serverEmpty = !m.pgn || !parseGames(m.pgn)[0]?.game.root.children.length;
             const hostHasLive = pidRef.current === initHost && ctrl.game.root.children.length > 0 && serverEmpty;
             if (m.pgn && m.pgn !== mine && !hostHasLive) applyPgn(m.pgn);
             else synced.current = hostHasLive ? '' : m.pgn || mine;
-            // ξανασύνδεση με αλλαγές που δεν έφυγαν: τις στέλνουμε τώρα
+            // reconnected with unsent local changes: send them now
             if (sharePgn(ctrl.game) !== synced.current) {
               synced.current = sharePgn(ctrl.game);
               sendRef.current({ t: 'pgn', pgn: synced.current });
@@ -178,9 +205,9 @@ export function useShare(ctrl: GameController, server: string, id: string, token
             setVideoSync(m.videoSync ? { ...m.videoSync, at: Date.now() } : null);
             setRules(cleanRules(m.rules));
             setVoices(m.voice ?? {});
-            setHands(Array.isArray(m.hands) ? m.hands : null);
-            setEmotes(m.emotes === true || (m.emotes === undefined && Array.isArray(m.hands)));
-            // μπαίνουμε στη θέση όπου βρίσκεται ήδη ο άλλος
+            setHands(m.hands ?? []);
+            setQuiz(m.quiz);
+            // jump to the peer's current position
             const other = leader(m.cursors);
             if (other && followRef.current) goPath(other);
             else sendRef.current({ t: 'cursor', path: pathOf(ctrl.node) });
@@ -196,11 +223,11 @@ export function useShare(ctrl: GameController, server: string, id: string, token
           case 'chat':
             setChat((c) => [...c, m.msg].slice(-200));
             break;
+          case 'emote':
+            setLastEmote({ seq: ++emoteSeq.current, by: m.by, name: m.name, id: m.id, at: m.at });
+            break;
           case 'hands':
             setHands(m.hands);
-            break;
-          case 'emote':
-            if (isOwlEmote(m.id)) setLastEmote({ seq: ++emoteSeq.current, id: m.id, name: String(m.name ?? ''), by: m.by });
             break;
           case 'presence':
             setPresence(m.presence);
@@ -236,22 +263,38 @@ export function useShare(ctrl: GameController, server: string, id: string, token
           case 'rtc':
             rtcRef.current?.(m.by, m.data);
             break;
+          case 'quiz':
+            setQuiz(m.quiz);
+            break;
         }
       };
       ws.onclose = (ev) => {
         clearInterval(ping);
         if (wsRef.current === ws) wsRef.current = null;
         if (!alive) return;
-        setHands(null);
-        setEmotes(false);
-        setLastEmote(null);
-        if (ev.code === 4404) return setStatus('gone');
-        if (ev.code === 4429) return setStatus('full');
-        if (ev.code === SHARE_KICKED) return setStatus('kicked');
-        if (ev.code === SHARE_ENDED) return setStatus('ended');
-        if (ev.code === SHARE_LOCKED) return setStatus('locked');
+        if (ev.code === 4404) {
+          setHands([]);
+          return setStatus('gone');
+        }
+        if (ev.code === 4429) {
+          setHands([]);
+          return setStatus('full');
+        }
+        if (ev.code === SHARE_KICKED) {
+          setHands([]);
+          return setStatus('kicked');
+        }
+        if (ev.code === SHARE_ENDED) {
+          setHands([]);
+          return setStatus('ended');
+        }
+        if (ev.code === SHARE_LOCKED) {
+          setHands([]);
+          return setStatus('locked');
+        }
+        setHands([]);
         setStatus('retrying');
-        timer = setTimeout(connect, Math.min(10_000, 1000 * 2 ** retry++));
+        timer = setTimeout(connect, retryDelay(retry++, 10_000));
       };
     };
     connect();
@@ -265,7 +308,7 @@ export function useShare(ctrl: GameController, server: string, id: string, token
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctrl, server, id]);
 
-  // οι δικές μας αλλαγές: το PGN (λίγο μετά, για να μαζεύονται) και η θέση (αμέσως)
+  // local changes: PGN (debounced to batch edits) and position (immediately)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
@@ -282,7 +325,7 @@ export function useShare(ctrl: GameController, server: string, id: string, token
       if (!samePath(path, lastPath.current)) {
         lastPath.current = path;
         pendingPath.current = null;
-        // η νέα κίνηση πρέπει να φτάσει πριν από τη θέση που τη χρειάζεται
+        // the new move must arrive before the position that references it
         if (timer) {
           clearTimeout(timer);
           flush();
@@ -299,7 +342,7 @@ export function useShare(ctrl: GameController, server: string, id: string, token
     };
   }, [ctrl]);
 
-  // χωρίς άδεια: η παρτίδα εδώ κλειδώνει (μόνο πλοήγηση)· τα ίδια ελέγχει και το relay
+  // without permission: lock the game locally (navigation only); relay enforces the same
   const editable = canEdit(rules, pid, host);
   useEffect(() => {
     ctrl.locked = !editable;
@@ -315,13 +358,13 @@ export function useShare(ctrl: GameController, server: string, id: string, token
     setFollowState(on);
     followRef.current = on;
     if (on) {
-      // πάμε εκεί όπου είναι ο άλλος
+      // jump to peer's position
       const other = leader(cursors);
       if (other) goPath(other);
     }
   };
 
-  /** Ποιον ακολουθούμε: πρώτα τον οικοδεσπότη, μετά όποιον άλλον αλλάζει την ανάλυση. */
+  /** Who to follow: host first, otherwise whoever edits the analysis. */
   function leader(all: Record<Pid, string[]>): string[] | undefined {
     const h = hostRef.current;
     if (pidRef.current !== h && all[h]) return all[h];
@@ -347,9 +390,18 @@ export function useShare(ctrl: GameController, server: string, id: string, token
     }
   };
 
-  const voice = useVoice({ id, pid, host, v, status, voices, rules, send, rtcRef, fetchIceServers, multiCam: hands !== null });
+  const voice = useVoice({ id, pid, host, v, status, voices, rules, send, rtcRef, fetchIceServers });
+  const handUp = Boolean(pid && hands.includes(pid));
+  const toggleHand = () => {
+    if (status === 'open') send({ t: 'hand', up: !handUp });
+  };
+  const lowerHand = (target: Pid | '*') => {
+    if (status === 'open') send({ t: 'lowerHand', pid: target });
+  };
+  const setHideMoves = (on: boolean) => send({ t: 'hideMoves', on });
+  const namesHidden = Boolean(rules?.hideNames && pid && pid !== host);
+  const nameOf = (p: Pid) => (namesHidden && p !== pid && p !== host ? Lv('Καλεσμένος {n}', 'Guest {n}', { n: p.slice(1) }).trim() : (presence.names[p] ?? p));
+  const closeQuiz = () => setQuizState(null);
 
-  const toggleHand = () => { if (status === 'open' && hands && pid) send({ t: 'hand', up: !hands.includes(pid) }); };
-  const lowerHand = (target: Pid | '*') => { if (status === 'open' && role === 'host') send({ t: 'lowerHand', pid: target }); };
-  return { status, pid, host, role, presence, chat, engine, live, video, videoSync, cursors, follow, setFollow, send, v, rules, canEdit: editable, blockedAt, voices, voice, hands, emotes, lastEmote, toggleHand, lowerHand };
+  return { status, pid, host, role, isHost: role === 'host', presence, namesHidden, nameOf, chat, engine, live, video, videoSync, cursors, follow, setFollow, setHideMoves, send, v, rules, canEdit: editable, blockedAt, voices, voice, hands, handUp, toggleHand, lowerHand, lastEmote, quiz, closeQuiz };
 }

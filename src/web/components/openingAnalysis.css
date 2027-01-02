@@ -1,0 +1,47 @@
+.opening-analysis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  font-size: 12px;
+  margin: 6px 0;
+}
+.opening-analysis [aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.opening-analysis [role="status"]:empty {
+  display: none;
+}
+.opening-table {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.opening-table .num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.opening-table .opening-probability {
+  color: var(--accent);
+  font-weight: 600;
+}
+.opening-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.opening-repertoire .opening-table {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.opening-repertoire .opening-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+.opening-in-repertoire {
+  margin-left: 8px;
+  color: var(--accent);
+  white-space: nowrap;
+}

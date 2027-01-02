@@ -1,6 +1,6 @@
 /**
- * Worker εισαγωγής: μετατρέπει κομμάτια PGN (ή εύρη παρτίδων ChessBase) σε
- * εγγραφές του Ruru + εγγραφές ευρετηρίου θέσεων.
+ * Import worker: converts PGN chunks (or ChessBase game ranges) into
+ * Ruru records + position index entries.
  */
 import { parentPort } from 'node:worker_threads';
 import { Position, START_FEN } from '../../core/chess.ts';
@@ -8,8 +8,8 @@ import { createIndexSink, encodeMovetext, replayMainline, GF_ERROR } from '../..
 import { EcoBook } from '../../core/eco.ts';
 import { findGameStarts, parseHeaderBlock } from '../../core/pgn.ts';
 import { CbhDatabase } from '../formats/cbh.ts';
-import { ScidDatabase } from '../formats/scid.ts';
 import { HceDatabase } from '../formats/hce.ts';
+import { ScidDatabase } from '../formats/scid.ts';
 import { packJson } from './pack.ts';
 
 export interface WorkerGame {
@@ -119,6 +119,9 @@ const isStandardVariant = (v: string | undefined) => !v || /^(standard|chess|nor
 function processPgn(seq: number, bytes: Uint8Array, encoding: string, maxPly: number): { msg: BatchResult; transfer: ArrayBuffer[] } {
   const text = new TextDecoder(encoding).decode(bytes);
   const starts = findGameStarts(text);
+  // a file with moves only, without any tags: one game
+  const bare = !starts.length;
+  if (bare) starts.push(0);
   const out = new Collector();
   const sink = createIndexSink(maxPly);
   let skipped = 0;
@@ -127,7 +130,7 @@ function processPgn(seq: number, bytes: Uint8Array, encoding: string, maxPly: nu
     const e = k + 1 < starts.length ? starts[k + 1] : text.length;
     try {
     const { headers, bodyStart } = parseHeaderBlock(text, s, e);
-    if (!Object.keys(headers).length) {
+    if (!bare && !Object.keys(headers).length) {
       skipped++;
       continue;
     }
@@ -147,6 +150,7 @@ function processPgn(seq: number, bytes: Uint8Array, encoding: string, maxPly: nu
       }
     }
     const enc = encodeMovetext(text, bodyStart, e, fen, pos, sink);
+    if (bare && !enc.plies) continue;
     if (!headers.Result || headers.Result === '?') headers.Result = enc.result || '*';
     if (!headers.ECO && eco && !fen) {
       const o = eco.classifyHashes(sink.hashHi, sink.hashLo, sink.count);
@@ -170,7 +174,7 @@ function processPgn(seq: number, bytes: Uint8Array, encoding: string, maxPly: nu
       idxLen: out.idxLen - idxOff,
     });
     } catch {
-      // χαλασμένη παρτίδα: παραλείπεται
+      // malformed game: skipped
       skipped++;
     }
   }
@@ -228,7 +232,7 @@ function processCbh(seq: number, file: string, from: number, to: number, maxPly:
   return out.result(seq, 0, skipped);
 }
 
-/** Εύρος παρτίδων βάσης Scid (.si4): όπως στο .cbh, οι κινήσεις γίνονται κατευθείαν tokens. */
+/** Scid (.si4 / .si5) database game range: like .cbh, moves are converted directly into tokens. */
 function processScid(seq: number, file: string, from: number, to: number, maxPly: number): { msg: BatchResult; transfer: ArrayBuffer[] } {
   if (!scid || scidFile !== file) {
     scid?.close();
@@ -280,6 +284,7 @@ function processScid(seq: number, file: string, from: number, to: number, maxPly
   return out.result(seq, 0, skipped);
 }
 
+/** HIARCS (.hce) database, a range of game ids. */
 function processHce(seq: number, file: string, from: number, to: number, maxPly: number): { msg: BatchResult; transfer: ArrayBuffer[] } {
   if (!hce || hceFile !== file) {
     hce?.close();
@@ -298,9 +303,23 @@ function processHce(seq: number, file: string, from: number, to: number, maxPly:
       count++;
       return false;
     });
-    out.games.push({ headers: g.headers, fen: g.startFen, flags: g.flags, plies: g.plies,
-      error: g.error, comments: null, packedComments: g.comments.length ? packJson(g.comments) : null,
-      tokOff, tokLen: g.tokens.length, idxOff, idxLen: out.idxLen - idxOff });
+    if (!g.headers.ECO && eco && !g.startFen) {
+      const o = eco.classifyHashes(out.hi.subarray(idxOff, out.idxLen), out.lo.subarray(idxOff, out.idxLen), out.idxLen - idxOff);
+      if (o) g.headers.ECO = o.eco;
+    }
+    out.games.push({
+      headers: g.headers,
+      fen: g.startFen,
+      flags: g.flags,
+      plies: g.plies,
+      error: g.error,
+      comments: null,
+      packedComments: g.comments.length ? packJson(g.comments) : null,
+      tokOff,
+      tokLen: g.tokens.length,
+      idxOff,
+      idxLen: out.idxLen - idxOff,
+    });
   }
   return out.result(seq, 0, 0);
 }

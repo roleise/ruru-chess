@@ -1,11 +1,18 @@
-/** Κατάσταση εφαρμογής: ανοιχτά παράθυρα (καρτέλες), ρυθμίσεις, βάσεις, μηνύματα. */
+/** Application state: open windows (tabs), settings, databases, messages. */
 import { create } from 'zustand';
 import { api, onServerEvent, onServerOpen, type DbInfo, type JobInfo, type SearchCriteria, type Settings } from './api.ts';
-import { LT, loadLanguage } from './i18n.ts';
-import { shouldOpenInNewWindow } from './uiPrefs.ts';
+import type { PlaySettings } from './components/GameDialogs.tsx';
+import { L, Ls, loadLanguage, localizeServer } from './i18n.ts';
+import { shouldOpenInNewWindow, type BooksView, type PlayCat } from './uiPrefs.ts';
 import type { LiveSource } from './watch/useLive.ts';
 
 export type Tab =
+  | { id: string; kind: 'timeProfile'; title: string; names?: string[] }
+  | { id: string; kind: 'personalBook'; title: string; fen?: string; names?: string[] }
+  | { id: string; kind: 'analysisQueue'; title: string; selection?: import('../core/assistant/types.ts').QueueSource[] }
+  | { id: string; kind: 'memory'; title: string; difficult?: boolean; fen?: string; toby?: import('./assistant/TobyProfile.tsx').TobyExercise[] }
+  | { id: string; kind: 'personalTraining'; title: string; round?: { id: string; cards: import('../core/assistant/types.ts').TrainingCard[] }; section: 'profile' | 'chances' | 'collection' }
+  | { id: string; kind: 'comparison'; title: string; study?: boolean; view?: 'tree' | 'book' | 'overview' | 'plans' | 'dialog'; snapshot?: string; mode?: 'pressure' | 'evaluation'; source?: import('../core/assistant/types.ts').ComparisonSource; ply?: number; plan?: import('./assistant/comparison.ts').PlanLaunch; movePath?: string[]; initialCommand?: import('../core/assistant/voiceChess.ts').StudyCommand }
   | { id: string; kind: 'library'; title: string }
   | { id: string; kind: 'settings'; title: string }
   | {
@@ -13,63 +20,72 @@ export type Tab =
       kind: 'db';
       title: string;
       dbId: string;
-      /** αναζήτηση θέσης με το άνοιγμα (π.χ. «παρτίδες» από το δέντρο) */
+      /** search position on open (e.g. "games" from the opening tree) */
       fen?: string;
-      /** φίλτρο με το άνοιγμα (π.χ. παίκτης από την αναζήτηση των Βάσεων) */
+      /** filter on open (e.g. player from Databases search) */
       filter?: SearchCriteria;
-      /** ανοίγει αμέσως η «Αναζήτηση παρτίδων» */
+      /** opens "Search games" immediately */
       openSearch?: boolean;
     }
   | {
       id: string;
       kind: 'game';
       title: string;
-      /** από πού ήρθε η παρτίδα (για αποθήκευση / επόμενη παρτίδα) */
+      /** where the game came from (for saving / next game) */
       source?: { dbId: string; gameId: number; viewKey?: string };
-      /** αρχικό PGN ή FEN */
+      /** initial PGN or FEN */
       pgn?: string;
       fen?: string;
       mode?: 'normal' | 'training' | 'play';
-      /** νέα παρτίδα μέσα σε βάση: εκεί αποθηκεύεται χωρίς ερώτηση */
+      /** new game inside a database: saves directly there without prompting */
       targetDb?: string;
-      /** ξανάνοιγμα με αλλαγές που δεν αποθηκεύτηκαν (μετά το «Άκυρο» στην ερώτηση κλεισίματος) */
+      /** reopen with unsaved changes (after clicking "Cancel" in the close prompt) */
       dirty?: boolean;
-      /** άνοιγμα σε αυτή την ημικίνηση της κύριας γραμμής (π.χ. puzzle της Τακτικής) */
+      /** open at this mainline ply (e.g. Tactics puzzle) */
       ply?: number;
-      /** η μηχανή ξεκινά αμέσως */
+      /** engine starts immediately */
       engine?: boolean;
-      /** ανοίγει με το πάνελ «Βιβλίο PDF» έτοιμο (από τα «Βιβλία») */
+      /** opens with the "PDF Book" panel ready (from "Books") */
       pdf?: boolean;
-      /** ανοίγει αμέσως το «Στήσε θέση» (π.χ. διόρθωση διαγράμματος από απόκομμα οθόνης) */
+      /** optional server-served local PDF/EPUB file to open automatically inside PdfPanel */
+      pdfFile?: { url: string; name: string };
+      /** optional 1-based page number to open inside PdfPanel */
+      pdfPage?: number;
+      /** optional initial search term to find inside PdfPanel once loaded */
+      pdfSearch?: string;
+      /** opens directly in Book Study view beside the board (for imported books) */
+      bookView?: boolean;
+      /** opens "Setup position" immediately (e.g. fixing a diagram from a screen snip) */
       setup?: boolean;
       orientation?: 'white' | 'black';
-      /** κοινή ανάλυση live: νέο δωμάτιο ή συνέχεια παλιού */
+      /** a game against the engine starts at once, from the position the tab opens at */
+      play?: PlaySettings;
+      /** live shared analysis: new room or resume existing one */
       share?: 'new' | { server: string; id: string; token: string; name?: string };
-      /** Watch Live: οι κινήσεις έρχονται live από το Lichess */
+      /** Watch Live: moves arrive live from Lichess */
       live?: LiveSource;
     }
   | {
       id: string;
       kind: 'trainer';
       title: string;
-      /** βάση ρεπερτορίου ('' = να διαλέξει ο χρήστης) */
+      /** repertoire database ('' = let user choose) */
       dbId: string;
       color?: 'white' | 'black';
-      /** αρχική θέση (αλλιώς η αρχική του σκακιού) */
+      /** initial position (otherwise standard starting position) */
       fen?: string;
     }
   | {
       id: string;
       kind: 'tactics';
       title: string;
-      /** τράπουλα επανάληψης με το άνοιγμα */
+      /** review deck on open */
       deck?: number;
-      /** λύση χωρίς σκακιέρα (τυφλά) */
+      /** blindfold solving (without board) */
       blind?: boolean;
-      /** αλλάζει σε κάθε νέο αίτημα, ώστε μια ανοιχτή καρτέλα να ξαναπάει στην τράπουλα */
+      /** increments on each new request so an already-open tab navigates back to the deck */
       deckSeq?: number;
     }
-  | { id: string; kind: 'bots'; title: string }
   | { id: string; kind: 'books'; title: string }
   | { id: string; kind: 'friend'; title: string }
   | { id: string; kind: 'share'; title: string }
@@ -78,35 +94,35 @@ export type Tab =
   | { id: string; kind: 'otb'; title: string }
   | { id: string; kind: 'notes'; title: string };
 
-/** Η Βελτίωση (Τακτικά, Φινάλε, Στρατηγικά): μόνιμη καρτέλα του κύριου παραθύρου, δίπλα στις Βάσεις. */
+/** Training (Tactics, Endgames, Strategy): permanent tab in the main window, next to Databases. */
 export const TACTICS_TAB: Tab = { id: 'tactics', kind: 'tactics', title: 'Βελτίωση' };
 
-/** «Παίξε με bots»: μόνιμη καρτέλα του κύριου παραθύρου, δίπλα στη Βελτίωση. */
-export const BOTS_TAB: Tab = { id: 'bots', kind: 'bots', title: 'Παίξε με bots' };
-
-/** «Βιβλία» (Μελέτη με PDF, Βιβλίο σε βάση): μόνιμη καρτέλα του κύριου παραθύρου, δίπλα στο «Παίξε με bots». */
+/** "Books" (PDF Study, Book to Database): permanent tab in the main window, next to Training. */
 export const BOOKS_TAB: Tab = { id: 'books', kind: 'books', title: 'Βιβλία' };
 
-/** «Παίξε με φίλο» (μέσω link): μόνιμη καρτέλα του κύριου παραθύρου, δίπλα στα «Βιβλία». */
-export const FRIEND_TAB: Tab = { id: 'friend', kind: 'friend', title: 'Παίξε με φίλο' };
+/**
+ * "Play": Match (with a friend, via link or Friends) and Bots, permanent tab next to "Books".
+ * The id stays 'friend' so settings, hidden tabs and the saved room (kb.friend.room) keep working.
+ */
+export const FRIEND_TAB: Tab = { id: 'friend', kind: 'friend', title: 'Παίξε' };
 
-/** «Κοινή ανάλυση» (live, μέσω link): μόνιμη καρτέλα του κύριου παραθύρου, δίπλα στο «Παίξε με φίλο». */
+/** "Shared analysis" (live, via link): permanent tab in the main window, next to "Play". */
 export const SHARE_TAB: Tab = { id: 'share', kind: 'share', title: 'Κοινή ανάλυση' };
 
-/** «Watch Live» (παρτίδες σε εξέλιξη από το Lichess): μόνιμη καρτέλα του κύριου παραθύρου, δίπλα στην «Κοινή ανάλυση». */
+/** "Watch Live" (ongoing games from Lichess): permanent tab in the main window, next to "Shared analysis". */
 export const WATCH_TAB: Tab = { id: 'watch', kind: 'watch', title: 'Watch Live' };
 
-/** «Προετοιμασία για αντίπαλο» (παρτίδες ενός παίκτη από Lichess, Chess.com και τις βάσεις): μόνιμη καρτέλα, δίπλα στο Watch Live. */
+/** "Opponent Prep" (a player's games from Lichess, Chess.com, and local databases): permanent tab, next to Watch Live. */
 export const PREP_TAB: Tab = { id: 'prep', kind: 'prep', title: 'Prepare for opponent' };
 
-/** «Τουρνουά OTB» (κατάλογος προκηρύξεων OTB & τοπική ανάλυση .xlsx): μόνιμη καρτέλα, αριστερά των Εκδόσεων. */
+/** "OTB Tournaments" (OTB tournament directory & local .xlsx scouting): permanent tab, left of Releases. */
 export const OTB_TAB: Tab = { id: 'otb', kind: 'otb', title: 'OTB Tournaments' };
 
-/** «Εκδόσεις / Patch Notes» (σημειώσεις εκδόσεων τύπου LoL): μόνιμη καρτέλα, δίπλα στα Τουρνουά OTB. */
+/** "Releases / Patch Notes" (LoL-style release notes): permanent tab, next to OTB Tournaments. */
 export const NOTES_TAB: Tab = { id: 'notes', kind: 'notes', title: 'Patch Notes' };
 
-/** Οι μόνιμες καρτέλες του κύριου παραθύρου (δεν κλείνουν). */
-export const FIXED_TABS = ['library', 'tactics', 'bots', 'books', 'friend', 'share', 'watch', 'prep', 'otb', 'notes'];
+/** Permanent tabs of the main window (cannot be closed). */
+export const FIXED_TABS = ['library', 'tactics', 'books', 'friend', 'share', 'watch', 'prep', 'otb', 'notes'];
 
 export interface Toast {
   id: number;
@@ -115,40 +131,62 @@ export interface Toast {
 }
 
 /**
- * Ξεχωριστό παράθυρο: ανοίχτηκε με #open=<κλειδί> και έχει μία
- * μόνο καρτέλα, που τη δίνει ο server. Το κύριο παράθυρο κρατά τη Βιβλιοθήκη.
+ * Separate window: opened via #open=<key> with a single
+ * tab provided by the server. The main window keeps the Library.
  */
-export const OPEN_KEY = /^#open=([\w-]+)/.exec(location.hash)?.[1] ?? null;
-/** Μικρό παράθυρο «Αποθήκευση;» για παρτίδα παραθύρου της 0.3.0 που έκλεισε με το × του. */
+export let OPEN_KEY = /^#open=([\w-]+)/.exec(location.hash)?.[1] ?? null;
+/** The key of a window that the desktop program keeps ready out of sight (electron/main.cjs): it has no tab yet. */
+export const WAITING_KEY = 'ready';
+/** The window that was waiting gets its own key. */
+export function takeOpenKey(key: string): void {
+  OPEN_KEY = key;
+  history.replaceState(null, '', `#open=${key}`);
+}
+/** Small "Save?" prompt window for a 0.3.0 game window closed via its × button. */
 export const CLOSE_KEY = /^#closeprompt=([\w-]+)/.exec(location.hash)?.[1] ?? null;
 
 interface AppState {
   tabs: Tab[];
   active: string;
-  /** καρτέλα παρτίδας που ζητήθηκε να κλείσει ενώ έχει αλλαγές (ερώτηση αποθήκευσης) */
+  /** game tab requested to close while dirty (save confirmation prompt) */
   closeRequest: string | null;
   settings: Settings | null;
   library: DbInfo[];
   jobs: JobInfo[];
   toasts: Toast[];
-  /** επιλογή ζωντανής παρτίδας από το Watch Live για να ανοίξει κατευθείαν στην Κοινή ανάλυση */
+  /** select a live game from Watch Live to open directly in Shared Analysis */
   watchPickForShare: boolean;
   shareLivePick: { title: string; live: LiveSource; orientation?: 'white' | 'black' } | null;
-  openTab: (tab: Tab) => void;
+  /** true while Shared Analysis has an active room open */
+  shareSessionOpen: boolean;
+  /** request from Play -> Minigames ("Wise Owl") to open/start/join a quiz room in Shared Analysis */
+  shareQuizRequest: { seq: number; mode: 'host' | 'new' | 'join'; id?: string; server?: string; name?: string; set?: string } | null;
+  /** a prepared quiz of Wise Owl that waits for the room of the tab "Shared analysis" */
+  quizSet: string | null;
+  /** what the "Play" and "Books" tabs show; null: their page of cards */
+  playCat: PlayCat | null;
+  booksView: BooksView | null;
+  /** `here`: in this window, even when the setting gives every database and game its own */
+  openTab: (tab: Tab, here?: boolean) => void;
   closeTab: (id: string) => void;
   activate: (id: string) => void;
+  /** brings the "Play" tab forward on this category (a match that starts always opens Match) */
+  openPlay: (cat: PlayCat) => void;
+  /** activates Shared Analysis and opens/starts/joins a Wise Owl quiz */
+  launchShareQuiz: (req: { mode: 'host' | 'new' | 'join'; id?: string; server?: string; name?: string; set?: string }) => void;
   updateTab: (id: string, patch: Partial<Tab>) => void;
   setWatchPickForShare: (on: boolean) => void;
   setShareLivePick: (p: { title: string; live: LiveSource; orientation?: 'white' | 'black' } | null) => void;
   refreshLibrary: () => Promise<void>;
   loadSettings: () => Promise<void>;
   saveSettings: (patch: Partial<Settings>) => Promise<void>;
-  /** αποθήκευση κλειδιών του ui (συγχώνευση στον server· η αλλαγή έρχεται με το SSE «settings») */
+  /** save ui keys (merged on server; updates arrive via the "settings" SSE event) */
   saveUi: (patch: Record<string, unknown>) => Promise<void>;
   toast: (text: string, kind?: Toast['kind']) => void;
 }
 
 let toastId = 1;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 let tabSeq = 1;
 
 export function newTabId(prefix: string): string {
@@ -156,7 +194,7 @@ export function newTabId(prefix: string): string {
 }
 
 export const useApp = create<AppState>((set, get) => ({
-  tabs: OPEN_KEY ? [] : [{ id: 'library', kind: 'library', title: 'Βάσεις' }, TACTICS_TAB, BOTS_TAB, BOOKS_TAB, FRIEND_TAB, SHARE_TAB, WATCH_TAB, PREP_TAB, OTB_TAB, NOTES_TAB],
+  tabs: OPEN_KEY ? [] : [{ id: 'library', kind: 'library', title: 'Βάσεις' }, TACTICS_TAB, BOOKS_TAB, FRIEND_TAB, SHARE_TAB, WATCH_TAB, PREP_TAB, OTB_TAB, NOTES_TAB],
   active: OPEN_KEY ? '' : 'library',
   closeRequest: null,
   settings: null,
@@ -165,10 +203,15 @@ export const useApp = create<AppState>((set, get) => ({
   toasts: [],
   watchPickForShare: false,
   shareLivePick: null,
+  shareSessionOpen: false,
+  shareQuizRequest: null,
+  quizSet: null,
+  playCat: null,
+  booksView: null,
   setWatchPickForShare: (on) => set({ watchPickForShare: on }),
   setShareLivePick: (p) => set({ shareLivePick: p }),
 
-  openTab: (tab) => {
+  openTab: (tab, here) => {
     const existing = get().tabs.find((t) => {
       if (t.id === tab.id) return true;
       if (t.kind === 'db' && tab.kind === 'db') return t.dbId === tab.dbId;
@@ -182,9 +225,9 @@ export const useApp = create<AppState>((set, get) => ({
       set({ active: existing.id });
       return;
     }
-    // ξεχωριστά παράθυρα (ξεχωριστή ρύθμιση για βάσεις και παρτίδες· προεπιλογή και τα δύο ενεργά)
+    // separate windows (separate settings for databases and games; both enabled by default)
     const ui = get().settings?.ui as Record<string, unknown> | undefined;
-    if (shouldOpenInNewWindow(tab.kind, ui, Boolean(OPEN_KEY))) {
+    if (!here && shouldOpenInNewWindow(tab.kind, ui, Boolean(OPEN_KEY))) {
       api.post('/api/window', { origin: location.origin, tab }).catch(() => set((s) => ({ tabs: [...s.tabs, tab], active: tab.id })));
       return;
     }
@@ -199,11 +242,15 @@ export const useApp = create<AppState>((set, get) => ({
       const active = s.active === id ? (tabs[Math.max(0, i - 1)]?.id ?? 'library') : s.active;
       return { tabs, active, closeRequest: s.closeRequest === id ? null : s.closeRequest };
     });
-    // ξεχωριστό παράθυρο χωρίς καρτέλες: κλείνει
+    // separate window with no tabs: close it
     if (OPEN_KEY && !get().tabs.length) window.close();
   },
 
   activate: (id) => set({ active: id }),
+
+  openPlay: (cat) => set({ active: 'friend', playCat: cat }),
+
+  launchShareQuiz: (req) => set({ active: 'share', shareQuizRequest: { ...req, seq: Date.now() } }),
 
   updateTab: (id, patch) => set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? ({ ...t, ...patch } as Tab) : t)) })),
 
@@ -215,7 +262,8 @@ export const useApp = create<AppState>((set, get) => ({
   loadSettings: async () => {
     const s = await api.get<Settings>('/api/settings');
     await loadLanguage(s.language);
-    set({ settings: s });
+    // (the databases may have come before the language was known, with their names as they are on the disk)
+    set((now) => ({ settings: s, library: now.library.map((d) => localizeServer({ ...d })) }));
   },
 
   saveSettings: async (patch) => {
@@ -229,13 +277,27 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   toast: (text, kind = 'info') => {
+    const msg = Ls(text);
+    const existing = get().toasts.find((t) => t.text === msg && t.kind === kind);
+    if (existing) {
+      const oldTimer = toastTimers.get(existing.id);
+      if (oldTimer) clearTimeout(oldTimer);
+      toastTimers.delete(existing.id);
+    }
     const id = toastId++;
-    set((s) => ({ toasts: [...s.toasts, { id, text, kind }] }));
-    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === 'error' ? 8000 : 4000);
+    // a message from the server or the core (in Greek) shows in the current language
+    set((s) => ({
+      toasts: [...s.toasts.filter((t) => !(t.text === msg && t.kind === kind)), { id, text: msg, kind }],
+    }));
+    const timer = setTimeout(() => {
+      toastTimers.delete(id);
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+    }, kind === 'error' ? 8000 : 4000);
+    toastTimers.set(id, timer);
   },
 }));
 
-// ενημερώσεις εργασιών από τον server
+// job progress updates from server
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 onServerEvent('job', (job: JobInfo) => {
   useApp.setState((s) => {
@@ -249,20 +311,10 @@ onServerEvent('job', (job: JobInfo) => {
   }
 });
 
-// εργασία που ξεκίνησε πριν συνδεθεί το SSE (π.χ. εισαγωγή αμέσως μετά τη φόρτωση): το γεγονός της χάθηκε
+// job started before SSE connected (e.g. import right after load): its event was missed
 onServerOpen(() => void useApp.getState().refreshLibrary().catch(() => {}));
 
-// αφαίρεση βάσης: ο πλήρης κατάλογος ενημερώνει αμέσως και τα άλλα παράθυρα
-onServerEvent('library', (databases: DbInfo[]) => {
-  const { tabs, library, closeTab } = useApp.getState();
-  const remaining = new Set(databases.map((d) => d.id));
-  for (const tab of tabs) {
-    if (tab.kind === 'db' && !remaining.has(tab.dbId) && library.some((d) => d.id === tab.dbId)) closeTab(tab.id);
-  }
-  useApp.setState({ library: databases });
-});
-
-// αλλαγές σε βάση (από οποιοδήποτε παράθυρο): ανανέωση καταλόγου και λιστών
+// database changes (from any window): refresh catalog and lists
 let dbTimer: ReturnType<typeof setTimeout> | null = null;
 onServerEvent('db', (d: { id: string }) => {
   window.dispatchEvent(new CustomEvent('knightbase:db-changed', { detail: d.id }));
@@ -270,27 +322,32 @@ onServerEvent('db', (d: { id: string }) => {
   dbTimer = setTimeout(() => void useApp.getState().refreshLibrary(), 300);
 });
 
-// ρυθμίσεις: η αποθήκευση και η «Εφαρμογή» από το παράθυρο ρυθμίσεων φτάνουν σε όλα τα παράθυρα
+// catalog changes (e.g. My Games deleted or recreated from Settings)
+onServerEvent('library', (databases: DbInfo[]) => {
+  useApp.setState({ library: databases });
+});
+
+// settings: Save and "Apply" from the settings window propagate to all windows
 let settingsSeq = 0;
 onServerEvent('settings', (s: Settings) => {
   const seq = ++settingsSeq;
   void loadLanguage(s.language).then(() => {
     if (seq !== settingsSeq) return;
-    // Αποφυγή διπλού re-render 500ms μετά από τοπικό setUiLater όταν ο server επιστρέφει ακριβώς το ίδιο settings JSON
+    // Avoid double re-render 500ms after local setUiLater when the server returns the exact same settings JSON
     const cur = useApp.getState().settings;
     if (cur && JSON.stringify(cur) === JSON.stringify(s)) return;
     useApp.setState({ settings: s });
   });
 });
 
-// μηχανή που κατέβηκε (π.χ. το Stockfish στην πρώτη εκκίνηση): μήνυμα μόνο στο κύριο παράθυρο
+// downloaded engine (e.g. Stockfish on first launch): show notification in main window only
 onServerEvent('engineDownload', (s: { status: string; name?: string; upToDate?: boolean; error?: string }) => {
   if (OPEN_KEY) return;
-  if (s.status === 'done' && !s.upToDate) useApp.getState().toast(LT("Η μηχανή {name} είναι έτοιμη", "Engine {name} is ready", { name: s.name ?? 'Stockfish' }), 'ok');
-  else if (s.status === 'error') useApp.getState().toast(LT("Λήψη Stockfish: {error}", "Stockfish download: {error}", { error: s.error ?? 'Stockfish' }), 'error');
+  if (s.status === 'done' && !s.upToDate) useApp.getState().toast(L(`Η μηχανή ${s.name ?? 'Stockfish'} είναι έτοιμη`, `Engine ${s.name ?? 'Stockfish'} is ready`), 'ok');
+  else if (s.status === 'error') useApp.getState().toast(L(`Λήψη Stockfish: ${s.error}`, `Stockfish download: ${s.error}`), 'error');
 });
 
-/** Σφάλμα → μήνυμα στον χρήστη. */
+/** Error -> user-facing message. */
 export function reportError(e: unknown): void {
   useApp.getState().toast((e as Error).message ?? String(e), 'error');
 }

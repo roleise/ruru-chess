@@ -1,10 +1,11 @@
 /**
- * Συνεδρίες ανάλυσης (το «παράθυρο μηχανής» — μία ή περισσότερες μηχανές
- * ταυτόχρονα) και ανάλυση ολόκληρης παρτίδας (έλεγχος λαθών).
+ * Analysis sessions (the "engine window": one or more engines running
+ * concurrently) and full-game analysis (mistake check).
  */
 import crypto from 'node:crypto';
-import { UciEngine, type AnalysisUpdate, type EngineIdentity } from './engine.ts';
+import { UciEngine, type AnalysisUpdate, type EngineIdentity, type PvLine } from './engine.ts';
 import { Position, START_FEN } from '../core/chess.ts';
+import { TOBY_ID, TOBY_STARTUP_MS, tobyDefaults } from '../core/toby.ts';
 import os from 'node:os';
 import type { EngineConfig, Library } from './library.ts';
 import { HttpError } from './library.ts';
@@ -15,8 +16,10 @@ interface Session {
   engineId: string;
   engine: UciEngine;
   starting: Promise<EngineIdentity> | null;
-  /** αριθμός αιτήματος: οι παλιές αναλύσεις αγνοούνται */
+  /** request sequence number: stale analyses are ignored */
   ticket: number;
+  /** what the live analysis is looking at, or null when it is stopped */
+  now: { fen: string; multipv: number } | null;
 }
 
 export type { GameEval };
@@ -24,12 +27,12 @@ export type { GameEval };
 export interface GameAnalysisJob {
   id: string;
   status: 'running' | 'done' | 'error' | 'cancelled';
-  /** αναζητήσεις που έγιναν / όλες (μεγαλώνει όταν αρχίζει το πέρασμα 2) */
+  /** completed searches / total (increases when pass 2 begins) */
   done: number;
   total: number;
-  /** 1: σάρωση όλης της παρτίδας, 2: βαθύτερος έλεγχος των κρίσιμων στιγμών */
+  /** 1: full-game scan, 2: deeper check of critical moments */
   pass: 1 | 2;
-  /** evals[i]: η θέση μετά από i ημικινήσεις (null: δεν αναλύθηκε ακόμη) */
+  /** evals[i]: position after i plies (null: not analyzed yet) */
   evals: Array<GameEval | null>;
   error?: string;
   cancelled: boolean;
@@ -37,38 +40,38 @@ export interface GameAnalysisJob {
 
 export interface GameAnalysisRequest {
   startFen: string;
-  /** η κύρια γραμμή σε UCI */
+  /** the main line in UCI */
   moves: string[];
-  /** όρια αναζήτησης ανά πέρασμα (βάθος / κόμβοι, ή χρόνος για Lc0 / Maia) */
+  /** search limits per pass (depth / nodes, or time for Lc0 / Maia) */
   preset: AnalysisPreset;
   sides: Sides;
-  /** οι πρώτες ημικινήσεις που είναι θεωρία (οι θέσεις πριν από το τέλος της δεν αναλύονται) */
+  /** initial opening theory plies (positions before the end of theory are skipped) */
   bookPlies: number;
-  /** πέρασμα 2 (βαθύτερος έλεγχος των κρίσιμων στιγμών) */
+  /** pass 2 (deeper check of critical moments) */
   deep: boolean;
-  /** παράλληλες μηχανές (προεπιλογή: `analysisWorkers` των πυρήνων)· μόνο για μηχανές alpha-beta */
+  /** parallel engines (default: `analysisWorkers` of CPU cores); only for alpha-beta engines */
   workers?: number;
 }
 
-/** Με πόσο περισσότερο χρόνο ξαναελέγχονται οι κρίσιμες κινήσεις στη Lc0 / Maia (βλ. DEEP_CHECKS). */
+/** Multiplier for extra time spent re-checking critical moves in Lc0 / Maia (see DEEP_CHECKS). */
 export const DEEP_FACTOR = 2.5;
 
 export interface GameAnalysisPlan {
   fens: string[];
-  /** η μοναδική νόμιμη κίνηση (UCI και SAN), όπου υπάρχει μόνο μία (εκτός από την τελευταία θέση) */
+  /** the sole legal move (UCI and SAN), where only one exists (excluding the final position) */
   forced: Array<{ uci: string; san: string } | null>;
-  /** τέλος παρτίδας: ματ ή πατ */
+  /** end of game: checkmate or stalemate */
   terminal: Array<'mate' | 'stalemate' | null>;
-  /** οι θέσεις που θέλουν αναζήτηση, από το τέλος προς την αρχή (για να «ζεσταίνει» ο πίνακας μεταθέσεων της μηχανής) */
+  /** positions to search, in reverse order from end to start (to warm up the engine's transposition table) */
   order: number[];
-  /** γραμμές ανά θέση: 2 για την πλευρά που αναλύεται (για τα ! / !!), αλλιώς 1 */
+  /** lines per position: 2 for the analyzed side (for ! / !!), otherwise 1 */
   multipv: number[];
   bookPlies: number;
 }
 
 /**
- * Το πλάνο της πλήρους ανάλυσης: οι θέσεις από την αρχική και τις κινήσεις (που πρέπει να είναι νόμιμες), ποιες
- * παραλείπονται (θεωρία πριν από το τέλος της, μοναδική κίνηση, τέλος παρτίδας) και η σειρά των αναζητήσεων.
+ * Full-game analysis plan: positions from the starting position and moves (which must be legal),
+ * which ones are skipped (theory before its end, forced single move, game end), and the search order.
  */
 export function planGameAnalysis(startFen: string, moves: string[], sides: Sides, bookPlies: number): GameAnalysisPlan {
   if (!moves.length) throw new HttpError(400, 'Η παρτίδα δεν έχει κινήσεις');
@@ -103,16 +106,16 @@ export function planGameAnalysis(startFen: string, moves: string[], sides: Sides
 }
 
 /**
- * Επιλογές για ουδέτερη αξιολόγηση. Το contempt του Stockfish (24 στο SF 11) δίνει
- * μπόνους στην πλευρά που παίζει, οπότε οι θέσεις με τα μαύρα να παίζουν έβγαιναν
- * ~0,5 χαμηλότερα. Όποια μηχανή δεν τις έχει τις αγνοεί· οι ρυθμίσεις του χρήστη
- * μπαίνουν μετά και υπερισχύουν.
+ * Options for neutral evaluation. Stockfish's contempt (24 in SF 11) gives
+ * a bonus to the side to move, causing positions with Black to move to score
+ * ~0.5 lower. Engines without these options ignore them; user settings are
+ * applied afterward and take precedence.
  */
 const ANALYSIS_OPTIONS: Record<string, string | boolean> = { UCI_AnalyseMode: true, 'Analysis Contempt': 'Off' };
 
 /**
- * Η παρτίδα ως εδώ για τη μηχανή (για τις επαναλήψεις): μόνο αν οι κινήσεις είναι νόμιμες από την αρχική θέση
- * και καταλήγουν στη θέση που ζητήθηκε.
+ * Game history up to this point for the engine (for threefold repetition): only used if moves
+ * are legal from the starting position and reach the requested position.
  */
 export function validHistory(startFen: unknown, moves: unknown, fen: string): { startFen: string; moves: string[] } | undefined {
   if (typeof startFen !== 'string' || !Array.isArray(moves) || !moves.length || moves.length > 1000) return undefined;
@@ -130,50 +133,159 @@ export function validHistory(startFen: unknown, moves: unknown, fen: string): { 
   }
 }
 
-/** Μία πιθανή κίνηση «ανθρώπινης» μηχανής (Maia): η πιθανότητα από το policy του δικτύου. */
+/** A candidate move from a human-like engine (Maia): probability from the network policy. */
 export interface HumanMove {
   uci: string;
   san: string;
-  /** πιθανότητα 0..1 */
+  /** probability 0..1 */
   p: number;
 }
 
+/** Full per-move statistics from Lc0 VerboseMoveStats + WDL + sharpness. */
+export interface LeelaMoveStat {
+  uci: string;
+  san: string;
+  /** network policy prior 0..1 (intuition / naturalness) */
+  p: number;
+  /** MCTS visit count (N) */
+  visits: number;
+  /** search Q value from side-to-move POV in [-1, 1], or null if unvisited */
+  q: number | null;
+  /** raw neural value V from side-to-move POV in [-1, 1], or null if unavailable */
+  v: number | null;
+  /** [win, draw, loss] probabilities summing to 1 from side-to-move POV */
+  wdl: [number, number, number] | null;
+  /** sharpness score 0..1 (higher = sharper/more decisive, lower = solid/drawish) */
+  sharpness: number;
+}
+
+/** Result of a Leela strategic evaluation on a position. */
+export interface LeelaPositionAnalysis {
+  fen: string;
+  moves: LeelaMoveStat[];
+  bestmove?: string;
+  /** position [win, draw, loss] probabilities (0..1) from side-to-move POV */
+  wdl: [number, number, number] | null;
+  /** position [win, draw, loss] probabilities (0..1) from White's POV */
+  wdlWhite: [number, number, number] | null;
+  sharpness: number;
+  lines: PvLine[];
+}
+
+/** Normalize any non-negative [w, d, l] triple (probabilities or permilles) to sum to 1. */
+export function normalizeWdl(wdl: [number, number, number] | null | undefined): [number, number, number] | null {
+  if (!wdl) return null;
+  const w = Math.max(0, wdl[0]);
+  const d = Math.max(0, wdl[1]);
+  const l = Math.max(0, wdl[2]);
+  const sum = w + d + l;
+  if (sum <= 0) return null;
+  const wn = Math.round((w / sum) * 10000) / 10000;
+  const dn = Math.round((d / sum) * 10000) / 10000;
+  const ln = Math.max(0, Math.round((1 - wn - dn) * 10000) / 10000);
+  return [wn, dn, ln];
+}
+
 /**
- * Οι γραμμές VerboseMoveStats του Lc0 («e2e4  (322 ) N: 0 (+ 0) (P: 12.34%) …») ως κινήσεις με πιθανότητες,
- * η πιο πιθανή πρώτη. Το ροκέ μπορεί να γραφτεί «βασιλιάς πάνω στον πύργο» (e1h1)· η γραμμή της ρίζας και ό,τι
- * δεν είναι νόμιμη κίνηση αγνοούνται.
+ * Position sharpness in [0, 1] from WDL (either probabilities or UCI permilles).
+ * High when draws are rare and both sides have decisive winning chances; low in drawish, solid positions.
  */
-export function parseVerboseStats(lines: string[], fen: string): HumanMove[] {
+export function computeSharpness(wdl: [number, number, number] | null | undefined): number {
+  const norm = normalizeWdl(wdl);
+  if (!norm) return 0;
+  const [w, d, l] = norm;
+  const decisive = 1 - d;
+  const twoSided = Math.min(1, (2 * Math.min(w, l)) / 0.45);
+  return Math.max(0, Math.min(1, Math.round((0.55 * decisive + 0.45 * decisive * twoSided) * 1000) / 1000));
+}
+
+function wdlFromWlD(wl: number | null, d: number | null): [number, number, number] | null {
+  if (wl === null || d === null) return null;
+  const draw = Math.max(0, Math.min(1, d));
+  const win = Math.max(0, Math.min(1, (1 + wl - draw) / 2));
+  const loss = Math.max(0, Math.min(1, (1 - wl - draw) / 2));
+  return normalizeWdl([win, draw, loss]);
+}
+
+function parseFinite(m: RegExpExecArray | null): number | null {
+  if (!m) return null;
+  const v = Number(m[1]);
+  return Number.isFinite(v) ? v : null;
+}
+
+/**
+ * Parses full Lc0 VerboseMoveStats lines:
+ * "e2e4  (322 ) N:   120 (+ 0) (P: 21.45%) (WL:  0.04210) (D:  0.612) (Q:  0.04210) ... (V:  0.0398)"
+ * Sorted by visits descending (if searched), then policy P% descending.
+ */
+export function parseLeelaStats(lines: string[], fen: string): LeelaMoveStat[] {
   const pos = Position.fromFen(fen);
   const seen = new Set<string>();
-  const out: HumanMove[] = [];
-  for (const line of lines) {
-    const m = /^([a-h][1-8][a-h][1-8][qrbn]?)\s.*?\(P:\s*([\d.]+)\s*%\)/.exec(line.trim());
-    if (!m) continue;
-    const mv = pos.parseUci(m[1]);
+  const out: LeelaMoveStat[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    const head = /^([a-h][1-8][a-h][1-8][qrbn]?)\s/.exec(line);
+    if (!head) continue;
+    const pMatch = /\(P:\s*([\d.]+)\s*%\)/.exec(line);
+    if (!pMatch) continue;
+    const mv = pos.parseUci(head[1]);
     if (!mv) continue;
     const uci = pos.moveToUci(mv);
     if (seen.has(uci)) continue;
     seen.add(uci);
-    out.push({ uci, san: pos.san(mv), p: Math.max(0, Math.min(1, Math.round(Number(m[2]) * 100) / 10000)) });
+    const p = Math.max(0, Math.min(1, Math.round(Number(pMatch[1]) * 100) / 10000));
+    const nMatch = /\bN:\s*(\d+)/.exec(line);
+    const visits = nMatch ? Number(nMatch[1]) : 0;
+    const wl = parseFinite(/\(WL:\s*(-?[\d.]+)\)/.exec(line));
+    const d = parseFinite(/\(D:\s*([\d.]+)\)/.exec(line));
+    const q = parseFinite(/\(Q:\s*(-?[\d.]+)\)/.exec(line));
+    const v = parseFinite(/\(V:\s*(-?[\d.]+)\)/.exec(line));
+    // Optional explicit W/D/L tokens if an Lc0 build emits them directly
+    const explicitW = parseFinite(/\(W:\s*([\d.]+)\)/.exec(line));
+    const explicitL = parseFinite(/\(L:\s*([\d.]+)\)/.exec(line));
+    const wdl =
+      explicitW !== null && d !== null && explicitL !== null
+        ? normalizeWdl([explicitW, d, explicitL])
+        : wdlFromWlD(wl ?? q, d);
+    out.push({
+      uci,
+      san: pos.san(mv),
+      p,
+      visits,
+      q,
+      v,
+      wdl,
+      sharpness: computeSharpness(wdl),
+    });
   }
-  return out.sort((a, b) => b.p - a.p);
+  return out.sort((a, b) => (b.visits !== a.visits ? b.visits - a.visits : b.p - a.p));
+}
+
+/**
+ * Lc0 VerboseMoveStats lines ("e2e4  (322 ) N: 0 (+ 0) (P: 12.34%) ...") as moves with probabilities,
+ * most likely first. Castling may be written as "king captures rook" (e1h1); the root line and any
+ * illegal moves are ignored.
+ */
+export function parseVerboseStats(lines: string[], fen: string): HumanMove[] {
+  return parseLeelaStats(lines, fen)
+    .map(({ uci, san, p }) => ({ uci, san, p }))
+    .sort((a, b) => b.p - a.p);
 }
 
 export class AnalysisManager {
   private sessions = new Map<string, Session>();
-  /** κάθε start/stop ανά session: ένα start που περιμένει την εκκίνηση της μηχανής δεν προσπερνά νεότερο stop/start */
+  /** per-session start/stop sequence: a start waiting for engine startup will not overtake a newer stop/start */
   private seq = new Map<string, number>();
+  private last = 0;
   private bump(sessionId: string): number {
-    const n = (this.seq.get(sessionId) ?? 0) + 1;
-    this.seq.set(sessionId, n);
-    return n;
+    this.seq.set(sessionId, ++this.last);
+    return this.last;
   }
   readonly jobs = new Map<string, GameAnalysisJob>();
-  /** οι πλήρεις αναλύσεις που τρέχουν: η μηχανή τους και η άμεση διακοπή */
+  /** running full-game analyses: their engine instance and immediate abort callback */
   private running = new Map<string, () => void>();
   onUpdate: (sessionId: string, update: AnalysisUpdate & { engine: string }) => void = () => {};
-  /** πρόοδος πλήρους ανάλυσης· `updated`: οι θέσεις που άλλαξαν από την προηγούμενη φορά (για το γράφημα όσο τρέχει) */
+  /** full-game analysis progress; `updated`: positions changed since the previous update (for live chart updates) */
   onJob: (job: GameAnalysisJob, updated: GameEval[]) => void = () => {};
   private configs: () => EngineConfig[];
 
@@ -197,9 +309,9 @@ export class AnalysisManager {
     if (!s) {
       const cfg = this.config(engineId);
       const engine = new UciEngine(cfg.path, cfg.args);
-      s = { id: sessionId, engineId, engine, starting: null, ticket: 0 };
+      s = { id: sessionId, engineId, engine, starting: null, ticket: 0, now: null };
       this.sessions.set(sessionId, s);
-      s.starting = engine.start().then((idn) => {
+      s.starting = engine.start(cfg.id === TOBY_ID ? TOBY_STARTUP_MS : undefined).then((idn) => {
         for (const [k, v] of Object.entries({ ...ANALYSIS_OPTIONS, ...(cfg.options ?? {}) })) engine.setOption(k, v);
         return idn;
       });
@@ -208,36 +320,59 @@ export class AnalysisManager {
     return s;
   }
 
-  /** Ξεκινά (ή αλλάζει θέση σε) άπειρη ανάλυση. */
-  async start(sessionId: string, engineId: string, fen: string, multipv: number, testOptions?: Record<string, string>, searchMoves?: string[]): Promise<{ engine: string }> {
+  /** Starts (or updates the position for) an infinite analysis. */
+  async start(sessionId: string, engineId: string, fen: string, multipv: number): Promise<{ engine: string }> {
     const my = this.bump(sessionId);
-    const s = await this.session(sessionId, engineId);
-    const name = s.engine.identity.name;
-    if (this.seq.get(sessionId) !== my) return { engine: name };
-    if (testOptions) {
-      const options = {...testOptions};
-      // MCP analyses should expose WDL when supported, without persisting an engine setting.
-      const wdl = s.engine.identity.options.find(o => o.name.toLowerCase() === 'uci_showwdl' && o.type === 'check');
-      if (wdl && !Object.keys(options).some(key => key.toLowerCase() === 'uci_showwdl')) options[wdl.name] = 'true';
-      if (Object.keys(options).length) {
-        await s.engine.stop();
-        if (this.seq.get(sessionId) !== my) return { engine: name };
-        for (const [key,value] of Object.entries(options)) s.engine.setOption(key,value);
-      }
+    const current = () => this.seq.get(sessionId) === my;
+    let s: Session;
+    try {
+      s = await this.session(sessionId, engineId);
+    } catch (e) {
+      // its engine closed while it was starting, because the window closed or chose another engine: nothing went wrong
+      if (!current()) return { engine: '' };
+      throw e;
     }
+    const name = s.engine.identity.name;
+    if (!current()) return { engine: name };
+    s.now = { fen, multipv: Math.max(1, Math.min(10, multipv)) };
+    if (!this.pauses) this.run(s);
+    return { engine: name };
+  }
+
+  private run(s: Session): void {
+    if (!s.now) return;
     const ticket = ++s.ticket;
+    const engine = s.engine.identity.name;
     void s.engine
-      .analyse(fen, { infinite: true, searchMoves }, Math.max(1, Math.min(10, multipv)), (u) => {
-        if (ticket === s.ticket) this.onUpdate(sessionId, { ...u, engine: name });
+      .analyse(s.now.fen, { infinite: true }, s.now.multipv, (u) => {
+        if (ticket === s.ticket) this.onUpdate(s.id, { ...u, engine });
       })
       .catch(() => {});
-    return { engine: name };
+  }
+
+  private pauses = 0;
+  /** Live analysis stands still (e.g. while a spoken move is recognized) until the returned function is called. */
+  pause(): () => void {
+    if (this.pauses++ === 0) {
+      for (const s of this.sessions.values()) {
+        if (!s.now) continue;
+        s.ticket++;
+        void s.engine.stop();
+      }
+    }
+    let paused = true;
+    return () => {
+      if (!paused) return;
+      paused = false;
+      if (--this.pauses === 0) for (const s of this.sessions.values()) this.run(s);
+    };
   }
 
   async stop(sessionId: string): Promise<void> {
     this.bump(sessionId);
     const s = this.sessions.get(sessionId);
     if (!s) return;
+    s.now = null;
     s.ticket++;
     await s.engine.stop();
   }
@@ -260,28 +395,30 @@ export class AnalysisManager {
   }
 
   /**
-   * Μόνιμες μηχανές για τις σύντομες αναζητήσεις (παιχνίδι, έλεγχος ασκήσεων): χωρίς
-   * νέα εκκίνηση (~0,2 δευτ.) σε κάθε κίνηση. Μία ανά μηχανή και χρήση, μία αναζήτηση
-   * τη φορά· κλείνουν μετά από ένα λεπτό αδράνειας.
+   * Persistent engines for short searches (play, puzzle check): avoids
+   * restarting (~0.2 s) on every move. One per engine and purpose, one search
+   * at a time; closed after one minute of idle time.
    */
   private pool = new Map<string, { engine: UciEngine; ready: Promise<void>; queue: Promise<unknown>; idle?: NodeJS.Timeout }>();
 
-  /** Μία σύντομη ανάλυση (π.χ. για εκτίμηση θέσης)· με `play` (παιχνίδι με μηχανή) χωρίς τις επιλογές ανάλυσης· `multipv` γραμμές· όριο σε χρόνο (ms) ή κόμβους / βάθος. */
+  /** A short search (e.g. for position evaluation); with `play` (playing against engine) omits analysis options; `multipv` lines; limited by time (ms) or nodes / depth. */
   async evaluate(
     engineId: string,
     fen: string,
-    limits: number | { movetime?: number; depth?: number; nodes?: number },
-    extra: Record<string, string | number> = {},
+    limits: number | { movetime?: number; depth?: number; nodes?: number; searchmoves?: string[] },
+    extra: Record<string, string | number | boolean> = {},
     play = false,
     multipv = 1,
     history?: { startFen: string; moves: string[] },
-    /** κάθε γραμμή της μηχανής όσο ψάχνει (π.χ. τα στατιστικά κινήσεων του Lc0) */
+    /** each line emitted by the engine while searching (e.g. Lc0 move stats) */
     onLine?: (line: string) => void,
     scope?: string,
   ): Promise<AnalysisUpdate> {
     const search = typeof limits === 'number' ? { movetime: limits } : limits;
     const cfg = this.config(engineId);
-    const key = `${engineId}:${play ? 'play' : 'eval'}${scope ? ':' + scope : ''}`;
+    // a limited strength is a number of positions, counted over all threads: one thread, so it is the same on every computer
+    const limited = play && (Number(extra['Skill Level'] ?? 20) < 20 || extra.UCI_Elo !== undefined);
+    const key = `${engineId}:${limited ? 'limited' : play ? 'play' : 'eval'}${scope ? ':' + scope : ''}`;
     let p = this.pool.get(key);
     if (p?.engine.exited) {
       this.pool.delete(key);
@@ -289,8 +426,8 @@ export class AnalysisManager {
     }
     if (!p) {
       const engine = new UciEngine(cfg.path, cfg.args);
-      const ready = engine.start().then(() => {
-        for (const [k, v] of Object.entries({ ...(play ? {} : ANALYSIS_OPTIONS), ...(cfg.options ?? {}) })) engine.setOption(k, v);
+      const ready = engine.start(cfg.id === TOBY_ID ? TOBY_STARTUP_MS : undefined).then(() => {
+        for (const [k, v] of Object.entries({ ...(play ? {} : ANALYSIS_OPTIONS), ...(cfg.options ?? {}), ...(limited ? { Threads: 1, Hash: 16 } : {}) })) engine.setOption(k, v);
       });
       p = { engine, ready, queue: Promise.resolve() };
       this.pool.set(key, p);
@@ -302,7 +439,7 @@ export class AnalysisManager {
     clearTimeout(entry.idle);
     const run = async () => {
       await entry.ready;
-      // η μηχανή κρατά τις επιλογές: η δύναμη ορίζεται ξανά σε κάθε κίνηση
+      // the engine retains options: playing strength is reset on each move
       const strength = play ? { 'Skill Level': 20, UCI_LimitStrength: 'false', ...extra } : extra;
       for (const [k, v] of Object.entries(strength)) entry.engine.setOption(k, v);
       const off = onLine ? entry.engine.onLine(onLine) : null;
@@ -326,27 +463,29 @@ export class AnalysisManager {
     }
   }
 
+  /**
+   * "What would a human play?" (Maia): single node (`go nodes 1`) with Lc0 move stats,
+   * returning moves with their probabilities from the network policy.
+   */
   /** Close only test-game engine processes for this scope, leaving other sessions alone. */
   async closePlayScope(scope: string, engineId?: string, play=true): Promise<void> {
-    const suffix=`:${play?'play':'eval'}:${scope}`;const pending:Promise<void>[]=[];
+    const suffix = ':' + scope;
+    const pending: Promise<void>[] = [];
     for (const [key,entry] of this.pool) {
-      if(!key.endsWith(suffix)||(engineId&&key!==`${engineId}${suffix}`))continue;
+      if (!key.endsWith(suffix) || (engineId && !key.startsWith(engineId + ':'))) continue;
+      if (key.endsWith(':eval' + suffix) === play) continue;
       this.pool.delete(key);clearTimeout(entry.idle);pending.push(entry.engine.quit());
     }
     await Promise.all(pending);
   }
 
-  /**
-   * «Τι θα έπαιζε ένας άνθρωπος;» (Maia): ένας κόμβος (`go nodes 1`) με τα στατιστικά κινήσεων του Lc0, και οι
-   * κινήσεις με τις πιθανότητές τους από το policy του δικτύου.
-   */
   async humanMoves(engineId: string, fen: string, history?: { startFen: string; moves: string[] }): Promise<{ moves: HumanMove[]; bestmove?: string }> {
     const stats: string[] = [];
     const u = await this.evaluate(engineId, fen, { nodes: 1 }, { VerboseMoveStats: 'true' }, true, 1, history, (l) => {
       if (l.startsWith('info string ')) stats.push(l.slice(12));
     });
     const moves = parseVerboseStats(stats, fen);
-    // χωρίς στατιστικά (άλλη μηχανή): τουλάχιστον η κίνηση που διάλεξε
+    // without stats (another engine): at least the move it picked
     if (!moves.length && u.bestmove) {
       const pos = Position.fromFen(fen);
       const m = pos.parseUci(u.bestmove);
@@ -356,10 +495,74 @@ export class AnalysisManager {
   }
 
   /**
-   * Πλήρης ανάλυση της κύριας γραμμής σε δύο περάσματα. 1: κάθε θέση από το τέλος προς την αρχή, με την παρτίδα ως
-   * εκεί (για τις επαναλήψεις) και 2 γραμμές για την πλευρά που αναλύεται· οι θέσεις θεωρίας, μοναδικής κίνησης και
-   * τέλους παρτίδας χωρίς αναζήτηση. 2: οι κρίσιμες κινήσεις (υποψήφια ??, ?, χαμένες νίκες, !!, !) ξανά, με
-   * περισσότερο χρόνο, ώστε να μη μένουν «λάθη» του ορίζοντα της μηχανής.
+   * Strategic Leela evaluation with neutral contempt, VerboseMoveStats, and UCI_ShowWDL.
+   * Returns per-move policy prior (intuition), visits, Q/V values, WDL, and sharpness.
+   */
+  async leelaAnalysis(
+    engineId: string,
+    fen: string,
+    opts: { nodes?: number; movetime?: number; multipv?: number; history?: { startFen: string; moves: string[] } } = {},
+  ): Promise<LeelaPositionAnalysis> {
+    const limits = opts.movetime ? { movetime: opts.movetime } : { nodes: Math.max(1, opts.nodes ?? 400) };
+    const stats: string[] = [];
+    const neutral: Record<string, string | number | boolean> = {
+      VerboseMoveStats: 'true',
+      UCI_ShowWDL: true,
+      Contempt: '0',
+      ContemptMode: 'disable',
+      WDLCalibrationElo: 0,
+    };
+    const u = await this.evaluate(engineId, fen, limits, neutral, false, Math.max(1, opts.multipv ?? 3), opts.history, (l) => {
+      if (l.startsWith('info string ')) stats.push(l.slice(12));
+    });
+    const pos = Position.fromFen(fen);
+    const whiteToMove = pos.turn === 0;
+    const moves = parseLeelaStats(stats, fen);
+    // Backfill WDL from top PV lines if VerboseMoveStats lacked D/WL on a build
+    const pvWdlByUci = new Map<string, [number, number, number]>();
+    for (const line of u.lines) {
+      if (line.uci[0] && line.wdl) {
+        const wdlWhite = normalizeWdl(line.wdl);
+        if (wdlWhite) {
+          const stm: [number, number, number] = whiteToMove ? wdlWhite : [wdlWhite[2], wdlWhite[1], wdlWhite[0]];
+          pvWdlByUci.set(line.uci[0], stm);
+        }
+      }
+    }
+    for (const m of moves) {
+      if (!m.wdl && pvWdlByUci.has(m.uci)) {
+        m.wdl = pvWdlByUci.get(m.uci)!;
+        m.sharpness = computeSharpness(m.wdl);
+      }
+    }
+    if (!moves.length && u.bestmove) {
+      const m = pos.parseUci(u.bestmove);
+      if (m) {
+        const uci = pos.moveToUci(m);
+        const wdl = pvWdlByUci.get(uci) ?? null;
+        moves.push({ uci, san: pos.san(m), p: 1, visits: u.nodes || 1, q: null, v: null, wdl, sharpness: computeSharpness(wdl) });
+      }
+    }
+    const topMove = (u.bestmove ? moves.find((m) => m.uci === u.bestmove) : null) ?? moves[0] ?? null;
+    const topPvWdlWhite = normalizeWdl(u.lines[0]?.wdl);
+    const wdl = topMove?.wdl ?? (topPvWdlWhite ? (whiteToMove ? topPvWdlWhite : [topPvWdlWhite[2], topPvWdlWhite[1], topPvWdlWhite[0]]) : null);
+    const wdlWhite = wdl ? (whiteToMove ? wdl : ([wdl[2], wdl[1], wdl[0]] as [number, number, number])) : topPvWdlWhite;
+    return {
+      fen,
+      moves,
+      bestmove: u.bestmove,
+      wdl,
+      wdlWhite,
+      sharpness: computeSharpness(wdl),
+      lines: u.lines,
+    };
+  }
+
+  /**
+   * Two-pass full analysis of the main line. 1: each position from end to start, with the game up to
+   * that point (for repetitions) and 2 lines for the side being analyzed; theory, only-move, and
+   * game-over positions skip search. 2: re-search critical moves (candidate ??, ?, missed wins, !!, !) with
+   * more time so engine horizon "mistakes" do not remain.
    */
   analyzeGame(engineId: string, req: GameAnalysisRequest): GameAnalysisJob {
     const cfg = this.config(engineId);
@@ -367,7 +570,7 @@ export class AnalysisManager {
     const n = plan.fens.length - 1;
     const job: GameAnalysisJob = { id: crypto.randomUUID(), status: 'running', done: 0, total: plan.order.length, pass: 1, evals: Array(n + 1).fill(null), cancelled: false };
     this.jobs.set(job.id, job);
-    // κρατά μόνο τις 20 πιο πρόσφατες
+    // keeps only the 20 most recent
     for (const [id, j] of this.jobs) {
       if (this.jobs.size <= 20) break;
       if (j.status !== 'running') this.jobs.delete(id);
@@ -397,11 +600,11 @@ export class AnalysisManager {
       changed = [];
       this.onJob(job, u);
     };
-    // με πολλές μηχανές οι αναζητήσεις τελειώνουν ανά λίγα ms: το πολύ 10 ενημερώσεις το δευτερόλεπτο
+    // with multiple engines, searches finish every few ms: at most 10 updates per second
     const emitSoon = () => {
       if (!timer) timer = setTimeout(emit, 100);
     };
-    /** οι θέσεις χωρίς αναζήτηση: από την επόμενη (μοναδική κίνηση) ή από το τέλος της θεωρίας — μόνο όταν άλλαξε η πηγή τους */
+    /** unsearched positions: from the next one (only move) or from the end of theory, only when their source changed */
     const from = new Map<number, GameEval>();
     const fill = () => {
       for (let i = n; i >= 0; i--) {
@@ -419,7 +622,7 @@ export class AnalysisManager {
         else if (f) set(i, { ply: i, fen, cp: src.cp, mate: src.mate, depth: src.depth, best: [f.san, ...src.best], bestUci: [f.uci, ...src.bestUci], src: 'forced', ...(src.deep ? { deep: true } : {}) });
       }
     };
-    /** μία αναζήτηση· false: διακόπηκε */
+    /** single search; false: aborted */
     const search = async (engine: UciEngine, i: number, deep: boolean): Promise<boolean> => {
       const history = i ? { startFen: req.startFen, moves: req.moves.slice(0, i) } : undefined;
       const u = await Promise.race([engine.analyse(plan.fens[i], limits(deep), plan.multipv[i], () => {}, 1000, history), stopped]);
@@ -440,9 +643,9 @@ export class AnalysisManager {
       return true;
     };
     /**
-     * Οι θέσεις (από το τέλος προς την αρχή) μοιράζονται σε συνεχόμενα κομμάτια, ένα ανά μηχανή, ώστε η καθεμία να
-     * «ζεσταίνει» τον πίνακα μεταθέσεών της με τη συνέχεια της παρτίδας· όποια τελειώσει νωρίτερα παίρνει από το
-     * τέλος του μεγαλύτερου κομματιού που απομένει. false: διακόπηκε.
+     * Positions (from end to start) are split into contiguous chunks, one per engine, so each engine
+     * warms its transposition table with the game continuation; whichever finishes early steals from the
+     * end of the largest remaining chunk. false: aborted.
      */
     const runAll = async (todo: number[], deep: boolean): Promise<boolean> => {
       const size = Math.ceil(todo.length / engines.length);
@@ -470,9 +673,9 @@ export class AnalysisManager {
     };
     const run = async () => {
       try {
-        await Promise.race([Promise.all(engines.map((e) => e.start())), stopped]);
+        await Promise.race([Promise.all(engines.map((e) => e.start(cfg.id === TOBY_ID ? TOBY_STARTUP_MS : undefined))), stopped]);
         if (job.cancelled) return;
-        // παράλληλα: 1 thread και μικρό Hash ανά μηχανή (πάνω από τις ρυθμίσεις του χρήστη)
+        // in parallel: 1 thread and small Hash per engine (overriding user settings)
         const options = { ...ANALYSIS_OPTIONS, ...(cfg.options ?? {}), ...(parallel ? { Threads: 1, Hash: 64 } : {}) };
         for (const e of engines) for (const [k, v] of Object.entries(options)) e.setOption(k, v);
         fill();
@@ -506,7 +709,7 @@ export class AnalysisManager {
     return job;
   }
 
-  /** Διακοπή πλήρους ανάλυσης: αμέσως, με «stop» και κλείσιμο της μηχανής. */
+  /** Abort full analysis: immediately, via "stop" and closing the engine. */
   cancelJob(id: string): void {
     const j = this.jobs.get(id);
     if (!j || j.status !== 'running') return;
@@ -518,8 +721,8 @@ export class AnalysisManager {
 }
 
 /**
- * Threads / Hash ανάλογα με τον υπολογιστή (και για αδύναμα laptop): οι μισοί πυρήνες, και Hash ως 1/16 της μνήμης
- * (4 GB → 256 MB), ώστε η ανάλυση να μη «βαραίνει» το παράθυρο και τον server.
+ * Threads / Hash scaled to the machine (including low-end laptops): half the cores, and Hash up to 1/16 of RAM
+ * (4 GB -> 256 MB), so analysis does not bog down the window or server.
  */
 export function engineLoad(maxThreads = 64, maxHash = 512): { Threads: number; Hash: number } {
   return {
@@ -529,43 +732,50 @@ export function engineLoad(maxThreads = 64, maxHash = 512): { Threads: number; H
 }
 
 /**
- * Προσθήκη μηχανής στις ρυθμίσεις με λογικά Threads / Hash. Με σταθερό `id` (π.χ. το Stockfish
- * που κατεβάζει η εφαρμογή) αντικαθιστά την προηγούμενη έκδοση αντί να προσθέτει δεύτερη.
+ * Add an engine to settings with sensible Threads / Hash. With a fixed `id` (e.g., the Stockfish
+ * downloaded by the app), it replaces the previous version instead of adding a duplicate.
  */
 export async function addEngine(
   lib: Library,
   exe: string,
-  /** `identity`: η μηχανή ελέγχθηκε ήδη (π.χ. στον προσωρινό φάκελο της λήψης), χωρίς δεύτερο έλεγχο */
+  /** `identity`: engine was already probed (e.g., in the temporary download folder), skip second check */
   opts: { id?: string; makeDefault?: boolean; identity?: EngineIdentity } = {},
 ): Promise<{ engine: EngineConfig; identity: EngineIdentity }> {
-  // πρώτα ο έλεγχος (ξεκινά και δίνει κίνηση): αν αποτύχει, οι ρυθμίσεις μένουν όπως ήταν
-  const identity = opts.identity ?? (await probeEngine(exe, [], { search: true }));
+  // probe first (starts and returns a move): if it fails, settings remain unchanged
+  const tobyPath = /(?:^|[\\/])toby(?:-accurate)?(?:\.exe)?$/i.test(exe);
+  const identity = opts.identity ?? (await probeEngine(exe, [], { search: true, startupTimeoutMs: tobyPath ? TOBY_STARTUP_MS : undefined }));
+  const toby = /^Toby\b/i.test(identity.name);
   const threads = identity.options.find((o) => o.name === 'Threads');
   const hash = identity.options.find((o) => o.name === 'Hash');
   const options: Record<string, number> = {};
   const load = engineLoad(threads?.max ?? 1, hash?.max ?? 256);
   if (threads) options.Threads = load.Threads;
   if (hash) options.Hash = load.Hash;
-  const engine: EngineConfig = { id: opts.id ?? crypto.randomUUID().slice(0, 8), name: identity.name, path: exe, options, ...(identity.build ? { build: identity.build } : {}) };
+  const engine: EngineConfig = {
+    id: toby ? TOBY_ID : opts.id ?? crypto.randomUUID().slice(0, 8),
+    name: identity.name, path: exe,
+    options: toby ? { ...tobyDefaults, ...lib.settings.engines.find(e => e.id === TOBY_ID)?.options } : options,
+    ...(identity.build ? { build: identity.build } : {}),
+  };
   const engines = [...lib.settings.engines.filter((e) => e.id !== engine.id), engine];
   lib.saveSettings({ engines, defaultEngine: opts.makeDefault ? engine.id : (lib.settings.defaultEngine ?? engine.id) });
   return { engine, identity };
 }
 
-/** Το όριο του ελέγχου αναζήτησης στο `probeEngine` (και για αργές μηχανές δικτύου, π.χ. Lc0 / Maia). */
+/** Timeout for the search check in `probeEngine` (also covers slow neural engines, e.g. Lc0 / Maia). */
 export const PROBE_SEARCH_MS = 5000;
 
 /**
- * Ανιχνεύει όνομα, επιλογές και build (Stockfish) μιας μηχανής. Με `search`: και σύντομη αναζήτηση (`go nodes 1`, 1
- * thread, το πολύ 5″) που πρέπει να δώσει έγκυρη κίνηση — ένα build με εντολές που δεν έχει ο επεξεργαστής κρασάρει
- * εκεί, όχι στο «uci». Σε αποτυχία η διεργασία κλείνει και πετιέται καθαρό μήνυμα.
+ * Detects an engine's name, options, and build (Stockfish). With `search`: also runs a brief search (`go nodes 1`, 1
+ * thread, max 5s) that must return a valid move; a build with unsupported CPU instructions crashes
+ * there rather than at "uci". On failure, the process is closed and a clean error is thrown.
  */
 export async function probeEngine(exe: string, args: string[] = [], opts: { search?: boolean; startupTimeoutMs?: number; identifyOnly?: boolean } = {}): Promise<EngineIdentity> {
   const e = new UciEngine(exe, args);
   try {
     const identity = await e.start(opts.startupTimeoutMs, !opts.identifyOnly);
-    if (opts.search) await searchCheck(e);
     if (opts.identifyOnly) return identity;
+    if (opts.search) await searchCheck(e);
     const build = await e.buildInfo();
     return build ? { ...identity, build } : identity;
   } finally {

@@ -1,0 +1,24 @@
+* text=auto eol=lf
+*.ps1 text eol=lf
+*.iss text eol=lf
+*.json text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.mp3 binary
+*.ogg binary
+*.wav binary
+*.onnx binary
+*.pdf binary
+*.zip binary
+*.7z binary
+*.exe binary
+*.dll binary
+vendor/7zip/*/7z* binary
+vendor/7zip/win-x64/License.txt whitespace=-blank-at-eol
+private-mcp/src/server/books/vendor/chess-diagram-net/diagram/package.json -text

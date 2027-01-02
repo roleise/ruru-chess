@@ -1,7 +1,7 @@
 /**
- * Βάσεις → «Προεπισκόπηση βάσης»: κάτω από τις κάρτες, οι παρτίδες της
- * βάσης που διάλεξες με κλικ (αλλιώς αυτής που μελετούσες) και δίπλα σκακιέρα με την επιλεγμένη παρτίδα, κίνηση-κίνηση.
- * Στη γραμμή της, η «Συνέχεια μελέτης»: η τελευταία παρτίδα βάσης που μελέτησες, στην κίνηση όπου έμεινες.
+ * Databases → "Database preview": below the cards, the games of the
+ * clicked database (or the one last studied) alongside a board stepping through the selected game move by move.
+ * In its bar, "Resume study": the last database game studied, at the move where you left off.
  */
 import { Fragment, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsLeft, ChevronsRight, CirclePlay, FolderOpen, X } from 'lucide-react';
@@ -12,30 +12,30 @@ import { api, type DbInfo, type GameRow } from '../api.ts';
 import { Board } from '../components/Board.tsx';
 import { GameList } from '../components/GameList.tsx';
 import { displaySan, type NotationStyle } from '../components/Notation.tsx';
-import { LT, L, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { newTabId, reportError, useApp } from '../store.ts';
 import type { StudyRecord } from '../study.ts';
 
-/** «πριν από 5 λεπτά» / «χθες» / «12/10». */
+/** "5 minutes ago" / "yesterday" / "12/10". */
 export function ago(ms: number, now: number): string {
   const m = Math.max(0, Math.round((now - ms) / 60_000));
   if (m < 1) return L('μόλις τώρα', 'just now');
-  if (m < 60) return LT(m === 1 ? "πριν από {count} λεπτό" : "πριν από {count} λεπτά", "{count} min ago", { count: m });
+  if (m < 60) return L(`πριν από ${m} λεπτ${m === 1 ? 'ό' : 'ά'}`, `${m} min ago`);
   const h = Math.round(m / 60);
-  if (h < 24) return LT(h === 1 ? "πριν από {count} ώρα" : "πριν από {count} ώρες", "{count} h ago", { count: h });
+  if (h < 24) return L(`πριν από ${h} ώρ${h === 1 ? 'α' : 'ες'}`, `${h} h ago`);
   const d = Math.round(h / 24);
   if (d === 1) return L('χθες', 'yesterday');
-  if (d < 7) return LT("πριν από {days} μέρες", "{days} days ago", { days: d });
+  if (d < 7) return L(`πριν από ${d} μέρες`, `${d} days ago`);
   return new Date(ms).toLocaleDateString(L('el-GR', 'en-GB'), { day: 'numeric', month: 'numeric' });
 }
 
-/** «Κίνηση 5» από ημικίνηση (1 = η πρώτη κίνηση). */
+/** "Move 5" from ply (1 = first move). */
 const moveNo = (ply: number) => Math.ceil(ply / 2);
 
 interface Props {
-  /** η βάση που φαίνεται (null: καμία ακόμη) */
+  /** currently displayed database (null: none yet) */
   db: DbInfo | null;
-  /** η τελευταία παρτίδα βάσης που μελέτησε ο χρήστης, και η βάση της */
+  /** the last database game studied by the user, and its database */
   study: StudyRecord | null;
   studyDb: DbInfo | null;
   collapsed: boolean;
@@ -48,10 +48,10 @@ export function LibraryPreview({ db, study, studyDb, collapsed, onCollapse, onCl
   const openTab = useApp((s) => s.openTab);
   const [sort, setSort] = useState<{ col: string; desc: boolean }>({ col: 'id', desc: false });
   const [view, setView] = useState<{ key: string; count: number } | null>(null);
-  // η μελέτη ανήκει στη βάση που φαίνεται: η παρτίδα της επιλεγμένη, η σκακιέρα στην κίνηση όπου έμεινες
+  // study belongs to the displayed database: select its game and jump the board to the saved move
   const studied = study && db && study.dbId === db.id ? study : null;
   const [selected, setSelected] = useState<number | null>(studied?.gameId ?? null);
-  // ← / → στη λίστα: κίνηση-κίνηση στη σκακιέρα δίπλα
+  // ← / → in the list: step move by move on the adjacent board
   const previewStep = useRef<((dir: -1 | 1) => void) | null>(null);
   const importing = db?.busy?.kind === 'import';
 
@@ -94,7 +94,7 @@ export function LibraryPreview({ db, study, studyDb, collapsed, onCollapse, onCl
             <span className="lbl">{L('Συνέχεια μελέτης:', 'Continue studying:')}</span>
             <b className="ellipsis">{study.title}</b>
             <span className="muted">
-              {[studyDb.id !== db?.id ? studyDb.name : '', study.ply ? LT("κίνηση {number}", "move {number}", { number: moveNo(study.ply) }) : '', study.at ? ago(study.at, Date.now()) : ''].filter(Boolean).join(' · ')}
+              {[studyDb.id !== db?.id ? studyDb.name : '', study.ply ? L(`κίνηση ${moveNo(study.ply)}`, `move ${moveNo(study.ply)}`) : '', study.at ? ago(study.at, Date.now()) : ''].filter(Boolean).join(' · ')}
             </span>
             <button className="primary" onClick={() => openGame(study.dbId, study.gameId, study.ply, study.title)}>
               {L('Συνέχεια', 'Continue')}
@@ -145,7 +145,7 @@ export function LibraryPreview({ db, study, studyDb, collapsed, onCollapse, onCl
   );
 }
 
-/** Η επιλεγμένη παρτίδα: σκακιέρα, κίνηση-κίνηση με τα βελάκια, οι κινήσεις της κύριας γραμμής με κλικ, άνοιγμα. */
+/** Selected game: board, arrow-key stepping, clickable mainline moves, open action. */
 function PreviewGame({ dbId, gameId, startPly, onOpen, stepRef }: { dbId: string | null; gameId: number | null; startPly: number; onOpen: (ply: number, title: string) => void; stepRef: MutableRefObject<((dir: -1 | 1) => void) | null> }) {
   const settings = useApp((s) => s.settings);
   const style = (((settings?.ui as Record<string, unknown> | undefined)?.notation as NotationStyle | undefined) ?? 'figurine') as NotationStyle;

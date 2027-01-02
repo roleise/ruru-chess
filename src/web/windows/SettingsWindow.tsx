@@ -1,34 +1,39 @@
 /**
- * Ρυθμίσεις: γλώσσα, εμφάνιση, ήχος, σημειογραφία, μηχανές, online υπηρεσίες.
- * Οι αλλαγές γίνονται πρώτα σε πρόχειρο: «Εφαρμογή» τις δείχνει σε όλα τα παράθυρα χωρίς να τις
- * κρατά, «Αποθήκευση» τις κρατά. Αν το παράθυρο κλείσει χωρίς αποθήκευση, όλα γυρίζουν πίσω.
- * Οι μηχανές αλλάζουν αμέσως (προσθήκη, αφαίρεση, προεπιλογή).
+ * Settings: language, appearance, sound, notation, engines, online services.
+ * Changes are staged in a draft first: "Apply" previews them across all windows without
+ * persisting, "Save" persists them. Closing the window without saving reverts everything.
+ * Engines update immediately (add, remove, default).
  */
-import { McpSettings } from '../components/McpSettings.tsx';
 import { useEffect, useRef, useState } from 'react';
-import { AppWindow, Check, Cpu, Globe, Info, LayoutGrid, Palette, Plus, RefreshCw, Trash2, Type, Volume2 } from 'lucide-react';
+import { AppWindow, Bot, Check, Cpu, Globe, Info, LayoutGrid, Palette, Plus, RefreshCw, Trash2, Type, Volume2 } from 'lucide-react';
 import { START_FEN } from '../../core/chess.ts';
-import { APP_LANGS, type AppLang } from '../../core/lang.ts';
-import { WINDOW_ID, api, pickFiles, type EngineConfig, type Settings } from '../api.ts';
-import { L, LT, fmtNum, loadLanguage } from '../i18n.ts';
+import type { MoveEarsStatus } from '../../core/assistant/types.ts';
+import { WINDOW_ID, api, onServerEvent, pickFiles, type EngineConfig, type Settings } from '../api.ts';
+import { APP_LANGS, intlLocale, type AppLang } from '../../core/lang.ts';
+import { L, Ls, language, loadLanguage } from '../i18n.ts';
 import { reportError, useApp } from '../store.ts';
 import { BOARD_THEMES, Board } from '../components/Board.tsx';
-import { Field } from '../components/ui.tsx';
+import { Field, NumberInput } from '../components/ui.tsx';
 import { StockfishInstall } from '../components/StockfishInstall.tsx';
+import { TobySettings } from '../components/TobySettings.tsx';
+import { TOBY_ID } from '../../core/toby.ts';
 import { Lc0Install } from '../components/Lc0Install.tsx';
+import { Maia2Install } from '../components/Maia2Install.tsx';
+import { AssistantSettings } from '../assistant/AssistantSettings.tsx';
+import { McpSettings } from '../components/McpSettings.tsx';
+import { SyncSourcesSetting } from '../components/SyncSourcesSetting.tsx';
+import { VoiceCalibrationDialog } from './VoiceCalibration.tsx';
 import { AboutSection, useAppInfo } from '../components/About.tsx';
 import { MyGamesSetting } from '../components/MyGamesSetting.tsx';
-import { SyncSourcesSetting } from '../components/SyncSourcesSetting.tsx';
 import { previewSound, soundThemeName, soundThemeNote } from '../components/SoundControl.tsx';
 import { CUSTOM_SLOTS, SOUND_THEMES, playSound, soundConfig, type CustomSlot, type SoundConfig } from '../sounds.ts';
-import { boardFrameOf, snowOf, themeOf } from '../themes.ts';
-import { HIDEABLE_TABS, UI_ZOOM_OPTIONS, hiddenTabsOf, notationPrefsOf, uiZoomOf, windowPrefsOf, type HideableTabId } from '../uiPrefs.ts';
+import { boardFrameOf, snowOf, themeOf } from '../../core/uiThemes.ts';
+import { HIDEABLE_TABS, UI_ZOOM_OPTIONS, hiddenTabsList, hiddenTabsOf, notationPrefsOf, uiZoomOf, windowPrefsOf, type HideableTabId } from '../uiPrefs.ts';
 
 const HIDEABLE_TAB_LABELS: Record<HideableTabId, [string, string]> = {
   tactics: ['Βελτίωση', 'Improve'],
-  bots: ['Παίξε με bots', 'Play bots'],
   books: ['Βιβλία', 'Books'],
-  friend: ['Παίξε με φίλο', 'Play a friend'],
+  friend: ['Παίξε', 'Play'],
   share: ['Κοινή ανάλυση', 'Shared analysis'],
   watch: ['Ζωντανά', 'Watch Live'],
   prep: ['Προετοιμασία', 'Prepare for opponent'],
@@ -54,21 +59,21 @@ const SETTINGS_CATS = [
   { id: 'set-sound', el: 'Ήχος', en: 'Sound', Icon: Volume2 },
   { id: 'set-online', el: 'Βάσεις & Online', en: 'Databases & Online', Icon: Globe },
   { id: 'set-engines', el: 'Μηχανές (UCI)', en: 'Engines (UCI)', Icon: Cpu },
-  { id: 'set-mcp', el: 'MCP Server', en: 'MCP Server', Icon: Globe },
+  { id: 'set-assistant', el: 'Βοηθός AI', en: 'AI Assistant', Icon: Bot },
   { id: 'set-system', el: 'Ενημερώσεις & Σύστημα', en: 'Updates & System', Icon: RefreshCw },
   { id: 'set-about', el: 'Σχετικά', en: 'About', Icon: Info },
 ] as const;
 
 const PREVIEW_FEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4';
 
-// (το βιβλίο Polyglot, `bookPath`, επιλέγεται στην καρτέλα «Βιβλίο» του δέντρου: αν ήταν και εδώ, ένα ανοιχτό παράθυρο
-// Ρυθμίσεων θα έγραφε την παλιά τιμή πάνω από την καινούργια)
+// (Polyglot book, `bookPath`, is chosen in the tree's "Book" tab: if it were here too, an open Settings
+// window would overwrite the new value with the old one)
 const DRAFT_KEYS = ['language', 'boardTheme', 'pieceSet', 'showCoordinates', 'animationMs', 'onlineLookups', 'watchLive', 'myGames', 'updateCheck', 'autoUpdate', 'ui'] as const;
 type Draft = Pick<Settings, (typeof DRAFT_KEYS)[number]>;
 const pickDraft = (s: Settings): Draft => JSON.parse(JSON.stringify(Object.fromEntries(DRAFT_KEYS.map((k) => [k, s[k]])))) as Draft;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** Τι άλλαξε σε σχέση με τις αποθηκευμένες (στο `ui` μόνο τα κλειδιά που άλλαξαν). */
+/** What changed compared to saved settings (in `ui`, only modified keys). */
 function diff(draft: Draft, saved: Draft): { patch: Record<string, unknown>; ui: Record<string, unknown> } {
   const patch: Record<string, unknown> = {};
   for (const k of DRAFT_KEYS) if (k !== 'ui' && !same(draft[k], saved[k])) patch[k] = draft[k];
@@ -101,7 +106,7 @@ export function SettingsWindow() {
     api.get<{ discovered: string[] }>('/api/engines').then((r) => setDiscovered(r.discovered)).catch(() => {});
   }, [live?.engines.length]);
 
-  // οι αποθηκευμένες ρυθμίσεις από τον server (το store μπορεί να δείχνει «Εφαρμογή» χωρίς αποθήκευση)
+  // saved settings from the server (the store may show unpersisted "Apply" changes)
   useEffect(() => {
     api
       .get<Settings>('/api/settings')
@@ -112,7 +117,7 @@ export function SettingsWindow() {
       .catch(reportError);
   }, []);
 
-  // συγχρονισμός όταν αλλάζουν ρυθμίσεις απ’ έξω (π.χ. κουμπί ❄ στην πάνω μπάρα) χωρίς εκκρεμείς αλλαγές εδώ
+  // sync when settings change externally (e.g. ❄ button in the top bar) if no pending changes here
   useEffect(() => {
     if (!live || !saved || !draft || previewedRef.current) return;
     const cur = diff(draft, saved);
@@ -124,7 +129,7 @@ export function SettingsWindow() {
     }
   }, [live, saved, draft]);
 
-  // κλείσιμο χωρίς αποθήκευση μετά από «Εφαρμογή»: όλα τα παράθυρα γυρίζουν στις αποθηκευμένες
+  // closing without saving after "Apply": revert all windows to saved settings
   useEffect(() => {
     const onHide = () => {
       if (previewedRef.current) navigator.sendBeacon('/api/settings/preview', new Blob(['{}'], { type: 'application/json' }));
@@ -138,6 +143,7 @@ export function SettingsWindow() {
 
   if (!live || !draft || !saved) return null;
   const ui = (draft.ui ?? {}) as Record<string, unknown>;
+  const toby = live.engines.find(e => e.id === TOBY_ID);
   const snd = soundConfig(ui);
   const notationPrefs = notationPrefsOf(ui);
   const windowPrefs = windowPrefsOf(ui);
@@ -148,7 +154,7 @@ export function SettingsWindow() {
     const next = new Set(hiddenTabs);
     if (visible) next.delete(id);
     else next.add(id);
-    const list = HIDEABLE_TABS.filter((t) => next.has(t));
+    const list = hiddenTabsList(next);
     setUi('hiddenTabs', list.length ? list : undefined);
   };
   const set = (patch: Partial<Draft>) => setDraft((d) => d && { ...d, ...patch });
@@ -156,16 +162,16 @@ export function SettingsWindow() {
   const changed = diff(draft, saved);
   const dirty = Object.keys(changed.patch).length > 0 || Object.keys(changed.ui).length > 0;
 
-  // το ui στέλνεται ολόκληρο: οι τρέχουσες τιμές του server (π.χ. καρτέλες που άλλαξαν σε άλλα
-  // παράθυρα) και από πάνω μόνο ό,τι άλλαξε εδώ
+  // send full ui: current server values (e.g. tabs changed in other
+  // windows) overlaid with only what changed here
   const payload = async () => {
     const cur = await api.get<Settings>('/api/settings');
     return { ...changed.patch, ui: { ...((cur.ui ?? {}) as Record<string, unknown>), ...changed.ui } };
   };
   const apply = async () => {
     try {
-      // μόνο ό,τι άλλαξε· ο server το δείχνει πάνω από τις αποθηκευμένες και το αναιρεί όταν
-      // κλείσει αυτό το παράθυρο χωρίς «Αποθήκευση»
+      // only what changed; server overlays it on saved settings and reverts when
+      // closes this window without "Save"
       await api.post('/api/settings/preview', { win: WINDOW_ID, settings: { ...changed.patch, ui: changed.ui } });
       setPreviewed(true);
     } catch (e) {
@@ -178,14 +184,14 @@ export function SettingsWindow() {
       setSaved(pickDraft(s));
       setDraft(pickDraft(s));
       setPreviewed(false);
-      if ('myGames' in changed.patch) void useApp.getState().refreshLibrary().catch(reportError);
+      if ('myGames' in changed.patch) void useApp.getState().refreshLibrary();
       toast(L('Οι ρυθμίσεις αποθηκεύτηκαν', 'Settings saved'), 'ok');
     } catch (e) {
       reportError(e);
     }
   };
-  // η γλώσσα αλλάζει και αποθηκεύεται αμέσως, σε όλα τα παράθυρα (χωρίς «Εφαρμογή»/«Αποθήκευση»,
-  // που με το κλείσιμο του παραθύρου θα γύριζαν πίσω)
+  // language changes and saves immediately across all windows (no "Apply"/"Save",
+  // which would revert when closing the window)
   const setLanguage = async (language: AppLang) => {
     try {
       await loadLanguage(language);
@@ -266,7 +272,11 @@ export function SettingsWindow() {
             <div className="form-grid">
               <Field label={L('Γλώσσα', 'Language')}>
                 <select value={draft.language} onChange={(e) => void setLanguage(e.target.value as AppLang)}>
-                  {APP_LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+                  {APP_LANGS.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name}
+                    </option>
+                  ))}
                 </select>
               </Field>
               <Field label={L('Μέγεθος περιβάλλοντος (Zoom · Ctrl+/Ctrl-/Ctrl+0)', 'Interface zoom (Ctrl+/Ctrl-/Ctrl+0)')}>
@@ -297,6 +307,7 @@ export function SettingsWindow() {
                 >
                   <option value="light">{L('Φωτεινό', 'Light')}</option>
                   <option value="dark">{L('Σκοτεινό', 'Dark')}</option>
+                  <option value="black">{L('Μαύρο (AMOLED)', 'Black (AMOLED)')}</option>
                   <option value="christmas">{L('Χριστούγεννα (Χειμωνιάτικη Νύχτα)', 'Christmas (Winter Night)')}</option>
                   <option value="velvet">{L('Βασιλικό Βελούδο (Μπορντό)', 'Royal Velvet (Crimson)')}</option>
                   <option value="baroque">{L('Μπορντό Μπαρόκ', 'Burgundy Baroque')}</option>
@@ -417,7 +428,38 @@ export function SettingsWindow() {
                 <input type="checkbox" checked={ui.oneClick !== false} onChange={(e) => setUi('oneClick', e.target.checked)} />
                 <span>{L('Κίνηση με ένα κλικ στον προορισμό (όταν πάει εκεί ένα μόνο κομμάτι)', 'One-click move on the target square (when only one piece can go there)')}</span>
               </label>
-              <Field label={LT('Κίνηση κομματιών: {value}', 'Piece movement: {value}', { value: draft.animationMs ? `${draft.animationMs} ms` : L('χωρίς', 'off') })}>
+              <label className="check wide">
+                <input type="checkbox" checked={ui.typeMoves === true} onChange={(e) => setUi('typeMoves', e.target.checked)} />
+                <span>{L('Κινήσεις με το πληκτρολόγιο: κουτί κάτω από τη σκακιέρα (Nf3, exd4, e2e4). Για εντολές πάτα /', 'Type moves with the keyboard: a box below the board (Nf3, exd4, e2e4). For commands press /')}</span>
+              </label>
+              <label className="check wide">
+                <input
+                  type="checkbox"
+                  checked={ui.voiceHandsFree === true}
+                  onChange={(e) => {
+                    setUi('voiceHandsFree', e.target.checked);
+                    if (e.target.checked) setUi('voicePushToTalk', false);
+                  }}
+                />
+                <span>{L('Χωρίς χέρια: το μικρόφωνο ανοίγει μαζί με τη σκακιέρα («sleep» και «wake up» με τη φωνή)', 'Hands-free: the microphone opens with the board ("sleep" and "wake up" by voice)')}</span>
+              </label>
+              <label className="check wide">
+                <input
+                  type="checkbox"
+                  checked={ui.voicePushToTalk === true}
+                  onChange={(e) => {
+                    setUi('voicePushToTalk', e.target.checked);
+                    if (e.target.checked) setUi('voiceHandsFree', false);
+                  }}
+                />
+                <span>{L('Πάτα και μίλα (Push-to-talk): κράτα πατημένο το Space ή το μικρόφωνο για να πεις κίνηση', 'Push-to-talk: hold Space or the microphone button to speak a move')}</span>
+              </label>
+              <label className="check wide">
+                <input type="checkbox" checked={ui.voiceSpeakOpponent === true} onChange={(e) => setUi('voiceSpeakOpponent', e.target.checked)} />
+                <span>{L('Εκφώνηση κίνησης αντιπάλου (με αυτόματη σίγαση μικροφώνου)', 'Speak opponent’s move aloud (auto-mutes the microphone)')}</span>
+              </label>
+              <ForgetVoice />
+              <Field label={L(`Κίνηση κομματιών: ${draft.animationMs ? `${draft.animationMs} ms` : 'χωρίς'}`, `Piece movement: ${draft.animationMs ? `${draft.animationMs} ms` : 'off'}`)}>
                 <input type="range" min={0} max={600} step={25} value={draft.animationMs} onChange={(e) => set({ animationMs: Number(e.target.value) })} />
               </Field>
             </div>
@@ -467,7 +509,7 @@ export function SettingsWindow() {
                 <input type="checkbox" checked={snd.on} onChange={(e) => setUi('sound', { ...snd, on: e.target.checked })} />
                 <span>{L('Ήχοι στις κινήσεις (διαφορετικός ήχος όταν τρώγεται κομμάτι)', 'Move sounds (a different sound for captures)')}</span>
               </label>
-              <Field label={LT('Ένταση: {volume}%', 'Volume: {volume}%', { volume: snd.volume })}>
+              <Field label={L(`Ένταση: ${snd.volume}%`, `Volume: ${snd.volume}%`)}>
                 <input type="range" min={0} max={100} step={5} value={snd.volume} disabled={!snd.on} onChange={(e) => setUi('sound', { ...snd, volume: Number(e.target.value) })} onPointerUp={(e) => previewSound({ ...snd, volume: Number(e.currentTarget.value), on: true })} onKeyUp={(e) => previewSound({ ...snd, volume: Number(e.currentTarget.value), on: true })} />
               </Field>
             </div>
@@ -509,7 +551,7 @@ export function SettingsWindow() {
                     .filter((d) => d.games > 0)
                     .map((d) => (
                       <option key={d.id} value={d.id}>
-                        {d.name} ({fmtNum(d.games)})
+                        {d.name} ({d.games.toLocaleString(intlLocale(language()))})
                       </option>
                     ))}
                 </select>
@@ -524,6 +566,24 @@ export function SettingsWindow() {
               </label>
               <MyGamesSetting value={draft.myGames} saved={saved.myGames} onChange={(v) => set({ myGames: v })} />
               <SyncSourcesSetting language={draft.language ?? "en"} />
+              <label className="check wide">
+                <input type="checkbox" checked={ui.autoSave !== false} onChange={(e) => setUi('autoSave', e.target.checked ? undefined : false)} />
+                <span>{L('Αυτόματη αποθήκευση: οι παρτίδες με φίλο και οι κοινές αναλύσεις μπαίνουν σε βάση μία φορά και μετά ενημερώνονται στη θέση τους', 'Automatic saving: games with a friend and shared analyses go to a database once and are then updated in place')}</span>
+              </label>
+              {ui.autoSave !== false && (
+                <Field wide label={L('Βάση για την αυτόματη αποθήκευση', 'Database for automatic saving')}>
+                  <select value={(ui.autoSaveDb as string) ?? ''} onChange={(e) => setUi('autoSaveDb', e.target.value || undefined)}>
+                    <option value="">{L('«Οι παρτίδες μου» (προεπιλογή)', '“My games” (default)')}</option>
+                    {library
+                      .filter((d) => d.kind !== 'clipboard' && d.kind !== 'mygames')
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({d.games.toLocaleString(intlLocale(language()))})
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+              )}
             </div>
           </section>
 
@@ -543,7 +603,7 @@ export function SettingsWindow() {
                 </tr>
               </thead>
               <tbody>
-                {/* οι μηχανές Maia φαίνονται στην κάρτα του Lc0 */}
+                {/* Maia engines are shown on the Lc0 card */}
                 {live.engines.filter((e) => !e.human).map((e) => (
                   <tr key={e.id}>
                     <td title={e.path}>
@@ -552,15 +612,19 @@ export function SettingsWindow() {
                       <div className="muted tiny">{e.path}</div>
                     </td>
                     <td>
-                      <input type="number" min={1} max={64} value={Number(e.options.Threads ?? 1)} onChange={(ev) => void updateEngine(e, { options: { ...e.options, Threads: Number(ev.target.value) } })} />
+                      {e.id === TOBY_ID ? '—' :
+                      <NumberInput min={1} max={64} value={Number(e.options.Threads ?? 1)} onChange={(n) => void updateEngine(e, { options: { ...e.options, Threads: n } })} />
+                      }
                     </td>
                     <td>
-                      <input type="number" min={16} max={16384} step={16} value={Number(e.options.Hash ?? 64)} onChange={(ev) => void updateEngine(e, { options: { ...e.options, Hash: Number(ev.target.value) } })} />
+                      {e.id === TOBY_ID ? '—' :
+                      <NumberInput min={16} max={16384} step={16} value={Number(e.options.Hash ?? 64)} onChange={(n) => void updateEngine(e, { options: { ...e.options, Hash: n } })} />
+                      }
                     </td>
                     <td>
                       {live.defaultEngine === e.id ? (
                         <Check size={16} />
-                      ) : (
+                      ) : e.id === TOBY_ID ? '—' : (
                         <button className="small-btn" onClick={() => void updateEngine(e, { makeDefault: true })}>
                           {L('Ορισμός', 'Set')}
                         </button>
@@ -583,7 +647,9 @@ export function SettingsWindow() {
               </tbody>
             </table>
             <StockfishInstall />
+            <TobySettings engine={toby} save={options => { if (toby) void updateEngine(toby, { options }); }} />
             <Lc0Install />
+            <Maia2Install />
             <div className="row gap wrap">
               <button disabled={busy} onClick={() => void addEngine()}>
                 <Plus size={16} /> {L('Προσθήκη μηχανής…', 'Add engine…')}
@@ -602,7 +668,15 @@ export function SettingsWindow() {
             </p>
           </section>
 
-          <McpSettings language={draft.language ?? "en"} />
+          <section id="set-assistant">
+            <h2>
+              <Bot size={17} aria-hidden /> {L('Βοηθός AI', 'AI Assistant')}
+            </h2>
+            <p className="settings-sec-desc">{L('Προαιρετική σύνδεση με δικό σου API key ή τοπικό Ollama για το Ruru Assistant και σχόλια ρεπερτορίου.', 'Optional connection to your own API key or local Ollama for Ruru Assistant and repertoire comments.')}</p>
+            <AssistantSettings />
+            <McpSettings language={draft.language ?? "en"} />
+          </section>
+
           <section id="set-system">
             <h2>
               <RefreshCw size={17} aria-hidden /> {L('Ενημερώσεις & Σύστημα', 'Updates & System')}
@@ -615,10 +689,10 @@ export function SettingsWindow() {
                   <span>{L('Έλεγχος για νέα έκδοση στην εκκίνηση (ρωτά μόνο το GitHub)', 'Check for a new version at startup (asks GitHub only)')}</span>
                 </label>
               )}
-              {appInfo?.links.releases && appInfo.autoUpdateAvailable && (
+              {appInfo?.links.releases && (
                 <label className="check wide">
                   <input type="checkbox" disabled={draft.updateCheck === false} checked={draft.updateCheck !== false && draft.autoUpdate !== false} onChange={(e) => set({ autoUpdate: e.target.checked })} />
-                  <span>{L('Η νέα έκδοση κατεβαίνει μόνη της (~130 MB)· την εγκαθιστάς με ένα κλικ όποτε θέλεις', 'New versions download by themselves (~130 MB); install with one click whenever you like')}</span>
+                  <span>{L('Η νέα έκδοση κατεβαίνει μόνη της και εγκαθίσταται αθόρυβα όταν κλείσεις το Ruru (ή άμεσα με ένα κλικ)', 'New versions download automatically and install silently when you close Ruru (or right away with one click)')}</span>
                 </label>
               )}
               <label className="check wide">
@@ -652,7 +726,35 @@ export function SettingsWindow() {
   );
 }
 
-/** «Δικοί μου ήχοι»: ένα αρχείο ήχου για κίνηση, αιχμαλωσία, σαχ και ματ (ό,τι λείπει παίζει από το Ξύλο). */
+/** Calibration (~15s) and clearing of the eight numbers kept about a voice. */
+function ForgetVoice() {
+  const [learned, setLearned] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+  const refresh = () =>
+    void api
+      .get<MoveEarsStatus>('/api/assistant/moves')
+      .then((s) => setLearned(s.learned))
+      .catch(() => {});
+  useEffect(() => {
+    refresh();
+    return onServerEvent('scanPack', refresh);
+  }, []);
+  return (
+    <div className="voice-cal-actions wide">
+      <button type="button" onClick={() => setCalibrating(true)}>
+        {L('Ρύθμιση φωνής (15″)', 'Calibrate voice (15s)')}
+      </button>
+      {learned && (
+        <button type="button" onClick={() => void api.del('/api/assistant/moves/voice').then(() => setLearned(false), reportError)}>
+          {L('Ξέχνα τη φωνή μου', 'Forget my voice')}
+        </button>
+      )}
+      {calibrating && <VoiceCalibrationDialog onDone={refresh} onClose={() => setCalibrating(false)} />}
+    </div>
+  );
+}
+
+/** "My sounds": one audio file each for move, capture, check, and checkmate (missing ones fall back to Wood). */
 function CustomSounds({ snd, onChange }: { snd: SoundConfig; onChange: (custom: Partial<Record<CustomSlot, number>>) => void }) {
   const [busy, setBusy] = useState<CustomSlot | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -666,7 +768,7 @@ function CustomSounds({ snd, onChange }: { snd: SoundConfig; onChange: (custom: 
     try {
       const r = await fetch(`/api/sounds/custom/${k}`, { method: 'POST', headers: { 'Content-Type': file.type || 'audio/mpeg' }, body: file });
       const out = (await r.json()) as { version?: number; error?: string };
-      if (!r.ok || !out.version) throw new Error(out.error || L('Δεν ανέβηκε ο ήχος', 'The sound was not uploaded'));
+      if (!r.ok || !out.version) throw new Error(Ls(out.error ?? '') || L('Δεν ανέβηκε ο ήχος', 'The sound was not uploaded'));
       const next = { ...custom, [k]: out.version };
       onChange(next);
       hear(k, next);

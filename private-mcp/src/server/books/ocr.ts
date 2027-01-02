@@ -37,7 +37,7 @@ export const systemOcrAvailable = (platform: NodeJS.Platform = process.platform)
 export const ocrRuntimeAvailable = (platform: NodeJS.Platform = process.platform): boolean =>
   platform === 'win32' || (platform === 'darwin' && (
     fs.existsSync(fileURLToPath(new URL('./macos-ocr', import.meta.url))) ||
-    fs.existsSync(fileURLToPath(new URL(`../../../.tools/macos-ocr-${process.arch}`, import.meta.url)))
+    fs.existsSync(fileURLToPath(new URL(`../../../../.tools/macos-ocr-${process.arch}`, import.meta.url)))
   ));
 
 type Raw = { page?: number; w?: number; h?: number; lines?: Array<Array<[number, number, number, number, string]>>; error?: string; pages?: number; lang?: string };
@@ -90,7 +90,7 @@ export class SystemOcr {
     if (process.platform === 'darwin') {
       // Packaged app first; a source checkout uses the helper produced by build:mac.
       const packaged = fileURLToPath(new URL('./macos-ocr', import.meta.url));
-      const built = fileURLToPath(new URL(`../../../.tools/macos-ocr-${process.arch}`, import.meta.url));
+      const built = fileURLToPath(new URL(`../../../../.tools/macos-ocr-${process.arch}`, import.meta.url));
       this.p = spawn(fs.existsSync(packaged) ? packaged : built, [pdf ?? '', lang], { cwd: os.tmpdir() });
     } else {
       const script = fs.readFileSync(fileURLToPath(new URL('./ocr.ps1', import.meta.url)), 'utf8').replace(/^﻿/, '');

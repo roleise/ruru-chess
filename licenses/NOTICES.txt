@@ -135,9 +135,19 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 == Move sounds "Piano" and "Retro" (GNU AGPL v3 or later) ==
 Enigmahack, from https://github.com/lichess-org/lila. License text: licenses/AGPL-3.0.txt
 
-== 7-Zip, 7za.exe (GNU LGPL v2.1) ==
-Copyright (C) Igor Pavlov. Source code: https://www.7-zip.org/ (and alongside the GitHub Release archive)
-License text: licenses/LGPL-2.1.txt
+== 7-Zip 26.06 (GNU LGPL v2.1 or later, some parts BSD, on Linux and macOS also the unRAR restriction) ==
+Copyright (C) Igor Pavlov. Unchanged files of https://www.7-zip.org/
+Source code: 7z2606-src.7z, next to the files of our GitHub release and at https://github.com/ip7z/7zip/releases/tag/26.06
+License text: vendor/7zip/<system>/License.txt and licenses/LGPL-2.1.txt
+
+== Maia-2, https://github.com/CSSLab/maia2 (MIT) ==
+The network with which the bots play like people: vendor/maia2/maia2_rapid.onnx, made from the official weights
+(Computational Social Science Lab, University of Toronto) with scripts/export-maia2.py, kept as 16-bit numbers.
+License text: vendor/maia2/LICENSE-maia2.txt
+
+== ONNX Runtime for WebAssembly, https://github.com/microsoft/onnxruntime (MIT) ==
+Copyright (c) Microsoft Corporation. Unchanged files of onnxruntime-web and onnxruntime-common: vendor/maia2/node_modules
+License text: vendor/maia2/LICENSE-onnxruntime.txt, notices of third parties: vendor/maia2/ThirdPartyNotices-onnxruntime.txt
 
 == Electron 45.4.1 & Chromium (MIT / BSD / GNU LGPL v2.1 for ffmpeg.dll) ==
 Electron: https://github.com/electron/electron/tree/v45.4.1
@@ -147,11 +157,3 @@ License texts included in the packaged runtime: LICENSE.electron.txt and LICENSE
 == Endgame lesson texts (CC BY-SA 4.0) ==
 Adapted from English Wikipedia articles; each lesson names its article and revision.
 https://creativecommons.org/licenses/by-sa/4.0/legalcode
-
-Book OCR additions for macOS:
-- ONNX Runtime 1.23.2 (Microsoft), MIT; see ONNXRuntime-MIT.txt and
-  ONNXRuntime-ThirdPartyNotices.txt for the full bundled notices.
-- PaddlePaddle PP-OCRv6_small_det, PP-OCRv6_small_rec and
-  en_PP-OCRv5_mobile_rec, unmodified model files, Apache License 2.0.
-  Their complete license and SHA-256 provenance are included in ocr/ppocr
-  in the macOS package. Source: https://github.com/PaddlePaddle/PaddleOCR

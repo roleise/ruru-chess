@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { RELEASE_NOTES } from '../src/core/releaseNotes.ts';
+import privateDe from '../src/web/locales/private/de.json';
 import de from '../src/web/locales/de.json';
 import { L, setLanguage, setLocaleDict } from '../src/web/i18n.ts';
 
 describe('German release notes', () => {
   it('covers the translated versions and keeps the original Greek text', () => {
-    const dictionary = de as Record<string, string>;
+    const dictionary = { ...de, ...privateDe } as Record<string, string>;
     const visit = (value: unknown) => {
       if (!value || typeof value !== 'object') return;
       if ('el' in value && 'en' in value) {

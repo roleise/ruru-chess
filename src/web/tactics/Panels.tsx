@@ -1,7 +1,6 @@
-import { intlLocale } from '../../core/lang.ts';
-/** Πλάγια πάνελ κάτω από τη λύση: βαθμός με τάση και αδύναμα θέματα, τράπουλες επανάληψης, puzzle της ημέρας. */
+/** Side panels below the solver: rating with trend and weak themes, review decks, daily puzzle. */
 import { useEffect, useState } from 'react';
-import { LT, language, L, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { reportError } from '../store.ts';
 import { tacticsApi, type Deck, type ThemeResult } from './api.ts';
 import { useTactics } from './store.ts';
@@ -22,7 +21,7 @@ function ThemeRow({ t }: { t: ThemeResult }) {
   );
 }
 
-/** Ο βαθμός και η τάση του (για το πάνελ και την οθόνη έναρξης): σημείωση κάτω από τον αριθμό και το sparkline. */
+/** Rating and its trend (for the panel and start screen): caption below the number and sparkline. */
 export function useRatingTrend() {
   const { ratings, dashboard: d } = useTactics();
   const r = ratings?.standard;
@@ -33,21 +32,21 @@ export function useRatingTrend() {
   return {
     value: r ? fmtRating(r.rating) : '—',
     note: r?.provisional
-      ? LT("προσωρινός · ±{deviation}", "provisional · ±{deviation}", { deviation: Math.round(r.deviation) })
+      ? L(`προσωρινός · ±${Math.round(r.deviation)}`, `provisional · ±${Math.round(r.deviation)}`)
       : delta !== null && hist.length > 1
-        ? LT("{delta} σε {days} μέρες", "{delta} in {days} days", { delta: signed(delta), days })
-        : LT("{count} βαθμολογημένα", "{count} rated", { count: fmtNum(r?.n ?? 0) }),
+        ? L(`${signed(delta)} σε ${days} μέρες`, `${signed(delta)} in ${days} days`)
+        : L(`${fmtNum(r?.n ?? 0)} βαθμολογημένα`, `${fmtNum(r?.n ?? 0)} rated`),
     up: delta !== null && hist.length > 1 && !r?.provisional ? delta >= 0 : null,
     spark: (
       <Sparkline
         values={hist.map((h) => h.standard)}
-        label={hist.length > 1 ? LT("Βαθμός τις τελευταίες {days} μέρες, από {first} σε {last}", "Rating in the last {days} days, from {first} to {last}", { days, first: fmtNum(hist[0].standard), last: fmtNum(hist[hist.length - 1].standard) }) : L('Βαθμός', 'Rating')}
+        label={hist.length > 1 ? L(`Βαθμός τις τελευταίες ${days} μέρες, από ${fmtNum(hist[0].standard)} σε ${fmtNum(hist[hist.length - 1].standard)}`, `Rating in the last ${days} days, from ${fmtNum(hist[0].standard)} to ${fmtNum(hist[hist.length - 1].standard)}`) : L('Βαθμός', 'Rating')}
       />
     ),
   };
 }
 
-/** Βαθμός, τάση 30 ημερών, σήμερα, σύνολα και θέματα που θέλουν δουλειά (όπως στο σχέδιο). */
+/** Rating, 30-day trend, today's count, totals, and themes needing work (per layout spec). */
 export function RatingPanel({ onStats }: { onStats?: () => void }) {
   const { dashboard: d, today, due } = useTactics();
   const trend = useRatingTrend();
@@ -121,7 +120,7 @@ export function RatingPanel({ onStats }: { onStats?: () => void }) {
   );
 }
 
-/** Τράπουλες επανάληψης (FSRS): πόσες κάρτες είναι για τώρα. */
+/** Spaced repetition decks (FSRS): count of cards currently due. */
 export function ReviewPanel({ deck, onDeck, version }: { deck: number | null; onDeck: (d: number | null) => void; version: number }) {
   const [decks, setDecks] = useState<Deck[] | null>(null);
   const [tomorrow, setTomorrow] = useState<number | null>(null);
@@ -161,13 +160,13 @@ export function ReviewPanel({ deck, onDeck, version }: { deck: number | null; on
       </div>
       <p className="faint tx-note">
         {L('Ό,τι χάνεις μπαίνει μόνο του στα «Αποτυχημένα» και ξαναέρχεται λίγο πριν το ξεχάσεις (FSRS).', 'Whatever you miss goes into “Failed” and comes back just before you would forget it (FSRS).')}
-        {tomorrow ? LT(" Αύριο: {count}.", " Tomorrow: {count}.", { count: fmtNum(tomorrow) }) : ''}
+        {tomorrow ? L(` Αύριο: ${fmtNum(tomorrow)}.`, ` Tomorrow: ${fmtNum(tomorrow)}.`) : ''}
       </p>
     </div>
   );
 }
 
-/** Puzzle της ημέρας: από πού είναι και αν λύθηκε σήμερα. */
+/** Daily puzzle: source info and whether it has been solved today. */
 export function DailyPanel({ day, origin, solved }: { day: string; origin: string | null; solved: boolean }) {
   const date = new Date(`${day}T12:00:00`).toLocaleDateString(L('el-GR', 'en-GB'), { weekday: 'long', day: 'numeric', month: 'long' });
   const past = origin?.startsWith('lichess-daily:') ? origin.slice('lichess-daily:'.length) : null;
@@ -177,7 +176,7 @@ export function DailyPanel({ day, origin, solved }: { day: string; origin: strin
       <div className="tx-daily-date">{date}</div>
       <p className="faint tx-note">
         {past
-          ? LT("Το puzzle της ημέρας της {date}.", "Daily puzzle of {date}.", { date: new Date(`${past}T12:00:00`).toLocaleDateString(language() === 'en' ? 'en-GB' : intlLocale(language())) })
+          ? L(`Το puzzle της ημέρας της ${new Date(`${past}T12:00:00`).toLocaleDateString('el-GR')}.`, `Daily puzzle of ${new Date(`${past}T12:00:00`).toLocaleDateString('en-GB')}.`)
           : L('Ένα puzzle 1.500–2.000 για όλη τη μέρα· το ίδιο ξανά μέχρι τα μεσάνυχτα.', 'One 1500–2000 puzzle for the whole day; the same until midnight.')}
         {solved ? L(' Το έλυσες ήδη σήμερα.', ' You already solved it today.') : ''}
       </p>

@@ -6,6 +6,22 @@ import { parseGames } from '../src/core/pgn.ts';
 const move = (c: GameController, uci: string) => Position.fromFen(c.node.fen).parseUci(uci)!;
 
 describe('shared analysis lock (view only)', () => {
+  it('follows existing spoken moves without editing and adds a new variation in one undo step', () => {
+    const { ctrl } = GameController.fromPgn('1. e4 e5 2. Nf3 *');
+    ctrl.playAssistantLine(['e2e4', 'e7e5']);
+    expect(ctrl.node.san).toBe('e5');
+    expect(ctrl.dirty).toBe(false);
+    expect(ctrl.canUndo).toBe(false);
+    ctrl.playAssistantLine(['g1f3', 'e7e5']);
+    expect(ctrl.node.san).toBe('e5');
+    ctrl.playAssistantLine(['f1c4', 'b8c6']);
+    expect(ctrl.node.san).toBe('Nc6');
+    expect(ctrl.dirty).toBe(true);
+    ctrl.undo();
+    expect(ctrl.node.san).toBe('e5');
+    expect(ctrl.node.children.map(n => n.san)).toEqual(['Nf3']);
+  });
+
   it('allows navigation but no changes, and reports each attempt', () => {
     const c = new GameController(parseGames('1. e4 e5 *')[0].game);
     let tries = 0;

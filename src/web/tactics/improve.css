@@ -1,27 +1,396 @@
 /*
- * «Βελτίωση» στο νέο σχέδιο (21/11/2026): μία σειρά πλοήγησης (σελίδες · τρόποι · εργαλεία) και, στα Τακτικά,
- * η οθόνη έναρξης και η κάρτα λύσης. Πρόθεμα `imp-` για τη σειρά, `tk-` για τα Τακτικά.
- * Η ρίζα των Τακτικών είναι `.tx.txk`: κρατά τους κανόνες του `.tx` αλλά παίρνει τα tokens του `styles.css`.
+ * "Improve" in the new design (21/11/2026): single navigation row (pages · modes · tools) and, in Tactics,
+ * the start screen and solution card. Prefix `imp-` for the row, `tk-` for Tactics.
+ * The Tactics root is `.tx.txk`: keeps `.tx` rules while inheriting tokens from `styles.css`.
  */
 
-/* ---- σειρά πλοήγησης ---- */
+/* ---- The hub: cards as tall as the window allows (`--rows`: how many rows of them) ---- */
+.imp-hub-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.imp-hub {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: var(--sp-8) var(--sp-8) 44px;
+}
+.imp-hub-head {
+  margin-bottom: 18px;
+}
+.imp-hub-head h1 {
+  margin: 0 0 4px;
+}
+.imp-hub-head p {
+  margin: 0;
+  font-size: 14px;
+}
+.imp-hub-grid {
+  --card-h: clamp(150px, calc((100vh - 290px) / var(--rows)), 208px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.imp-hub-grid > .imp-card {
+  display: flex;
+  align-items: stretch;
+  min-height: var(--card-h);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+  transition:
+    border-color var(--dur),
+    box-shadow var(--dur);
+}
+.imp-hub-grid > .imp-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+.imp-hub-grid > .is-tactics {
+  grid-column: 1 / -1;
+}
+.imp-card-txt {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 12px 20px 12px 22px;
+}
+.imp-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 20px;
+  font-weight: var(--fw-semibold);
+  line-height: 1.2;
+}
+.imp-card-title > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+.imp-card-desc {
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.imp-card-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+  min-height: 18px;
+  /* the dot of the first in each line is cut away at the left edge */
+  margin: 4px 0 0 -20px;
+  clip-path: inset(0 0 0 20px);
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: var(--fw-medium);
+}
+.imp-card-progress > span::before {
+  content: '·';
+  display: inline-block;
+  width: 20px;
+  color: var(--muted);
+  text-align: center;
+}
+.imp-card-progress > .is-due {
+  color: var(--accent-text);
+  font-weight: var(--fw-semibold);
+}
+.imp-part {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.imp-part::before {
+  margin-right: calc(-1 * var(--sp-2));
+}
+.imp-part > i {
+  width: 72px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / var(--at) 100% var(--border);
+}
+.imp-corner {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-auto-rows: 1fr;
+  border-left: 1px solid var(--border);
+}
+.imp-corner > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: calc(var(--card-h) / 4);
+  color: #2b1a0c;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.imp-corner img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.imp-corner-arrow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #ffd447;
+  stroke: #ffd447;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.45));
+}
+.imp-corner-arrow .head {
+  stroke: none;
+}
+/* the pictures that are not a board ("Play") */
+.hub-art {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  align-content: center;
+  width: calc(var(--card-h) * 1.25);
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+}
+.hub-art > i {
+  display: block;
+  overflow: hidden;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #fff;
+}
+.hub-art > i > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hub-art.is-owls {
+  --owl: calc(var(--card-h) * 0.4);
+  grid-template-columns: var(--owl) var(--owl);
+  justify-content: center;
+  gap: 8px 14px;
+}
+.hub-art.is-owls > i {
+  width: var(--owl);
+  height: var(--owl);
+}
+.hub-art.is-bump {
+  background: color-mix(in srgb, #2fa37c 20%, var(--panel));
+}
+.hub-art.is-bump > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hub-art.is-cup {
+  background: color-mix(in srgb, #e0a82e 24%, var(--panel));
+}
+.hub-art.is-cup svg {
+  width: auto;
+  height: calc(var(--card-h) * 0.82);
+  fill: none;
+  stroke: #a9782a;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.hub-art.is-cup rect {
+  fill: var(--panel);
+}
+.hub-art.is-cup .cup {
+  fill: #f2b933;
+}
+.hub-art.is-night {
+  background:
+    radial-gradient(1.6px 1.6px at 22px 22px, #fff, transparent),
+    radial-gradient(1.6px 1.6px at 66px 46px, #fff, transparent),
+    radial-gradient(1.6px 1.6px at 112px 20px, #fff, transparent),
+    radial-gradient(1.6px 1.6px at 40px 68px, #fff, transparent),
+    radial-gradient(1.6px 1.6px at 152px 82px, #fff, transparent),
+    linear-gradient(#12143a, #3a2f78 78%, #6b4d8f);
+}
+.hub-art.is-night > b {
+  position: absolute;
+  top: 12%;
+  right: 12%;
+  width: calc(var(--card-h) * 0.25);
+  height: calc(var(--card-h) * 0.25);
+  border-radius: 50%;
+  background: #f8ecc0;
+  box-shadow: 0 0 22px rgba(248, 236, 192, 0.55);
+}
+.hub-art.is-night > i {
+  position: absolute;
+  bottom: 12%;
+  left: 13%;
+  width: calc(var(--card-h) * 0.42);
+  height: calc(var(--card-h) * 0.42);
+  border-width: 2px;
+}
+.hub-art.is-night > i + i {
+  bottom: 30%;
+  left: 53%;
+  width: calc(var(--card-h) * 0.31);
+  height: calc(var(--card-h) * 0.31);
+}
+@media (max-width: 980px) {
+  .imp-hub {
+    padding: var(--sp-5) var(--sp-4) 36px;
+  }
+  .imp-hub-grid {
+    --card-h: 150px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .imp-corner,
+  .hub-art {
+    display: none;
+  }
+}
+
+/* "Go on reading", below the cards of "Books" */
+.hub-shelf {
+  margin-top: 26px;
+}
+.hub-shelf h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+.hub-books {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 14px;
+}
+.hub-book {
+  position: relative;
+}
+.hub-book > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 30px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  text-align: left;
+  white-space: normal;
+}
+.hub-book > button:first-child:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+.hub-book span {
+  flex: 1;
+  min-width: 0;
+}
+.hub-book b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.hub-book small {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.hub-book em {
+  display: block;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 0 / var(--at) 100% var(--border);
+}
+.hub-book-x {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+}
+.hub-book:hover > .hub-book-x,
+.hub-book-x:focus-visible {
+  opacity: 1;
+}
+.hub-book-x:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ---- compact single nav row inside a section ---- */
 .imp-nav {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
-  height: 56px;
-  padding: 0 var(--sp-6);
+  gap: var(--sp-3);
+  height: 50px;
+  padding: 0 var(--sp-5);
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex: none;
   min-width: 0;
 }
-.imp-nav .kb-sgc.imp-sections {
+.imp-back {
+  flex: none;
+  font-weight: var(--fw-semibold);
+}
+.imp-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   flex: none;
 }
-.imp-nav .kb-sgc.imp-sections > button {
-  flex: none;
-  height: 32px;
+.imp-quick > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+.imp-quick > button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.imp-quick > button[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .imp-slot {
   display: flex;
@@ -34,7 +403,7 @@
 .imp-slot:empty {
   display: none;
 }
-/* ο φάκελος με τα tokens του `.tx` δεν φτιάχνει δικό του κουτί */
+/* the `.tx` token wrapper does not create its own box */
 .imp-nav .tx.imp-bar {
   display: contents;
 }
@@ -91,7 +460,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
   font-size: 11px;
   font-weight: var(--fw-semibold);
@@ -108,7 +477,34 @@
   background: var(--accent-soft);
   color: var(--accent-text);
 }
-/* μέσα στη σελίδα (Φινάλε → ασκήσεις): χωρίς τον διακόπτη σελίδων */
+/* breadcrumb after the categories of "Play" */
+.play-crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.play-crumb > .kb-link {
+  font-size: var(--fs-md);
+}
+.play-crumb > b {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+}
+.play-vr {
+  flex: none;
+  width: 1px;
+  height: 28px;
+  margin-right: 10px;
+  background: var(--border);
+}
+
+/* inside the page (Endgames -> exercises): without the page switcher */
 .tx .imp-nav.imp-sub {
   height: var(--txbar);
   background: var(--bg);
@@ -116,7 +512,7 @@
 .imp-sub .imp-vr {
   display: none;
 }
-/* στη σειρά της «Βελτίωσης» η σελίδα δεν έχει δική της μπάρα */
+/* in the "Improve" row, the page has no separate bar of its own */
 .tx.txk.tk-slotted {
   --txbar: 0px;
 }
@@ -137,12 +533,12 @@
   .imp-modes > button > svg {
     display: none;
   }
-  .imp-nav .kb-sgc.imp-sections .imp-lbl {
+  .imp-quick .imp-lbl {
     display: none;
   }
 }
 
-/* ---- Τακτικά: οθόνη έναρξης ---- */
+/* ---- Tactics: start screen ---- */
 .txk .tk-start {
   flex: 1;
   min-height: 0;
@@ -321,9 +717,9 @@
   font-size: 18px;
   color: var(--text);
 }
-.tk-today-b .f { color: var(--warn); }
-.tk-today-b .c { color: var(--ok); }
-.tk-today-b .x { color: var(--danger); }
+.tk-today-b .f { color: var(--warn-text); }
+.tk-today-b .c { color: var(--ok-text); }
+.tk-today-b .x { color: var(--danger-text); }
 @media (max-width: 1100px) {
   .tk-start-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -343,7 +739,7 @@
   }
 }
 
-/* ---- Τακτικά: κάρτα λύσης (κεφαλίδα · σώμα · κουμπιά · σερί) ---- */
+/* ---- Tactics: solution card (header · body · buttons · streak) ---- */
 .txk .tx-task.tk-task {
   display: flex;
   flex-direction: column;
@@ -400,7 +796,7 @@
   color: var(--text-2);
 }
 .txk .tk-task .ladder .next .step {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
 }
 .txk .tk-task .ladder .done .step {
@@ -442,7 +838,7 @@
   color: var(--text);
   font-weight: var(--fw-semibold);
 }
-/* τα πάνελ κάτω από την κάρτα (βαθμός, τράπουλες, της ημέρας, συλλογή) στο ίδιο ύφος */
+/* panels below the card (rating, decks, daily, collection) in the same style */
 .txk .tx-side > .panel {
   border-color: var(--border);
   border-radius: var(--r-lg);

@@ -1,6 +1,6 @@
 # Ruru Chess MCP server
 
-Ruru Chess supports 59 MCP tools for board navigation, game analysis, annotations, databases, engines and synchronization. The managed server runs with the desktop application on localhost and uses the actual open game tab in the native desktop application. It observes the last focused board even when a client is in the foreground.
+Ruru Chess supports 63 native MCP tools and four composite tools for board navigation, game analysis, annotations, databases, engines and synchronization. The managed server runs with the desktop application on localhost and uses the actual open game tab in the native desktop application. It observes the last focused board even when a client is in the foreground.
 
 ## Installation from source
 
@@ -8,7 +8,8 @@ Use Node.js 24.11 or later and npm. From the repository root:
 
 ```sh
 npm ci
-npm ci --prefix private-mcp/mcp
+npm ci --prefix private-mcp --omit=dev --ignore-scripts
+npm ci --prefix private-mcp/mcp --ignore-scripts
 npm run build
 npm --prefix private-mcp run build
 ```
@@ -25,7 +26,7 @@ For clients using stdio, set the command to the absolute path to Node and use th
 {"mcpServers":{"ruru":{"command":"/absolute/path/to/node","args":["/absolute/path/to/repo/mcp/managed-stdio.mjs"]}}}
 ```
 
-The adapter resolves the running Ruru desktop control endpoint on localhost port 4747. Optional `--compact` reduces model-facing responses and `--group=analysis`, `--group=database`, `--group=game`, or `--group=sync` exposes only the corresponding tool group (29, 15, 32, or 9 tools). Omit the group for the full catalog. All groups use the same running server and actual desktop game tab. Optional `--unified` exposes eight compact gateway tools that provide access to all 59 functions through `find_chess_tool`, `call_chess_tool`, and `call_chess_write`. Clients should require manual approval for `call_chess_write`.
+The adapter resolves the running Ruru desktop control endpoint on localhost port 4750. Optional `--compact` reduces model-facing responses and `--group=analysis`, `--group=database`, `--group=game`, or `--group=sync` exposes only the corresponding tool group (29, 15, 32, or 9 tools). Omit the group for the full catalog. All groups use the same running server and actual desktop game tab. Optional `--unified` exposes eight compact gateway tools that provide access to all 67 functions through `find_chess_tool`, `call_chess_tool`, and `call_chess_write`. Clients should require manual approval for `call_chess_write`.
 
 For an independent test session, use `mcp/private-stdio.mjs` instead, optionally with `--headless`. The standalone test launcher requires Google Chrome at the usual macOS path, creates a temporary profile with a sample game and removes it when finished. The managed native desktop mode does not require Chrome.
 
@@ -123,7 +124,7 @@ A star (★) marks a required top-level input. Session-specific tools accept `se
 
 ### Task-oriented chat tools
 
-The unified managed gateway keeps all 59 native functions accessible through discovery and invocation. Its eight-tool direct catalogue includes four workflows: `get_current_game`, `get_game_by_id`, `get_database_summary`, and `search_database_games`. The first combines session and board facts and optionally returns legal moves from a square; the second opens the verified internal database game URI and returns metadata without saving; the third resolves a database title and reads its statistics; the fourth selects the library/database and uses native search with bounded named results, resolving informal player names against the database. Ambiguous database titles are rejected. The German/English synonym table in `private-mcp/mcp/chess-vocabulary.mjs` covers all native and combined tools, with over 500 informal phrases. `find_chess_tool` ranks exact tool names first and uses targeted action/object distinctions, phrase and word matches, and optional semantic ranking. No durable write is routed through these workflows. Existing native tools and manual approval routes remain available.
+The unified managed gateway keeps all 63 native functions accessible through discovery and invocation. Its eight-tool direct catalogue includes four workflows: `get_current_game`, `get_game_by_id`, `get_database_summary`, and `search_database_games`. The first combines session and board facts and optionally returns legal moves from a square; the second opens the verified internal database game URI and returns metadata without saving; the third resolves a database title and reads its statistics; the fourth selects the library/database and uses native search with bounded named results, resolving informal player names against the database. Ambiguous database titles are rejected. The German/English synonym table in `private-mcp/mcp/chess-vocabulary.mjs` covers all native and combined tools, with over 500 informal phrases. `find_chess_tool` ranks exact tool names first and uses targeted action/object distinctions, phrase and word matches, and optional semantic ranking. No durable write is routed through these workflows. Existing native tools and manual approval routes remain available.
 
 ### Optional local semantic discovery and move units
 

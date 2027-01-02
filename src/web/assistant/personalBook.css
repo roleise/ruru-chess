@@ -1,0 +1,52 @@
+.personal-book {
+  grid-template-columns: minmax(0, 1fr) clamp(420px, 55%, 820px);
+}
+.personal-book .zc-controls {
+  gap: 10px;
+}
+.personal-book summary {
+  cursor: pointer;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.personal-book .book-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.personal-book .opening-analysis select {
+  width: auto;
+}
+.personal-book .personal-book-table {
+  white-space: nowrap;
+  width: 100%;
+}
+.personal-book-table tr.selected {
+  background: var(--hover);
+}
+.personal-book-table button {
+  padding: 4px 8px;
+  min-width: 62px;
+}
+.personal-book-games, .personal-book-line {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.personal-book-games button {
+  display: grid;
+  text-align: left;
+  gap: 4px;
+}
+.personal-book-line {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.personal-book-line span {
+  line-height: 1.65;
+}
+@media (max-width: 740px) {
+  .personal-book {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -294,6 +294,17 @@
       },
       "randomColor": {
         "type": "boolean"
+      },
+      "otherBook": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -977,6 +988,11 @@
   "import_file": {
     "type": "object",
     "properties": {
+      "botOriginalId": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Original einer abgeschlossenen Botpartie in My Games für den Import einer kommentierten Kopie ohne Brettfenster."
+      },
       "sessionId": {
         "type": "string"
       },
@@ -1117,5 +1133,126 @@
       "toMove"
     ],
     "additionalProperties": false
+  },
+  "read_help": {
+    "type": "object",
+    "properties": {
+      "article": {
+        "type": "string"
+      },
+      "part": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "article"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "show_help": {
+    "type": "object",
+    "properties": {
+      "article": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "article"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "promote_transposition": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pathKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "set_board_markup": {
+    "type": "object",
+    "properties": {
+      "sessionId": {
+        "type": "string"
+      },
+      "pathKey": {
+        "type": "string"
+      },
+      "arrows": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "pattern": "^[a-h][1-8]$"
+            },
+            "to": {
+              "type": "string",
+              "pattern": "^[a-h][1-8]$"
+            },
+            "color": {
+              "type": "string",
+              "enum": [
+                "green",
+                "yellow",
+                "red",
+                "orange",
+                "blue",
+                "cyan"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "squares": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "square": {
+              "type": "string",
+              "pattern": "^[a-h][1-8]$"
+            },
+            "color": {
+              "type": "string",
+              "enum": [
+                "green",
+                "yellow",
+                "red",
+                "orange",
+                "blue",
+                "cyan"
+              ]
+            }
+          },
+          "required": [
+            "square"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "pathKey"
+    ],
+    "additionalProperties": false,
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }

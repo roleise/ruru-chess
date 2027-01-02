@@ -1,21 +1,28 @@
 /**
- * «Βιβλία», σε δύο μέρη (ο διακόπτης όπως στα Φινάλε της «Βελτίωσης»):
- * - «Μελέτη με PDF»: η σκακιέρα με το βιβλίο σε PDF δίπλα της (PdfPanel), για κάθε PDF, ψηφιακό ή σκαναρισμένο.
- * - «Βιβλίο σε βάση»: ένα σκακιστικό βιβλίο σε PDF ή EPUB γίνεται νέα βάση στις Βάσεις, με όλες τις κινήσεις,
- *   βαριάντες, υποβαριάντες και σχόλια, βέλη για τα πλάνα και κύκλους για τις αδυναμίες (server: books/import.ts).
- *   Το βιβλίο το διαλέγει το παράθυρο αρχείων του browser (ή σύρεται πάνω στο παράθυρο) και φορτώνεται στον τοπικό
- *   server. Σχέδιο: mockups/book-screen.html (η πρώτη οθόνη με τα .kb-* του styles.css).
+ * "Books" opens on a page of cards (components/Hub.tsx) with the books read last and a shelf of the books already in
+ * Databases (or, before the first one, the place to drop a book), and has two parts:
+ * - "Study with PDF": board alongside the PDF book (PdfPanel), for any digital or scanned PDF.
+ * - "Book to Database": converts a PDF or EPUB chess book into a new database in Databases, with all moves,
+ *   variations, sub-variations, comments, plan arrows, and weakness circles (server: books/import.ts).
+ *   The book is selected via the browser file picker (or dropped onto the window) and uploaded to the local
+ *   server. Design: mockups/book-screen.html (first screen using .kb-* classes from styles.css).
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { BookOpen, Check, ChevronRight, Crop, Database, FileInput, FileText, FolderOpen, GitBranch, Info, Lock, ScanLine, ScanSearch, Upload, X } from 'lucide-react';
-import { ApiError, api, onServerEvent } from '../api.ts';
-import { L, fmtBytes, fmtNum } from '../i18n.ts';
+import { BookOpen, Bot, Check, ChevronRight, Crop, Database, FileInput, FileText, FolderOpen, GitBranch, Info, Lock, MousePointerClick, ScanLine, ScanSearch, Search, Upload, X } from 'lucide-react';
+import { ApiError, api, onServerEvent, type DbInfo } from '../api.ts';
+import { L, Ls, Lv, fmtBytes, fmtNum, localizeServer } from '../i18n.ts';
 import { newTabId, reportError, useApp } from '../store.ts';
 import { START_FEN } from '../../core/chess.ts';
-import { setUiLater } from '../tactics/store.ts';
+import { APP_LANGS, type AppLang } from '../../core/lang.ts';
 import type { BookIssue, BookLevel, BookVerdict } from '../../core/bookquality.ts';
+import { useAssistantStore } from '../assistant/store.ts';
+import { bookName } from '../books/bookName.ts';
+import { forgetBook, recentBooks, type RecentBook } from '../books/recentBooks.ts';
 import { ScanPack } from '../books/ScanPack.tsx';
+import { BoardCorner, Hub, HubNav, type HubItem } from '../components/Hub.tsx';
 import { triggerScreenSnip, useCanScreenSnip } from '../components/ScreenSnip.tsx';
+import { setUiLater } from '../tactics/store.ts';
+import type { BooksView } from '../uiPrefs.ts';
 import '../tactics/tactics.css';
 import '../books/books.css';
 
@@ -33,15 +40,33 @@ interface BookStats {
   diagrams?: number;
   verified?: number;
   ocrPages?: number;
+  textSections?: number;
+  aiSolvedExercises?: number;
+  aiVisionDiagrams?: number;
+  aiRepairedMoves?: number;
+  aiTranslatedComments?: number;
+  mergedParts?: number;
+  splitParts?: number;
+  trappedMoves?: number;
 }
 
 interface BookImport {
   id: string;
   file: string;
   title: string;
-  status: 'reading' | 'ocr' | 'parsing' | 'importing' | 'done' | 'error' | 'cancelled';
+  status: 'reading' | 'ocr' | 'parsing' | 'ai' | 'importing' | 'done' | 'error' | 'cancelled';
   page: number;
   pages: number;
+  aiStage?: 'exercises' | 'vision' | 'repairs' | 'translating';
+  aiDone?: number;
+  aiTotal?: number;
+  aiStats?: {
+    aiSolvedExercises: number;
+    aiVisionDiagrams: number;
+    aiRepairedMoves: number;
+    aiTranslatedComments: number;
+    mergedParts?: number;
+  };
   error?: string;
   errorCode?: string;
   stats?: BookStats;
@@ -53,7 +78,7 @@ interface BookImport {
   started: number;
 }
 
-/** Σφάλματα της ανάγνωσης με κωδικό (`BookErrorCode` στο server/books/import.ts): σκαναρισμένο PDF εκτός Windows. */
+/** Coded import errors (`BookErrorCode` in server/books/import.ts): scanned PDF outside Windows. */
 const ERROR_TEXT: Record<string, () => string> = {
   'scanned-no-reader': () =>
     L(
@@ -72,18 +97,18 @@ const ERROR_TEXT: Record<string, () => string> = {
     ),
 };
 
-/** Το μεγαλύτερο βιβλίο (PDF ή EPUB) που δέχεται ο server (`MAX_PDF` στο server/books/import.ts). */
+/** Maximum book size (PDF or EPUB) accepted by the server (`MAX_PDF` in server/books/import.ts). */
 const MAX_PDF = 512 * 1024 * 1024;
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 const isEpub = (f: File) => f.type === 'application/epub+zip' || /\.epub$/i.test(f.name);
 const isBook = (f: File) => isPdf(f) || isEpub(f);
-/** «PDF» ή «EPUB», από το όνομα του αρχείου */
+/** "PDF" or "EPUB", inferred from the filename */
 const kindOf = (name: string) => (/\.epub$/i.test(name) ? 'EPUB' : 'PDF');
-const isReading = (j: BookImport) => j.status === 'reading' || j.status === 'ocr' || j.status === 'parsing';
+const isReading = (j: BookImport) => j.status === 'reading' || j.status === 'ocr' || j.status === 'parsing' || j.status === 'ai';
 
-/** Το αρχείο που διάλεξε ή έσυρε ο χρήστης: PDF ή EPUB και μέσα στο όριο του server. */
+/** The file picked or dropped by the user: PDF or EPUB and within the server size limit. */
 function acceptPdf(f: File | undefined, set: (f: File) => void): void {
   if (!f) return;
   if (!isBook(f)) reportError(new Error(L(`Το «${f.name}» δεν είναι PDF ή EPUB.`, `“${f.name}” is not a PDF or EPUB.`)));
@@ -91,7 +116,7 @@ function acceptPdf(f: File | undefined, set: (f: File) => void): void {
   else set(f);
 }
 
-/** Φόρτωση του βιβλίου (PDF ή EPUB) στον τοπικό server, με πρόοδο (το fetch δεν δίνει πρόοδο αποστολής). */
+/** Upload the book (PDF or EPUB) to the local server with progress (fetch does not expose upload progress). */
 function uploadPdf(url: string, pdf: File, onProgress: (sent: number) => void, ref: { current: XMLHttpRequest | null }): Promise<{ job: BookImport }> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
@@ -102,12 +127,12 @@ function uploadPdf(url: string, pdf: File, onProgress: (sent: number) => void, r
     x.onload = () => {
       let data: { job?: BookImport; error?: string } | null = null;
       try {
-        data = JSON.parse(x.responseText);
+        data = localizeServer(JSON.parse(x.responseText));
       } catch {
-        /* όχι JSON */
+        /* non-JSON */
       }
       if (x.status >= 200 && x.status < 300 && data?.job) resolve({ job: data.job });
-      else reject(new ApiError(x.status, data?.error ?? `Σφάλμα ${x.status}`));
+      else reject(new ApiError(x.status, data?.error ?? L(`Σφάλμα ${x.status}`, `Error ${x.status}`)));
     };
     x.onerror = () =>
       reject(new Error(L('Το βιβλίο δεν έφτασε στο Ruru. Έλεγξε ότι το αρχείο υπάρχει ακόμη και δοκίμασε ξανά.', 'The book did not reach Ruru. Check that the file still exists and try again.')));
@@ -128,25 +153,112 @@ const STUDY = [
   { Icon: FileInput, t: () => L('Εισαγωγή σελίδων & Απόκομμα', 'Import pages & Snip'), d: () => L('Οι κινήσεις ή οι θέσεις λίγων σελίδων', 'The moves or positions of a few pages') },
 ];
 
-type BooksView = 'study' | 'db';
+/** "Go on reading": the books that were open last, at the page where each was left. */
+function Reading({ onOpen }: { onOpen: (b: RecentBook) => void }) {
+  const [books, setBooks] = useState(recentBooks);
+  if (!books.length) return null;
+  return (
+    <section className="hub-shelf">
+      <h2>{L('Συνέχισε το διάβασμα', 'Go on reading')}</h2>
+      <div className="hub-books">
+        {books.slice(0, 4).map((b) => {
+          const file = b.name.replace(/\.(pdf|epub)$/i, '');
+          const title = bookName(file);
+          return (
+            <div key={`${b.name}:${b.size}`} className="hub-book">
+              <button type="button" onClick={() => onOpen(b)} title={file}>
+                <i className="books-cover" style={{ '--c': coverColor(title) } as CSSProperties} aria-hidden>
+                  {initials(title)}
+                </i>
+                <span>
+                  <b>{title}</b>
+                  <small className="tnum">{Lv('σελίδα {n} από {total}', 'page {n} of {total}', { n: b.page, total: b.pages })}</small>
+                  <em style={{ ['--at' as string]: `${(100 * b.page) / b.pages}%` }} />
+                </span>
+              </button>
+              <button type="button" className="hub-book-x" title={L('Αφαίρεση από τη λίστα', 'Remove from list')} aria-label={L('Αφαίρεση από τη λίστα', 'Remove from list')} onClick={() => setBooks(forgetBook(b))}>
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** A page of a book with a diagram: the same corner of the board as beside it. */
+const BookPage = () => (
+  <span className="book-page">
+    <i />
+    <i />
+    <i />
+    <BoardCorner {...DIAGRAM} />
+    <i />
+    <i />
+  </span>
+);
+const DIAGRAM = { rows: ['..k.', 'p..p', '.pN.', '..P.'], file: 0, rank: 8, marks: [] };
+
+/** What is written in a database made from a book. */
+const LINES = ['1. e4 e5 2. Nf3 Nc6 3. Bb5', '1. d4 d5 2. c4 e6 3. Nc3', '1. e4 c5 2. Nf3 d6 3. d4', '1. c4 e5 2. Nc3 Nf6 3. g3', '1. d4 Nf6 2. c4 g6 3. Nc3'];
+
+/** Where a book is dropped or picked. */
+function DropBook({ over, onPick }: { over: boolean; onPick: () => void }) {
+  return (
+    <div className={over ? 'kb-drop over' : 'kb-drop'}>
+      <span className="kb-drop-ic">
+        <Upload size={30} aria-hidden />
+      </span>
+      <h2>{over ? L('Άφησε το βιβλίο εδώ', 'Drop the book here') : L('Σύρε ένα PDF ή EPUB εδώ', 'Drag a PDF or EPUB here')}</h2>
+      <p>{L('ή', 'or')}</p>
+      <button type="button" className="kb-btn primary lg" onClick={onPick}>
+        <FolderOpen aria-hidden />
+        {L('Διάλεξε PDF ή EPUB…', 'Choose PDF or EPUB…')}
+      </button>
+      <p className="kb-drop-hint">{L('Καλύτερα ψηφιακά PDF και EPUB · τα σκαναρισμένα είναι πειραματικά', 'Digital PDFs and EPUBs work best · scanned books are experimental')}</p>
+    </div>
+  );
+}
 
 export function BooksWindow({ active }: { active: boolean }) {
   const openTab = useApp((st) => st.openTab);
   const canScreenSnip = useCanScreenSnip();
-  const savedView = useApp((s) => (s.settings?.ui as Record<string, unknown> | undefined)?.booksView);
-  const view: BooksView = savedView === 'db' ? 'db' : 'study';
-  const dropOn = active && view === 'db';
+  const toast = useApp((st) => st.toast);
+  const books = useBooks();
+  const view = useApp((s) => s.booksView);
+  const show = (v: BooksView | null) => useApp.setState({ booksView: v });
+  const dropOn = active && view !== 'study';
   const [pdf, setPdf] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [year, setYear] = useState('');
+  const [privateReader, setPrivateReader] = useState(false);
   const [shapes, setShapes] = useState(false);
+  const [aiEnhance, setAiEnhance] = useState(false);
+  const [aiTranslate, setAiTranslate] = useState<AppLang | ''>('');
+  const [aiReady, setAiReady] = useState(false);
+  const configVersion = useAssistantStore((s) => s.configVersion);
+  const assistantOn = useAssistantStore((s) => s.enabled);
   const [jobs, setJobs] = useState<BookImport[]>([]);
-  /** πόσα bytes του PDF έφτασαν στον server (null: δεν φορτώνεται τίποτα) */
+  /** how many PDF bytes have reached the server (null: no upload in progress) */
   const [sent, setSent] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
+
+  useEffect(() => {
+    void api
+      .get<{ ready: boolean }>('/api/assistant/config')
+      .then((r) => setAiReady(Boolean(r.ready)))
+      .catch(() => setAiReady(false));
+  }, [configVersion]);
+
+  useEffect(() => {
+    return onServerEvent('assistantConfig', (p: { ready?: boolean }) => {
+      if (typeof p?.ready === 'boolean') setAiReady(p.ready);
+    });
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -161,8 +273,8 @@ export function BooksWindow({ active }: { active: boolean }) {
     };
   }, []);
 
-  // Σύρσιμο ενός PDF ή EPUB οπουδήποτε στο παράθυρο όσο φαίνεται το «Βιβλίο σε βάση». Αλλού το αρχείο απλώς δεν
-  // γίνεται δεκτό: χωρίς το preventDefault ο browser θα άνοιγε το αρχείο στη θέση της εφαρμογής.
+  // Drag-and-drop a PDF or EPUB anywhere on the window, except beside the board. Elsewhere the file is
+  // ignored: without preventDefault the browser would navigate to the dropped file.
   useEffect(() => {
     let depth = 0;
     const files = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
@@ -176,18 +288,19 @@ export function BooksWindow({ active }: { active: boolean }) {
       depth = Math.max(0, depth - 1);
       if (!depth) setDragging(false);
     };
+    // (another page may have its own place for a file: what it has taken stays with it)
     const over = (e: DragEvent) => {
-      if (!files(e)) return;
+      if (!files(e) || (!dropOn && e.defaultPrevented)) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = dropOn ? 'copy' : 'none';
     };
     const drop = (e: DragEvent) => {
-      if (!files(e)) return;
+      if (!files(e) || (!dropOn && e.defaultPrevented)) return;
       e.preventDefault();
       depth = 0;
       setDragging(false);
       const list = [...(e.dataTransfer?.files ?? [])];
-      if (dropOn) acceptPdf(list.find(isBook) ?? list[0], setPdf);
+      if (dropOn) acceptPdf(list.find(isBook) ?? list[0], take);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragleave', leave);
@@ -202,15 +315,30 @@ export function BooksWindow({ active }: { active: boolean }) {
     };
   }, [dropOn]);
 
+  /** a book for the database: its form is in "Book to database" */
+  function take(f: File) {
+    setPdf(f);
+    show('db');
+  }
+
   const start = async () => {
     if (!pdf) return;
     const file = pdf;
     setSent(0);
     try {
-      const q = new URLSearchParams({ name: file.name, title, author, year, shapes: shapes ? '1' : '0' });
+      const q = new URLSearchParams({
+        name: file.name,
+        title,
+        author,
+        year,
+        ...(privateReader && !isEpub(file) && !aiEnhance && !aiTranslate ? { privateReader: '1' } : {}),
+        shapes: shapes ? '1' : '0',
+        ...(aiReady && aiEnhance ? { aiEnhance: '1' } : {}),
+        ...(aiReady && aiTranslate ? { aiTranslate } : {}),
+      });
       const r = await uploadPdf(`/api/book/upload?${q}`, file, setSent, xhr);
       setJobs((all) => [...all.filter((x) => x.id !== r.job.id), r.job]);
-      // το βιβλίο ξεκίνησε: η φόρμα κλείνει και φαίνεται η κάρτα της ανάγνωσης
+      // book import started: close the form and show the active import card
       setPdf((p) => (p === file ? null : p));
       setTitle('');
       setAuthor('');
@@ -225,14 +353,14 @@ export function BooksWindow({ active }: { active: boolean }) {
 
   const recent = useMemo(() => [...jobs].sort((a, b) => b.started - a.started), [jobs]);
   const running = recent.some((j) => isReading(j) || j.status === 'importing');
-  // (και σκαναρισμένο βιβλίο εκτός Windows με `errorCode`: το σφάλμα της κάρτας του λέει ήδη τι λείπει, χωρίς τη σημείωση)
+  // (and scanned book outside Windows with `errorCode`: its card error already explains what is missing, omit the note)
   const hasOffer = recent.some((j) => Boolean(j.early || j.stats?.ocrPages || j.errorCode) && j.status !== 'cancelled');
   const uploading = sent !== null;
   const pick = () => input.current?.click();
   const showDrop = !uploading && (dragging || (!pdf && !recent.length));
   const fresh = useMemo(() => new Set(jobs.filter((j) => j.status === 'done' && j.dbId).map((j) => j.dbId!)), [jobs]);
 
-  // τα τρία βήματα δείχνουν πού είναι το πιο πρόσφατο βιβλίο: 0–2 το βήμα που τρέχει, 3 τελείωσε
+  // the three steps show progress for the latest book: 0-2 active step, 3 finished
   const newest = recent[0];
   const newestLib = useApp((s) => (newest?.jobId ? s.jobs.find((x) => x.id === newest.jobId) : undefined));
   const stage =
@@ -240,7 +368,7 @@ export function BooksWindow({ active }: { active: boolean }) {
       ? null
       : newest.status === 'reading' || newest.status === 'ocr'
         ? 0
-        : newest.status === 'parsing'
+        : newest.status === 'parsing' || newest.status === 'ai'
           ? 1
           : newest.status === 'importing' || (newest.status === 'done' && newestLib?.status === 'running')
             ? 2
@@ -248,18 +376,83 @@ export function BooksWindow({ active }: { active: boolean }) {
               ? 3
               : null;
 
+  const openBoard = (pdfFile?: { url: string; name: string }) =>
+    openTab({ id: newTabId('game'), kind: 'game', title: L('Νέα παρτίδα', 'New game'), fen: START_FEN, pdf: true, ...(pdfFile ? { pdfFile } : {}) });
+  const resume = async (b: RecentBook) => {
+    const { url } = await api.post<{ url: string | null }>('/api/book/find', { name: b.name, size: b.size }).catch(() => ({ url: null }));
+    openBoard(url ? { url, name: b.name } : undefined);
+    if (!url) toast(Lv('Το «{name}» δεν βρέθηκε στους φακέλους σου. Διάλεξέ το ξανά: ανοίγει στη σελίδα {n}.', '“{name}” was not found in your folders. Choose it again: it opens on page {n}.', { name: b.name, n: b.page }));
+  };
+  const cards: HubItem<BooksView>[] = [
+    {
+      id: 'study',
+      icon: FileText,
+      name: L('Μελέτη με βιβλίο', 'Study a book'),
+      text: L('PDF ή EPUB δίπλα στη σκακιέρα: θέσεις με ένα κλικ, κινήσεις με «Απόκομμα» ή «Εισαγωγή σελίδων»', 'PDF or EPUB beside the board: positions with a click, moves with “Snip” or “Import pages”'),
+      progress: (
+        <>
+          <span>PDF</span>
+          <span>EPUB</span>
+          <span>{L('και σκαναρισμένα', 'scanned books too')}</span>
+        </>
+      ),
+      art: (
+        <span className="hub-art is-reading" aria-hidden>
+          <BookPage />
+          <MousePointerClick className="book-click" size={30} />
+          <BoardCorner {...DIAGRAM} />
+        </span>
+      ),
+    },
+    {
+      id: 'db',
+      icon: Database,
+      name: L('Βιβλίο σε βάση', 'Book to database'),
+      text: L('Κινήσεις, βαριάντες, σχόλια και διαγράμματα, μία παρτίδα ανά κεφάλαιο', 'Moves, variations, comments and diagrams, one game per chapter'),
+      progress: running && newest.pages > 0 ? (
+        <>
+          <span>{newest.title || newest.file}</span>
+          <span>{Lv('σελίδα {n} από {total}', 'page {n} of {total}', { n: newest.page, total: newest.pages })}</span>
+        </>
+      ) : (
+        books.length > 0 && (
+          <span>
+            {L('Τα βιβλία σου', 'Your books')} {fmtNum(books.length)}
+          </span>
+        )
+      ),
+      art: (
+        <span className="hub-art is-rows" aria-hidden>
+          <BookPage />
+          <span className="book-rows">
+            {LINES.map((line, i) => (
+              <span key={line}>
+                <b>{i + 1}</b>
+                {line}
+              </span>
+            ))}
+          </span>
+        </span>
+      ),
+    },
+  ];
+
   return (
     <div className="books" aria-hidden={!active}>
-      <div className="subpages-switch" data-guide="books" role="tablist" aria-label={L('Βιβλία', 'Books')}>
-        <button type="button" role="tab" aria-selected={view === 'study'} className={view === 'study' ? 'on' : ''} onClick={() => setUiLater({ booksView: 'study' })}>
-          <FileText size={15} aria-hidden />
-          {L('Μελέτη με βιβλίο', 'Study a book')}
-        </button>
-        <button type="button" role="tab" aria-selected={view === 'db'} className={view === 'db' ? 'on' : ''} onClick={() => setUiLater({ booksView: 'db' })}>
-          <Database size={15} aria-hidden />
-          {L('Βιβλίο σε βάση (PDF / EPUB)', 'Book to database (PDF / EPUB)')}
-        </button>
-      </div>
+      {view ? (
+        <HubNav title={L('Βιβλία', 'Books')} items={cards} value={view} onOpen={show} guide="books" />
+      ) : (
+        <Hub
+          title={L('Βιβλία', 'Books')}
+          note={L('Διάβασε ένα σκακιστικό βιβλίο δίπλα στη σκακιέρα, ή κάνε το βάση', 'Read a chess book beside the board, or turn it into a database')}
+          items={cards}
+          onOpen={show}
+          guide="books"
+        >
+          <Reading onOpen={(b) => void resume(b)} />
+          {!dragging && books.length > 0 ? <Covers books={books} fresh={fresh} /> : <DropBook over={dragging} onPick={pick} />}
+        </Hub>
+      )}
 
       <div className="books-page" role="tabpanel" hidden={view !== 'study'}>
         <header className="books-head">
@@ -296,7 +489,7 @@ export function BooksWindow({ active }: { active: boolean }) {
             <button
               type="button"
               className="kb-btn primary lg"
-              onClick={() => openTab({ id: newTabId('game'), kind: 'game', title: L('Νέα παρτίδα', 'New game'), fen: START_FEN, pdf: true })}
+              onClick={() => openBoard()}
             >
               <BookOpen aria-hidden />
               {L('Άνοιγμα σκακιέρας με βιβλίο', 'Open the board with a book')}
@@ -378,25 +571,12 @@ export function BooksWindow({ active }: { active: boolean }) {
               accept=".pdf,.epub,application/pdf,application/epub+zip"
               hidden
               onChange={(e) => {
-                acceptPdf(e.target.files?.[0], setPdf);
+                acceptPdf(e.target.files?.[0], take);
                 e.target.value = '';
               }}
             />
 
-            {showDrop && (
-              <div className={dragging ? 'kb-drop over' : 'kb-drop'}>
-                <span className="kb-drop-ic">
-                  <Upload size={30} aria-hidden />
-                </span>
-                <h2>{dragging ? L('Άφησε το βιβλίο εδώ', 'Drop the book here') : L('Σύρε ένα PDF ή EPUB εδώ', 'Drag a PDF or EPUB here')}</h2>
-                <p>{L('ή', 'or')}</p>
-                <button type="button" className="kb-btn primary lg" onClick={pick}>
-                  <FolderOpen aria-hidden />
-                  {L('Διάλεξε PDF ή EPUB…', 'Choose PDF or EPUB…')}
-                </button>
-                <p className="kb-drop-hint">{L('Καλύτερα ψηφιακά PDF και EPUB · τα σκαναρισμένα είναι πειραματικά', 'Digital PDFs and EPUBs work best · scanned ones are experimental')}</p>
-              </div>
-            )}
+            {showDrop && <DropBook over={dragging} onPick={pick} />}
 
             {!hasOffer && <ScanPack variant="hint" />}
 
@@ -428,10 +608,61 @@ export function BooksWindow({ active }: { active: boolean }) {
                     </label>
                   </div>
                   <p className="books-note">{L('Όσα αφήσεις κενά συμπληρώνονται από το βιβλίο.', 'Whatever you leave empty is taken from the book.')}</p>
+                   {!isEpub(pdf) && (
+                    <label className="check">
+                      <input type="checkbox" checked={privateReader && !aiEnhance && !aiTranslate}
+                        disabled={Boolean(aiEnhance || aiTranslate)} onChange={(e) => setPrivateReader(e.target.checked)} />
+                      {L('Ιδιωτική ανάγνωση PDF', 'Private PDF reader')}
+                    </label>
+                  )}
                   <label className="kb-check books-opt">
                     <input type="checkbox" checked={shapes} onChange={(e) => setShapes(e.target.checked)} />
                     {L('Λίγα βέλη και κύκλοι, μόνο όπου το κείμενο λέει ρητά πλάνο ή αδυναμία', 'A few arrows and circles, only where the text names a plan or a weakness')}
                   </label>
+                  {assistantOn && (
+                    <div className="books-ai-box">
+                      <div className="books-ai-head">
+                        <span className="books-ai-head-left">
+                          <Bot size={15} aria-hidden />
+                          {L('Προαιρετική βελτίωση με AI (0 hallucinations)', 'Optional AI enhancement (0 hallucinations)')}
+                        </span>
+                        {!aiReady && (
+                          <button
+                            type="button"
+                            className="kb-link"
+                            onClick={() => openTab({ id: 'settings', kind: 'settings', title: L('Ρυθμίσεις', 'Settings') })}
+                          >
+                            {L('Ρύθμιση API key / Ollama', 'Configure API key / Ollama')}
+                          </button>
+                        )}
+                      </div>
+                      <label className="kb-check">
+                        <input
+                          type="checkbox"
+                          disabled={!aiReady}
+                          checked={aiReady && aiEnhance}
+                          onChange={(e) => setAiEnhance(e.target.checked)}
+                        />
+                        {L('Βελτίωση ασκήσεων & κινήσεων με AI', 'Enhance exercises & moves with AI')}
+                      </label>
+                      <div className="books-ai-row">
+                        <label htmlFor="books-ai-tr">{L('Μετάφραση σε:', 'Translate into:')}</label>
+                        <select
+                          id="books-ai-tr"
+                          disabled={!aiReady}
+                          value={aiReady ? aiTranslate : ''}
+                          onChange={(e) => setAiTranslate(e.target.value as AppLang | '')}
+                        >
+                          <option value="">{L('Διατήρηση πρωτότυπης γλώσσας', 'Keep original language')}</option>
+                          {APP_LANGS.map((l) => (
+                            <option key={l.code} value={l.code}>
+                              {l.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 {uploading ? (
                   <div className="books-foot">
@@ -498,7 +729,7 @@ export function BooksWindow({ active }: { active: boolean }) {
   );
 }
 
-/** Γραμμή προόδου· `null`: σε εξέλιξη χωρίς ποσοστό. */
+/** Progress bar; `null`: indeterminate / in progress without percentage. */
 function Bar({ value, ok }: { value: number | null; ok?: boolean }) {
   const v = value === null ? null : Math.max(0, Math.min(1, value));
   return (
@@ -525,12 +756,12 @@ function ImportCard({ j, onForget, onNew }: { j: BookImport; onForget: () => voi
   const st = j.stats;
   const name = j.title || baseName(j.file);
 
-  // η πρόοδος της φάσης που τρέχει (null: χωρίς ποσοστό)
+  // progress of the active phase (null: no percentage)
   let value: number | null = null;
   let label = '';
   if (j.status === 'reading') {
     value = j.pages ? j.page / j.pages : 0;
-    // (EPUB: χωρίς σελίδες· η πρόοδος είναι τα διαγράμματα-εικόνες που αναγνωρίζονται)
+    // (EPUB: no page numbers; progress tracks diagram images being recognized)
     const epub = kindOf(j.file) === 'EPUB';
     label = j.pages
       ? epub
@@ -542,6 +773,16 @@ function ImportCard({ j, onForget, onNew }: { j: BookImport; onForget: () => voi
     label = L(`Αναγνώριση κειμένου (OCR): σελίδα ${j.page} από ${j.pages} χωρίς κανονικό κείμενο`, `Text recognition (OCR): page ${j.page} of ${j.pages} without proper text`);
   } else if (j.status === 'parsing') {
     label = L('Ανάλυση του κειμένου: κινήσεις, βαριάντες, σχόλια, διαγράμματα…', 'Analysing the text: moves, variations, comments, diagrams…');
+  } else if (j.status === 'ai') {
+    value = j.aiTotal ? (j.aiDone ?? 0) / Math.max(1, j.aiTotal) : null;
+    label =
+      j.aiStage === 'exercises'
+        ? L('Βελτίωση με AI: ζευγάρωμα ασκήσεων και λύσεων…', 'AI enhancement: pairing exercises and solutions…')
+        : j.aiStage === 'vision'
+          ? L('Βελτίωση με AI: επαλήθευση διαγραμμάτων εικόνας (Vision)…', 'AI enhancement: Vision image diagram recovery…')
+          : j.aiStage === 'repairs'
+            ? L('Βελτίωση με AI: επαληθευμένη επισκευή κινήσεων OCR…', 'AI enhancement: verified OCR move repairs…')
+            : L('Βελτίωση με AI: μετάφραση σχολίων και τίτλων…', 'AI enhancement: translating comments and titles…');
   } else if (importing) {
     value = libJob && st ? libJob.progress.games / Math.max(1, st.games) : 0;
     label = L(`Αποθήκευση στη βάση: ${fmtNum(libJob?.progress.games ?? 0)} από ${fmtNum(st?.games ?? 0)} παρτίδες`, `Saving to the database: ${fmtNum(libJob?.progress.games ?? 0)} of ${fmtNum(st?.games ?? 0)} games`);
@@ -564,6 +805,12 @@ function ImportCard({ j, onForget, onNew }: { j: BookImport; onForget: () => voi
           ? ([[st.diagrams, L(`διαγράμματα-εικόνες · ${fmtNum(st.verified ?? 0)} επιβεβαιωμένα`, `picture diagrams · ${fmtNum(st.verified ?? 0)} confirmed`)]] as Array<[number, string]>)
           : []),
         ...(st.ocrPages ? ([[st.ocrPages, L('σελίδες με OCR', 'pages read with OCR')]] as Array<[number, string]>) : []),
+        ...(st.textSections ? ([[st.textSections, L('ενότητες κειμένου', 'text sections')]] as Array<[number, string]>) : []),
+        ...(st.aiSolvedExercises ? ([[st.aiSolvedExercises, L('ασκήσεις λύθηκαν με AI', 'exercises solved with AI')]] as Array<[number, string]>) : []),
+        ...(st.mergedParts ? ([[st.mergedParts, L('κομμένες παρτίδες ενώθηκαν', 'split games merged')]] as Array<[number, string]>) : []),
+        ...(st.aiVisionDiagrams ? ([[st.aiVisionDiagrams, L('διαγράμματα ανακτήθηκαν με Vision AI', 'diagrams recovered with Vision AI')]] as Array<[number, string]>) : []),
+        ...(st.aiRepairedMoves ? ([[st.aiRepairedMoves, L('κινήσεις διορθώθηκαν με AI', 'moves repaired with AI')]] as Array<[number, string]>) : []),
+        ...(st.aiTranslatedComments ? ([[st.aiTranslatedComments, L('μεταφρασμένα σχόλια AI', 'AI translated comments')]] as Array<[number, string]>) : []),
         ...(st.arrows + st.circles > 0
           ? ([
               [st.arrows, L('βέλη πλάνων', 'plan arrows')],
@@ -574,7 +821,7 @@ function ImportCard({ j, onForget, onNew }: { j: BookImport; onForget: () => voi
     : [];
   const showStats = st && (j.status === 'importing' || j.status === 'done');
   const early = j.early && !j.verdict && j.status !== 'cancelled';
-  // βιβλίο που διαβάστηκε (ή διαβάζεται) με OCR: πρόταση για τον βελτιωμένο αναγνώστη, όσο λείπει
+  // book read (or being read) via OCR: prompt to install the enhanced reader if missing
   const offer = Boolean(j.early || st?.ocrPages) && j.status !== 'cancelled';
   const errors = [j.status === 'error' ? (ERROR_TEXT[j.errorCode ?? '']?.() ?? j.error) : undefined, libJob?.status === 'error' ? libJob.error : undefined].filter(Boolean);
 
@@ -660,7 +907,7 @@ function ImportCard({ j, onForget, onNew }: { j: BookImport; onForget: () => voi
                   <ul>
                     {(j.warnings ?? []).map((w, i) => (
                       <li key={i}>
-                        <span className="books-page-no">{L(`σ. ${w.page}`, `p. ${w.page}`)}</span> {w.text}
+                        <span className="books-page-no">{L(`σ. ${w.page}`, `p. ${w.page}`)}</span> {Ls(w.text)}
                       </li>
                     ))}
                   </ul>
@@ -701,24 +948,32 @@ const ISSUE: Record<BookIssue, () => string> = {
   ocr: () => L('σελίδες διαβάστηκαν με OCR', 'pages were read with OCR'),
   diagrams: () => L('λίγα διαγράμματα-εικόνες επιβεβαιώθηκαν', 'few picture diagrams were confirmed'),
   text: () => L('χαλασμένο κείμενο κινήσεων στο PDF', 'garbled move text in the PDF'),
+  splits: () => L('ορισμένες παρτίδες έμειναν κομμένες σε μέρη', 'some games remained split into parts'),
+  trapped: () => L('αρκετές κινήσεις έμειναν μέσα σε σχόλια', 'many moves remained inside comments'),
 };
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-/** Η ποιότητα κάτω από τα στατιστικά (το επίπεδο είναι στην κορυφή της κάρτας): ποσοστά, αιτίες, σελίδες με προβλήματα. */
+/** Quality details below the stats (the grade badge is at the top of the card): 4-metric fidelity, causes, problematic pages. */
 function Verdict({ v }: { v: BookVerdict }) {
-  const extra = [
-    v.ocr >= 0.005 ? L(`σελίδες με OCR ${pct(v.ocr)}`, `pages with OCR ${pct(v.ocr)}`) : '',
-    v.confirmed !== undefined ? L(`επιβεβαιωμένα διαγράμματα ${pct(v.confirmed)}`, `confirmed diagrams ${pct(v.confirmed)}`) : '',
-    ...v.issues.map((i) => ISSUE[i]()),
+  const score = typeof v.fidelity === 'number' ? v.fidelity : v.placed;
+  const metrics = [
+    `${L('Κινήσεις στο δέντρο', 'Moves in the tree')} ${pct(v.placed)}`,
+    v.intact !== undefined ? `${L('Αδιάσπαστες παρτίδες', 'Intact games')} ${pct(v.intact)}` : '',
+    v.confirmed !== undefined ? `${L('Επιβεβαιωμένα διαγράμματα', 'Confirmed diagrams')} ${pct(v.confirmed)}` : '',
+    v.exercisesSolved !== undefined ? `${L('Λυμένες ασκήσεις', 'Solved exercises')} ${pct(v.exercisesSolved)}` : '',
+    v.trappedMoves ? `${L('Παγιδευμένες σε σχόλια', 'Trapped in comments')} ${fmtNum(v.trappedMoves)}` : '',
+    v.ocr >= 0.005 ? `${L('Σελίδες με OCR', 'Pages with OCR')} ${pct(v.ocr)}` : '',
   ].filter(Boolean);
+  const issueNotes = v.issues.map((i) => ISSUE[i]()).filter(Boolean);
   return (
     <div className="books-meter" role="status">
       <div className="books-status">
-        <span>{L('Κινήσεις στο δέντρο', 'Moves in the tree')}</span>
-        <b>{pct(v.placed)}</b>
+        <span>{L('Πιστότητα ανάγνωσης', 'Reading fidelity')}</span>
+        <b>{pct(score)}</b>
       </div>
-      <Bar value={v.placed} ok={v.level === 'good'} />
-      {extra.length > 0 && <p className="books-quality">{extra.join(' · ')}</p>}
+      <Bar value={score} ok={v.level === 'good'} />
+      {metrics.length > 0 && <p className="books-quality">{metrics.join(' · ')}</p>}
+      {issueNotes.length > 0 && <p className="books-quality">{issueNotes.join(' · ')}</p>}
       {v.level !== 'good' && v.worst.length > 0 && (
         <p className="books-quality">
           {L('Σελίδες με τα περισσότερα προβλήματα: ', 'Pages with the most problems: ')}
@@ -729,10 +984,10 @@ function Verdict({ v }: { v: BookVerdict }) {
   );
 }
 
-const COVERS = ['#2b4c7e', '#3d5a80', '#7a2e3a', '#2f6b4f', '#9a6b1f', '#1f6f78'];
+const COVERS = ['#2b4c7e', '#8a4a24', '#7a2e3a', '#2f6b4f', '#94661d', '#1f6f78', '#5a4080', '#3f4a5c'];
 const SKIP = new Set(['the', 'a', 'an', 'of', 'on', 'and', 'with', 'for', 'to', 'in', 'pdf']);
 
-/** Δύο αρχικά για το «εξώφυλλο» (χωρίς άρθρα). */
+/** Two initials for the book "cover" (skipping leading articles). */
 function initials(name: string): string {
   const words = name.match(/\p{L}+/gu) ?? [];
   const keep = words.filter((w) => !SKIP.has(w.toLowerCase()));
@@ -742,44 +997,110 @@ function initials(name: string): string {
     .join('');
 }
 
-function coverColor(name: string): string {
+function hash(name: string): number {
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COVERS[h % COVERS.length];
+  return h;
 }
 
-/** «Τα βιβλία σου»: οι βάσεις της Βιβλιοθήκης που βγήκαν από PDF (origin: 'book'), οι νεότερες πρώτες. */
-function Shelf({ fresh }: { fresh: Set<string> }) {
+const coverColor = (name: string) => COVERS[hash(name) % COVERS.length];
+
+/** The databases made from books, the one used last first. */
+function useBooks(): DbInfo[] {
   const library = useApp((s) => s.library);
-  const openTab = useApp((s) => s.openTab);
-  const books = useMemo(() => library.filter((d) => d.origin === 'book').sort((a, b) => b.created - a.created), [library]);
+  const used = (d: DbInfo) => Math.max(d.created, d.lastOpened ?? 0);
+  return useMemo(() => library.filter((d) => d.origin === 'book').sort((a, b) => used(b) - used(a)), [library]);
+}
+
+const openBook = (d: DbInfo) => useApp.getState().openTab({ id: `db-${d.id}`, kind: 'db', dbId: d.id, title: d.name });
+const gamesOf = (d: DbInfo) => (d.games === 1 ? L(`${fmtNum(d.games)} παρτίδα`, `${fmtNum(d.games)} game`) : L(`${fmtNum(d.games)} παρτίδες`, `${fmtNum(d.games)} games`));
+
+/** "All in Databases" */
+function AllBooks() {
   const all = () => {
     const ui = (useApp.getState().settings?.ui ?? {}) as Record<string, unknown>;
     setUiLater({ library: { ...((ui.library ?? {}) as Record<string, unknown>), filter: 'books' } });
-    openTab({ id: 'library', kind: 'library', title: 'Βάσεις' });
+    useApp.getState().openTab({ id: 'library', kind: 'library', title: 'Βάσεις' });
   };
+  return (
+    <button type="button" className="kb-link" onClick={all}>
+      {L('Όλα στις Βάσεις', 'All in Databases')}
+      <ChevronRight aria-hidden />
+    </button>
+  );
+}
+
+/** How many covers the shelf has before "Show all". */
+const ON_SHELF = 14;
+const PIECES = '♞♝♜♛♚';
+
+/** The shelf on the first page: the books of the user with their covers. */
+function Covers({ books, fresh }: { books: DbInfo[]; fresh: Set<string> }) {
+  const [find, setFind] = useState('');
+  const [all, setAll] = useState(false);
+  const words = find.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const found = words.length ? books.filter((d) => words.every((w) => `${bookName(d.name)} ${d.name}`.toLocaleLowerCase().includes(w))) : books;
+  const shown = all || words.length ? found : found.slice(0, ON_SHELF);
+  return (
+    <section className="hub-shelf">
+      <header>
+        <h2>
+          {L('Τα βιβλία σου', 'Your books')} <span className="tnum">{fmtNum(books.length)}</span>
+        </h2>
+        {books.length > ON_SHELF && (
+          <label className="hub-find">
+            <Search size={15} aria-hidden />
+            <input className="kb-input" value={find} placeholder={L('Βρες βιβλίο…', 'Find a book…')} aria-label={L('Βρες βιβλίο…', 'Find a book…')} onChange={(e) => setFind(e.target.value)} />
+          </label>
+        )}
+        <AllBooks />
+      </header>
+      {shown.length > 0 ? (
+        <div className="hub-covers">
+          {shown.map((d) => (
+            <button key={d.id} type="button" className="hub-cover" title={d.name} onClick={() => openBook(d)}>
+              <span className="hub-cover-face" style={{ '--c': coverColor(d.name) } as CSSProperties}>
+                <b>{bookName(d.name)}</b>
+                <i aria-hidden>{PIECES[hash(d.name) % PIECES.length]}</i>
+              </span>
+              <small className="tnum">
+                {gamesOf(d)} {fresh.has(d.id) && <span className="kb-pill ok">{L('Νέο', 'New')}</span>}
+              </small>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">{L('Κανένα βιβλίο δεν ταιριάζει.', 'No book matches.')}</p>
+      )}
+      {found.length > shown.length && (
+        <button type="button" className="kb-btn ghost hub-more" onClick={() => setAll(true)}>
+          {Lv('Δείξε και τα {n}', 'Show all {n}', { n: found.length })}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** "Your books" beside "Book to database". */
+function Shelf({ fresh }: { fresh: Set<string> }) {
+  const books = useBooks();
   return (
     <aside className="kb-card books-shelf" aria-label={L('Τα βιβλία σου', 'Your books')}>
       <div className="books-shelf-h">
         <h2>{L('Τα βιβλία σου', 'Your books')}</h2>
-        {books.length > 0 && (
-          <button type="button" className="kb-link" onClick={all}>
-            {L('Όλα στις Βάσεις', 'All in Databases')}
-            <ChevronRight aria-hidden />
-          </button>
-        )}
+        {books.length > 0 && <AllBooks />}
       </div>
       {books.length ? (
         <ul>
           {books.map((d) => (
             <li key={d.id}>
-              <button type="button" className="books-item" onClick={() => openTab({ id: `db-${d.id}`, kind: 'db', dbId: d.id, title: d.name })}>
+              <button type="button" className="books-item" onClick={() => openBook(d)}>
                 <span className="books-cover" style={{ '--c': coverColor(d.name) } as CSSProperties} aria-hidden>
-                  {initials(d.name)}
+                  {initials(bookName(d.name))}
                 </span>
                 <span className="books-bt">
-                  <b title={d.name}>{d.name}</b>
-                  <span>{d.games === 1 ? L(`${fmtNum(d.games)} παρτίδα`, `${fmtNum(d.games)} game`) : L(`${fmtNum(d.games)} παρτίδες`, `${fmtNum(d.games)} games`)}</span>
+                  <b title={d.name}>{bookName(d.name)}</b>
+                  <span>{gamesOf(d)}</span>
                 </span>
                 {fresh.has(d.id) ? <span className="kb-pill ok">{L('Νέο', 'New')}</span> : <ChevronRight className="books-chev" aria-hidden />}
               </button>

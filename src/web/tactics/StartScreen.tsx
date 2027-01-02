@@ -1,42 +1,42 @@
 /**
- * Οθόνη έναρξης των τρόπων με puzzles (Βαθμολογημένα / Εξάσκηση, Επανάληψη, Της ημέρας): κανένας γρίφος δεν
- * ανοίγει πριν πατήσεις «Έναρξη». Στα βαθμολογημένα το επίπεδο δυσκολίας διαλέγεται εδώ, σε κάρτες με τον βαθμό
- * των γρίφων που θα έρθουν (ο βαθμός σου ± η μετατόπιση του επιπέδου)· δίπλα ο βαθμός σου και τα σημερινά.
+ * Start screen for puzzle modes (Rated / Practice, Review, Daily): no puzzle opens
+ * before pressing "Start". In rated mode, difficulty is chosen here via cards showing the
+ * target puzzle rating (your rating ± level offset); beside it are your rating and today's stats.
  */
 import { useEffect, useRef } from 'react';
 import { CalendarDays, Check, Flame, Play, Puzzle, Repeat, SlidersHorizontal, Target, X } from 'lucide-react';
-import { LT, L, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { Keys } from '../components/ui/Kbd.tsx';
 import { DIFFICULTY_LEVELS, DIFFICULTY_SCALE, type TacticsMode } from './prefs.ts';
 import { useTactics } from './store.ts';
 import { useRatingTrend } from './Panels.tsx';
 
-/** Ο βαθμός των γρίφων ενός επιπέδου: ο βαθμός σου ± η μετατόπιση (όχι κάτω από 400). */
+/** Puzzle rating for a difficulty level: your rating ± offset (minimum 400). */
 export const levelRating = (rating: number, delta: number): number => Math.max(400, Math.round(rating + delta));
 
 export interface StartScreenProps {
   mode: TacticsMode;
-  /** όνομα και περιγραφή του τρόπου */
+  /** mode name and description */
   title: string;
   about: string;
   active: boolean;
-  /** βαθμολογημένα: το επίπεδο (κλειδί δυσκολίας) και ο βαθμός του χρήστη */
+  /** rated: difficulty key and user rating */
   difficulty: string;
   rating: number;
   onDifficulty: (key: string) => void;
-  /** πόσα θέματα / φίλτρα είναι ενεργά εκτός από τη δυσκολία, και άνοιγμα του πάνελ τους */
+  /** how many themes / filters are active besides difficulty, and callback to open their panel */
   filters: number;
   onFilters?: () => void;
-  /** επανάληψη: πόσα περιμένουν τώρα */
+  /** review: number of puzzles currently due */
   due: number;
-  /** δίπλα: κάρτες «Βαθμός» και «Σήμερα» (μόνο στα Τακτικά) */
+  /** beside it: "Rating" and "Today" cards (Tactics only) */
   aside?: boolean;
   onStart: () => void;
 }
 
 export function StartScreen({ mode, title, about, active, difficulty, rating, onDifficulty, filters, onFilters, due, aside, onStart }: StartScreenProps) {
   const startRef = useRef<HTMLButtonElement>(null);
-  // Enter = Έναρξη (η εστίαση πάει στο κουμπί όταν φαίνεται η οθόνη)
+  // Enter = Start (focus moves to the button when the screen is visible)
   useEffect(() => {
     if (active) startRef.current?.focus({ preventScroll: true });
   }, [active, mode]);
@@ -59,7 +59,7 @@ export function StartScreen({ mode, title, about, active, difficulty, rating, on
             <div className="kb-card-body">
               <div className="tk-lvh">
                 <span>{L('Επίπεδο δυσκολίας', 'Difficulty level')}</span>
-                <span className="tnum">{LT("ο βαθμός σου: {rating}", "your rating: {rating}", { rating: Math.round(rating) })}</span>
+                <span className="tnum">{L(`ο βαθμός σου: ${Math.round(rating)}`, `your rating: ${Math.round(rating)}`)}</span>
               </div>
               <div className="tk-levels" data-guide="levels" role="radiogroup" aria-label={L('Επίπεδο δυσκολίας', 'Difficulty level')}>
                 {DIFFICULTY_LEVELS.map((d) => {
@@ -76,8 +76,8 @@ export function StartScreen({ mode, title, about, active, difficulty, rating, on
                         </span>
                       )}
                       <b>{L(d.el, d.en)}</b>
-                      {/* ο βαθμός (δυσκολία) των γρίφων, χωρίς διαχωριστικό χιλιάδων: δεν είναι πλήθος */}
-                      <span className="tnum">{step < 0 ? L('απλά τακτικά, γύρω από τον βαθμό σου', 'plain tactics around your rating') : LT("βαθμός γρίφων ≈ {rating}", "puzzle rating ≈ {rating}", { rating: levelRating(rating, d.delta) })}</span>
+                      {/* puzzle rating (difficulty), without thousands separator: it is not a count */}
+                      <span className="tnum">{step < 0 ? L('απλά τακτικά, γύρω από τον βαθμό σου', 'plain tactics around your rating') : L(`βαθμός γρίφων ≈ ${levelRating(rating, d.delta)}`, `puzzle rating ≈ ${levelRating(rating, d.delta)}`)}</span>
                     </button>
                   );
                 })}
@@ -95,7 +95,7 @@ export function StartScreen({ mode, title, about, active, difficulty, rating, on
                     {difficulty === 'standard'
                       ? L('Θέματα, άνοιγμα, χρώμα (στο «Στάνταρ» δεν ισχύουν)', 'Themes, opening, colour (not used in “Standard”)')
                       : filters > 0
-                        ? LT("Θέματα και φίλτρα ({count} ενεργά)", "Themes and filters ({count} on)", { count: filters })
+                        ? L(`Θέματα και φίλτρα (${filters} ενεργά)`, `Themes and filters (${filters} on)`)
                         : L('Θέματα, άνοιγμα, χρώμα (όλα)', 'Themes, opening, colour (all)')}
                   </button>
                 </div>
@@ -104,7 +104,7 @@ export function StartScreen({ mode, title, about, active, difficulty, rating, on
           )}
           {mode === 'review' && (
             <div className="kb-card-body">
-              <p className="tk-due tnum">{due > 0 ? LT("Περιμένουν {count} για επανάληψη.", "{count} waiting for review.", { count: fmtNum(due) }) : L('Τίποτα για επανάληψη αυτή τη στιγμή.', 'Nothing to review right now.')}</p>
+              <p className="tk-due tnum">{due > 0 ? L(`Περιμένουν ${fmtNum(due)} για επανάληψη.`, `${fmtNum(due)} waiting for review.`) : L('Τίποτα για επανάληψη αυτή τη στιγμή.', 'Nothing to review right now.')}</p>
             </div>
           )}
 
@@ -124,7 +124,7 @@ export function StartScreen({ mode, title, about, active, difficulty, rating, on
   );
 }
 
-/** Δίπλα στην έναρξη: ο βαθμός με την τάση του και τα σημερινά (σερί ημερών, σωστά, λάθη). */
+/** Beside start: rating with its trend and today's stats (day streak, solved, missed). */
 function StartAside() {
   const { streak, today } = useTactics();
   const trend = useRatingTrend();

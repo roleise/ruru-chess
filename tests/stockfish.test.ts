@@ -1,7 +1,7 @@
 /**
- * Λήψη Stockfish ανά λειτουργικό: ποιο αρχείο της έκδοσης (μήτρα win32 / linux / darwin × x64 / arm64 / riscv64, για το
- * SF 19 «universal» και για παλαιότερες εκδόσεις), πραγματική αποσυμπίεση μικρών .tar.gz / .tar και εύρεση του
- * εκτελέσιμου χωρίς να πιάσει README / άδεια / manpage. Μόνο τοπικά, χωρίς δίκτυο.
+ * Stockfish download per OS: asset selection (win32 / linux / darwin x x64 / arm64 / riscv64 matrix, for
+ * SF 19 "universal" and older releases), real extraction of small .tar.gz / .tar archives, and locating the
+ * binary without picking up README / license / manpage. Local only, no network.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +10,7 @@ import zlib from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
 import { extractArchive, findStockfishBinary, stockfishAssets } from '../src/server/downloads.ts';
 
-/** Τα αρχεία της έκδοσης sf_19 (GitHub, 9/2026). */
+/** Release assets for sf_19 (GitHub, 9/2026). */
 const SF19 = [
   'stockfish-android-arm64-universal.tar.gz',
   'stockfish-android-armv7-neon.tar.gz',
@@ -22,7 +22,7 @@ const SF19 = [
   'stockfish-windows-x86-64-universal.zip',
 ];
 
-/** Παλαιότερη έκδοση με ένα αρχείο ανά σύνολο εντολών (όπως ως το SF 17.1). */
+/** Older release with one archive per instruction set (like up to SF 17.1). */
 const OLD = [
   'stockfish-android-armv8.tar',
   'stockfish-macos-m1-apple-silicon.tar',
@@ -46,7 +46,7 @@ const OLD = [
 describe('επιλογή αρχείου Stockfish ανά λειτουργικό και αρχιτεκτονική', () => {
   it('SF 19: η «universal» του σωστού λειτουργικού', () => {
     expect(stockfishAssets(SF19, 'win32', 'x64')).toEqual(['stockfish-windows-x86-64-universal.zip']);
-    // Windows σε ARM: πρώτα το δικό του, μετά το x64 (εξομοίωση)
+    // Windows on ARM: native build first, then x64 (emulated)
     expect(stockfishAssets(SF19, 'win32', 'arm64')).toEqual(['stockfish-windows-arm64-universal.zip', 'stockfish-windows-x86-64-universal.zip']);
     expect(stockfishAssets(SF19, 'linux', 'x64')).toEqual(['stockfish-linux-x86-64-universal.tar.gz']);
     expect(stockfishAssets(SF19, 'linux', 'arm64')).toEqual(['stockfish-linux-arm64-universal.tar.gz']);
@@ -67,7 +67,7 @@ describe('επιλογή αρχείου Stockfish ανά λειτουργικό 
     expect(stockfishAssets(OLD, 'linux', 'x64')).toEqual(['stockfish-ubuntu-x86-64-bmi2.tar', 'stockfish-ubuntu-x86-64-avx2.tar', 'stockfish-ubuntu-x86-64-sse41-popcnt.tar', 'stockfish-ubuntu-x86-64.tar']);
     expect(stockfishAssets(OLD, 'darwin', 'x64')).toEqual(['stockfish-macos-x86-64-bmi2.tar', 'stockfish-macos-x86-64-avx2.tar', 'stockfish-macos-x86-64-sse41-popcnt.tar', 'stockfish-macos-x86-64.tar']);
     expect(stockfishAssets(OLD, 'darwin', 'arm64')).toEqual(['stockfish-macos-m1-apple-silicon.tar']);
-    // Windows σε ARM χωρίς build για ARM: τα x64, με την ίδια σειρά
+    // Windows on ARM without an ARM build: x64 builds, in the same order
     expect(stockfishAssets(OLD, 'win32', 'arm64')).toEqual(stockfishAssets(OLD, 'win32', 'x64'));
     expect(stockfishAssets(OLD, 'linux', 'arm64')).toEqual([]);
   });
@@ -84,9 +84,9 @@ describe('επιλογή αρχείου Stockfish ανά λειτουργικό 
 });
 
 // ---------------------------------------------------------------------------
-// Πραγματική αποσυμπίεση: μικρά αρχεία tar φτιαγμένα εδώ (ustar), όπως αυτά του Stockfish
+// Real decompression: small tar archives built inline (ustar), matching Stockfish releases
 
-/** Ένα αρχείο tar (ustar) από αρχεία με διαδρομή και δικαιώματα. */
+/** A ustar tar archive from files with path and permissions. */
 function tarOf(files: Array<{ name: string; data: string; mode?: number }>): Buffer {
   const parts: Buffer[] = [];
   for (const f of files) {
@@ -114,7 +114,7 @@ function tarOf(files: Array<{ name: string; data: string; mode?: number }>): Buf
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ruru-sf-archive-'));
 afterAll(() => fs.rmSync(work, { recursive: true, force: true }));
 
-/** Τα «κείμενα» μπαίνουν πρώτα (και αλφαβητικά πριν από το εκτελέσιμο), ώστε μια αφελής αναζήτηση να έπιανε αυτά. */
+/** Text files are placed first (and alphabetically before the executable) so a naive lookup would pick them up. */
 const docs = (dir: string) => [
   { name: `${dir}/Copying.txt`, data: 'GPL' },
   { name: `${dir}/README.md`, data: '# Stockfish' },
@@ -126,42 +126,42 @@ const docs = (dir: string) => [
 ];
 
 describe('αποσυμπίεση και εύρεση του εκτελέσιμου', () => {
-  it('.tar.gz (SF 19 Linux): το εκτελέσιμο με το όνομα του αρχείου', () => {
+  it('.tar.gz (SF 19 Linux): το εκτελέσιμο με το όνομα του αρχείου', async () => {
     const archive = path.join(work, 'stockfish-linux-x86-64-universal.tar.gz');
     fs.writeFileSync(archive, zlib.gzipSync(tarOf([...docs('stockfish'), { name: 'stockfish/stockfish-linux-x86-64-universal', data: '\x7fELF', mode: 0o755 }])));
     const out = path.join(work, 'tgz');
-    extractArchive(archive, out);
+    await extractArchive(archive, out);
     expect(fs.readFileSync(path.join(out, 'stockfish', 'README.md'), 'utf8')).toBe('# Stockfish');
     expect(findStockfishBinary(out, path.basename(archive), 'linux')).toBe(path.join(out, 'stockfish', 'stockfish-linux-x86-64-universal'));
   });
 
-  it('.tar (παλιό Linux): το εκτελέσιμο με το όνομα του αρχείου', () => {
+  it('.tar (παλιό Linux): το εκτελέσιμο με το όνομα του αρχείου', async () => {
     const archive = path.join(work, 'stockfish-ubuntu-x86-64-avx2.tar');
     fs.writeFileSync(archive, tarOf([...docs('stockfish'), { name: 'stockfish/stockfish-ubuntu-x86-64-avx2', data: '\x7fELF', mode: 0o755 }]));
     const out = path.join(work, 'tar');
-    extractArchive(archive, out);
+    await extractArchive(archive, out);
     expect(findStockfishBinary(out, path.basename(archive), 'linux')).toBe(path.join(out, 'stockfish', 'stockfish-ubuntu-x86-64-avx2'));
   });
 
-  it('άλλο όνομα μέσα στο αρχείο: σκέτο «stockfish», αλλιώς stockfish-… που δεν είναι κείμενο / κώδικας / δεδομένα', () => {
+  it('άλλο όνομα μέσα στο αρχείο: σκέτο «stockfish», αλλιώς stockfish-… που δεν είναι κείμενο / κώδικας / δεδομένα', async () => {
     const a = path.join(work, 'plain', 'stockfish-macos-universal.tar.gz');
     fs.mkdirSync(path.dirname(a), { recursive: true });
     fs.writeFileSync(a, zlib.gzipSync(tarOf([...docs('sf'), { name: 'sf/stockfish', data: 'bin', mode: 0o755 }])));
-    extractArchive(a, path.join(work, 'plain', 'out'));
+    await extractArchive(a, path.join(work, 'plain', 'out'));
     expect(findStockfishBinary(path.join(work, 'plain', 'out'), 'stockfish-macos-universal.tar.gz', 'darwin')).toBe(path.join(work, 'plain', 'out', 'sf', 'stockfish'));
 
     const b = path.join(work, 'other', 'stockfish-ubuntu-x86-64.tar');
     fs.mkdirSync(path.dirname(b), { recursive: true });
     fs.writeFileSync(b, tarOf([...docs('sf'), { name: 'sf/stockfish_17_x64', data: 'bin', mode: 0o755 }]));
-    extractArchive(b, path.join(work, 'other', 'out'));
+    await extractArchive(b, path.join(work, 'other', 'out'));
     expect(findStockfishBinary(path.join(work, 'other', 'out'), 'stockfish-ubuntu-x86-64.tar', 'linux')).toBe(path.join(work, 'other', 'out', 'sf', 'stockfish_17_x64'));
   });
 
-  it('μόνο κείμενα / manpage / κώδικας: κανένα εκτελέσιμο', () => {
+  it('μόνο κείμενα / manpage / κώδικας: κανένα εκτελέσιμο', async () => {
     const c = path.join(work, 'docs', 'stockfish-ubuntu-x86-64.tar');
     fs.mkdirSync(path.dirname(c), { recursive: true });
     fs.writeFileSync(c, tarOf(docs('sf')));
-    extractArchive(c, path.join(work, 'docs', 'out'));
+    await extractArchive(c, path.join(work, 'docs', 'out'));
     expect(findStockfishBinary(path.join(work, 'docs', 'out'), 'stockfish-ubuntu-x86-64.tar', 'linux')).toBeNull();
   });
 
@@ -174,7 +174,7 @@ describe('αποσυμπίεση και εύρεση του εκτελέσιμο
     expect(findStockfishBinary(path.join(work, 'win'), 'stockfish-linux-x86-64-universal.tar.gz', 'linux')).toBeNull();
   });
 
-  it('άγνωστη μορφή αρχείου: σφάλμα', () => {
-    expect(() => extractArchive(path.join(work, 'stockfish.rar'), path.join(work, 'rar'))).toThrow(/Άγνωστη μορφή/);
+  it('άγνωστη μορφή αρχείου: σφάλμα', async () => {
+    await expect(extractArchive(path.join(work, 'stockfish.rar'), path.join(work, 'rar'))).rejects.toThrow(/Άγνωστη μορφή/);
   });
 });

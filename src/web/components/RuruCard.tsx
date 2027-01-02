@@ -1,29 +1,31 @@
 /**
- * Η κάρτα της Ruru (κουκουβάγια): πετάγεται πάνω στη σκακιέρα μόλις τελειώσει η πλήρης ανάλυση, με τη σύνοψη, τις
- * ακρίβειες και τα βασικά σύμβολα. Το × και το «Κλείσιμο» την κλείνουν· το «Δες αναλυτικά» ανοίγει τον προπονητή· το «Μη δείχνεις
- * ξανά» γράφεται στο settings.ui (`ruruCard: false`) — το «Τι λέει η Ruru;» του panel τη δείχνει πάντα.
+ * Ruru card (owl): pops up over the board once full review finishes, showing a concise summary, accuracies,
+ * and key badges. Close / × closes the card staying right where you are. "Don't show again" persists to
+ * settings.ui (`ruruCard: false`) - "What does Ruru say?" in the panel always reopens it.
  */
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { GameReview, MoveClass } from '../../core/review.ts';
-import { L } from '../i18n.ts';
 import { reviewSummary } from '../reviewSummaryGerman.ts';
+import { L, Lo, Lt, language } from '../i18n.ts';
 import { reportError, useApp } from '../store.ts';
 
 const SYMBOLS: Array<{ cls: MoveClass; sym: string; q: string; el: string; en: string }> = [
   { cls: 'brilliant', sym: '!!', q: 'brilliant', el: 'εξαιρετική', en: 'brilliant' },
-  { cls: 'great', sym: '□', q: 'only', el: 'μοναδική', en: 'only move' },
+  { cls: 'great', sym: '!', q: 'good', el: 'δυνατή', en: 'great move' },
+  { cls: 'only', sym: '□', q: 'only', el: 'μοναδική', en: 'only move' },
   { cls: 'inaccuracy', sym: '?!', q: 'dubious', el: 'ανακρίβεια', en: 'inaccuracy' },
   { cls: 'mistake', sym: '?', q: 'mistake', el: 'λάθος', en: 'mistake' },
   { cls: 'blunder', sym: '??', q: 'blunder', el: 'σοβαρό λάθος', en: 'blunder' },
   { cls: 'missed', sym: '', q: 'missed', el: 'χαμένη νίκη', en: 'missed win' },
 ];
 
-export function RuruCard({ review, names, onClose, onDetails }: { review: GameReview; names: { white: string; black: string }; onClose: () => void; onDetails: () => void }) {
+export function RuruCard({ review, names, onClose }: { review: GameReview; names: { white: string; black: string }; onClose: () => void }) {
   const [never, setNever] = useState(false);
-  const persist = () => { if (never) void useApp.getState().saveUi({ ruruCard: false }).catch(reportError); };
-  const close = () => { persist(); onClose(); };
-  const details = () => { persist(); onDetails(); };
+  const close = () => {
+    if (never) void useApp.getState().saveUi({ ruruCard: false }).catch(reportError);
+    onClose();
+  };
   const sides = [
     { white: true, s: review.white, name: names.white || L('Λευκά', 'White') },
     { white: false, s: review.black, name: names.black || L('Μαύρα', 'Black') },
@@ -38,7 +40,7 @@ export function RuruCard({ review, names, onClose, onDetails }: { review: GameRe
           <b>{L('Η Ruru λέει', 'Ruru says')}</b>
           {review.opening && (
             <span className="rc-sub">
-              {review.opening.eco} {review.opening.name}
+              {review.opening.eco} {Lo(review.opening.name)}
             </span>
           )}
         </div>
@@ -46,7 +48,7 @@ export function RuruCard({ review, names, onClose, onDetails }: { review: GameRe
           <X size={15} />
         </button>
       </div>
-      <p className="rc-text">{reviewSummary(review.summary, names)}</p>
+      <p className="rc-text">{language() === 'de' ? reviewSummary(review.summary, names) : Lt(review.summary)}</p>
       {sides.length > 0 && (
         <div className="rc-acc">
           {sides.map((x) => (
@@ -74,8 +76,9 @@ export function RuruCard({ review, names, onClose, onDetails }: { review: GameRe
           <input type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} /> {L('Μη δείχνεις ξανά', 'Don’t show again')}
         </label>
         <div className="rc-actions">
-          <button className="kb-btn sm" onClick={close}>{L('Κλείσιμο', 'Close')}</button>
-          <button className="kb-btn sm primary" onClick={details} autoFocus>{L('Δες αναλυτικά', 'See details')}</button>
+          <button className="kb-btn sm primary" onClick={close} autoFocus>
+            {L('Κλείσιμο', 'Close')}
+          </button>
         </div>
       </div>
     </div>

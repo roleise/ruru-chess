@@ -1,9 +1,9 @@
 /**
- * Βάση δεδομένων παρτίδων του Ruru (ένα αρχείο SQLite .skdb).
+ * Ruru game database (single SQLite .skdb file).
  *
- * games  — κεφαλίδες (μικρές γραμμές, γρήγορη σάρωση/φίλτρα)
- * moves  — κινήσεις (tokens 16-bit) και σχόλια ανά παρτίδα
- * players / events / sites / annotators — λεξικά ονομάτων με κλειδί αναζήτησης
+ * games  - headers (small rows, fast scanning/filtering)
+ * moves  - moves (16-bit tokens) and comments per game
+ * players / events / sites / annotators - name dictionaries with lookup keys
  */
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
@@ -13,16 +13,16 @@ import { RESULT_TEXT, formatPgnDate, nameWords, parseElo, parsePgnDate, parseRes
 import { packJson, unpackJson } from './pack.ts';
 import { SPEED_ALL, eventNameSpeed, eventSpeed, nameDecides } from './speed.ts';
 import { START_FEN } from '../../core/chess.ts';
-import { GF_COMMENTS, GF_NAGS, GF_SHAPES, GF_VARIATIONS, decodeGame, encodeGame } from '../../core/codec.ts';
+import { decodeGame, encodeGame, GF_COMMENTS, GF_NAGS, GF_SHAPES, GF_VARIATIONS, TK_PRE } from '../../core/codec.ts';
 import { medalsOfFlags, medalsToText, textToMedals } from '../../core/medals.ts';
 
 export const GF_DELETED = 0x100;
 export const GF_MARKED = 0x200;
 
 /**
- * Σχήμα ανά μορφή. Μορφή 1: ετικέτες ως JSON (+ deflate) στη στήλη `tags`. Μορφή 2: λεξικό
- * ετικετών (`tagkeys`, `tagvals`) και ζεύγη αριθμών στη στήλη `tagdata`· η `tags` δεν υπάρχει, ώστε
- * οι εκδόσεις ως την 2.2.0 (που δεν ελέγχουν τη μορφή) να δίνουν σφάλμα αντί να τη διαβάζουν λάθος.
+ * Schema by format. Format 1: tags as JSON (+ deflate) in the `tags` column. Format 2: tag
+ * dictionary (`tagkeys`, `tagvals`) and numeric pairs in `tagdata`; `tags` is omitted so
+ * versions up to 2.2.0 (which do not check format) fail loudly instead of misreading it.
  */
 function schema(format: number): string {
   return `
@@ -63,7 +63,7 @@ CREATE INDEX IF NOT EXISTS games_date ON games(date);
 CREATE INDEX IF NOT EXISTS games_eco ON games(eco);
 `;
 
-/** Ετικέτες που αποθηκεύονται σε στήλες (οι υπόλοιπες πάνε στο tags). */
+/** Tags stored in dedicated columns (all others go into tags). */
 const COLUMN_TAGS = new Set(['Event', 'Site', 'Date', 'Round', 'White', 'Black', 'Result', 'WhiteElo', 'BlackElo', 'ECO', 'Annotator', 'PlyCount', 'FEN', 'SetUp', 'Medals']);
 
 export interface GameRow {
@@ -83,6 +83,24 @@ export interface GameRow {
   flags: number;
 }
 
+export interface RankCandidate {
+  id: number;
+  welo: number;
+  belo: number;
+  date: number;
+  result: number;
+}
+
+export interface TreeFallbackRow {
+  id: number;
+  result: number;
+  welo: number;
+  belo: number;
+  date: number;
+  fen: string | null;
+  tokens: Uint16Array;
+}
+
 export interface NewGame {
   headers: Record<string, string>;
   tokens: Uint16Array;
@@ -90,11 +108,11 @@ export interface NewGame {
   fen: string | null;
   flags: number;
   plies: number;
-  /** ήδη συμπιεσμένα σχόλια (από τους workers εισαγωγής) */
+  /** pre-compressed comments (from import workers) */
   packedComments?: Uint8Array | null;
 }
 
-/** Οι ετικέτες που δεν έχουν δική τους στήλη. */
+/** Tags that do not have their own dedicated column. */
 export function extraTags(h: Record<string, string>): Record<string, string> | null {
   let out: Record<string, string> | null = null;
   for (const [k, v] of Object.entries(h)) {
@@ -115,18 +133,23 @@ export interface StoredGame {
 export interface SearchCriteria {
   white?: string;
   black?: string;
-  /** αναζήτηση παίκτη με οποιοδήποτε χρώμα */
+  /** search player with either color */
   player?: string;
-  /** αν ισχύει, τα white/black ταιριάζουν και ανάποδα */
+  /** if true, white/black also match with reversed colors */
   ignoreColors?: boolean;
+  /** white/black/player are whole names, picked from a list: "Li" is not "Liang" */
+  exact?: boolean;
   event?: string;
   site?: string;
   annotator?: string;
   yearFrom?: number;
   yearTo?: number;
+  /** first and last day, as 20251231 */
+  dateFrom?: number;
+  dateTo?: number;
   eloFrom?: number;
   eloTo?: number;
-  /** ελάχιστο Elo και των δύο / ενός από τους δύο */
+  /** minimum Elo of both / either player */
   eloBoth?: boolean;
   ecoFrom?: string;
   ecoTo?: string;
@@ -134,49 +157,53 @@ export interface SearchCriteria {
   minPlies?: number;
   maxPlies?: number;
   annotated?: boolean;
-  /** μετάλλια (μάσκα bits του MEDALS): αρκεί ένα από αυτά */
+  /** medals (MEDALS bitmask): matching any one suffices */
   medals?: number;
   deleted?: boolean;
   ids?: number[];
-  /** κείμενο που περιέχεται στα σχόλια */
+  /** text contained in comments */
   commentText?: string;
-  /** υλικό κάποια στιγμή στην παρτίδα, π.χ. «KRP-KR» (σάρωση κινήσεων, όχι SQL) */
+  /** material balance at some point in the game, e.g. "KRP-KR" (move scan, not SQL) */
   material?: string;
-  /** το υλικό και με αντίστροφα χρώματα */
+  /** match material with reversed colors too */
   materialAnyColor?: boolean;
-  /** ελιγμός ενός κομματιού, π.χ. «Nd2 Nf1 Ng3» (σάρωση κινήσεων) */
+  /** piece maneuver, e.g. "Nd2 Nf1 Ng3" (move scan) */
   maneuver?: string;
-  /** 0 λευκά, 1 μαύρα (χωρίς τιμή: οποιοδήποτε) */
+  /** 0 white, 1 black (omitted: either) */
   maneuverSide?: number;
-  /** δομή πιονιών κάποια στιγμή στην παρτίδα, από FEN (σάρωση κινήσεων) */
+  /** pawn structure at some point in the game, from FEN (move scan) */
   pawns?: string;
-  /** exact (και τα δύο χρώματα, προεπιλογή) · white · black · files (μόνο οι στήλες) */
+  /** exact (both colors, default) · white · black · files (files only) */
   pawnsMode?: string;
-  /** ρυθμός (μάσκα SPEED_* του speed.ts): κλασικό 1, rapid 2, blitz 4, αλληλογραφία 8· αρκεί ένας */
+  /** speed (SPEED_* bitmask from speed.ts): classical 1, rapid 2, blitz 4, correspondence 8; any match suffices */
   speeds?: number;
 }
 
 export type DictName = 'players' | 'events' | 'sites' | 'annotators';
 
-const DICT_COL: Record<Exclude<DictName, 'players'>, 'event' | 'site' | 'annotator'> = { events: 'event', sites: 'site', annotators: 'annotator' };
+const DICT_COL: Record<Exclude<DictName, 'players'>, 'event' | 'site' | 'annotator'> = {
+  events: 'event',
+  sites: 'site',
+  annotators: 'annotator',
+};
 
-/** Έκδοση του αρχείου ρυθμών (<βάση>.speed): αλλάζει όταν αλλάζουν οι κανόνες του speed.ts. */
+/** Version of the speeds file (<db>.speed): bumped when speed.ts rules change. */
 const SPEED_FILE_VERSION = 1;
 
 /**
- * Έκδοση της μορφής του αρχείου (meta «format»). Αλλάζει όταν αλλάζει ο τρόπος αποθήκευσης·
- * οι βάσεις χωρίς «format» (όλες ως την 2.2.0) είναι η 1. Γράφεται μόνο σε νέα αρχεία.
- * 2: λεξικό ετικετών (μόνο νέες βάσεις ή μετατροπή με κουμπί, `convertToCurrentFormat`).
+ * File format version (meta "format"). Bumped when storage layout changes;
+ * databases without "format" (all up to 2.2.0) are version 1. Written only to new files.
+ * 2: tag dictionary (new databases only or explicit conversion via `convertToCurrentFormat`).
  */
 export const DB_FORMAT = 2;
 
-/** Έκδοση των στατιστικών στο meta (2: το avgElo μετρά και τα δύο χρώματα· οι παλιές βάσεις δεν έχουν `v`). */
+/** Stats version in meta (2: avgElo includes both colors; older databases have no `v`). */
 const STATS_VERSION = 2;
 
-/** Βάση από νεότερη έκδοση του Ruru: δεν ανοίγει, ώστε να μη διαβαστεί ή γραφτεί λάθος. */
+/** Database from a newer Ruru version: refuse to open to avoid misreading or corrupting it. */
 export class DbFormatError extends Error {}
 
-/** Η μορφή μιας ανοιχτής σύνδεσης: 0 = νέο αρχείο χωρίς πίνακες. */
+/** Format of an open connection: 0 = new file without tables. */
 function storedFormat(db: DatabaseSync): number {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()) return 0;
   const r = db.prepare("SELECT value FROM meta WHERE key = 'format'").get() as { value: string } | undefined;
@@ -201,18 +228,18 @@ function pushVarint(out: number[], n: number): void {
 }
 
 /**
- * Χρήσεις κλειδιού μετά τις οποίες κρίνεται αν οι τιμές του είναι σχεδόν μοναδικές (> 90% νέες,
- * π.χ. GameId). Νωρίτερα θα έπεφταν έξω και τα FIDE ID: στην αρχή κάθε βάσης όλοι είναι καινούργιοι.
+ * Key usage count after which we check whether its values are nearly unique (> 90% distinct,
+ * e.g. GameId). Earlier than this, FIDE IDs would look unique too: at the start of any database everyone is new.
  */
 const INLINE_AFTER = 2000;
 
 /**
- * Λεξικό ετικετών της μορφής 2 (όπως στο Scid): κάθε διαφορετικό κλειδί (tagkeys) και τιμή
- * (tagvals) γράφεται μία φορά και η παρτίδα κρατά στο `tagdata` ζεύγη varint: το id του κλειδιού
- * και 2·id της τιμής ή 2·μήκος+1 και μετά τα bytes UTF-8 (τιμή μέσα στην παρτίδα). Κλειδιά με
- * σχεδόν μοναδικές τιμές (π.χ. GameId) περνούν σε τιμές μέσα στην παρτίδα (`inline`), γιατί εκεί το
- * λεξικό θα έπιανε διπλό χώρο. Οι κρυφές μνήμες ψάχνουν στη βάση όταν κάτι λείπει (άλλη σύνδεση
- * μπορεί να πρόσθεσε κλειδιά/τιμές)· το λεξικό δεν σβήνει ποτέ εγγραφές, άρα τα id μένουν έγκυρα.
+ * Format 2 tag dictionary (like Scid): each distinct key (tagkeys) and value (tagvals) is
+ * stored once, and the game keeps varint pairs in `tagdata`: the key id and either 2·id
+ * of the value or 2·length+1 followed by UTF-8 bytes (inline value). Keys with mostly unique
+ * values (e.g., GameId) switch to inline values (`inline`), since the dictionary would take
+ * double the space. Caches query the database on a miss (another connection may have added
+ * keys/values); the dictionary never deletes entries, so ids stay valid.
  */
 class TagDict {
   private keys = new Map<string, number>();
@@ -220,7 +247,7 @@ class TagDict {
   private inline = new Set<number>();
   private vals = new Map<string, number>();
   private texts = new Map<number, string>();
-  /** χρήσεις / νέες τιμές ανά κλειδί σε αυτή τη σύνδεση */
+  /** uses / new values per key on this connection */
   private use = new Map<number, { n: number; fresh: number }>();
   private loaded = false;
   private pos = 0;
@@ -230,7 +257,7 @@ class TagDict {
     this.prep = prep;
   }
 
-  /** Μετά από ROLLBACK: ό,τι γράφτηκε στη συναλλαγή χάθηκε, άρα και οι κρυφές μνήμες. */
+  /** After ROLLBACK: anything written in the transaction is lost, so caches are invalidated too. */
   reset(): void {
     for (const m of [this.keys, this.keyNames, this.vals, this.texts, this.use]) m.clear();
     this.inline.clear();
@@ -270,7 +297,7 @@ class TagDict {
       if (id === undefined) {
         id = Number(this.prep('INSERT INTO tagvals(value) VALUES (?)').run(v).lastInsertRowid);
         u.fresh++;
-        // σχεδόν κάθε τιμή του κλειδιού είναι καινούργια: στο εξής μέσα στην παρτίδα
+        // almost every value for this key is new: store inline in the game from now on
         if (u.n >= INLINE_AFTER && u.fresh * 10 > u.n * 9) {
           this.inline.add(key);
           this.prep('UPDATE tagkeys SET inline = 1 WHERE id = ?').run(key);
@@ -358,29 +385,29 @@ export class GameDatabase {
   private dictLoaded = false;
   private stmt: Record<string, StatementSync> = {};
   private bulk = false;
-  /** σύνδεση μόνο για ανάγνωση: δεν γράφει τίποτα, ούτε αρχεία δίπλα στη βάση */
+  /** read-only connection: writes nothing, not even sidecar files next to the database */
   private readonly reader: boolean;
-  /** μορφή του αρχείου (1 = ετικέτες JSON, 2 = λεξικό ετικετών) */
+  /** file format version (1 = JSON tags, 2 = tag dictionary) */
   readonly format: number;
-  /** στήλη των πρόσθετων ετικετών: `tags` (μορφή 1) ή `tagdata` (μορφή 2) */
+  /** extra tags column: `tags` (format 1) or `tagdata` (format 2) */
   private readonly tagCol: string;
   private readonly tagDict: TagDict | null;
   /**
-   * Σύνδεση ανάγνωσης όσο άλλη σύνδεση εισάγει παρτίδες (βήμα 4 του σχεδίου Scid): πλήθος και id
-   * της βάσης πριν από την εισαγωγή. Οι νέες παρτίδες παίρνουν συνεχόμενα id, άρα το πλήθος όσων
-   * έχουν γίνει COMMIT βγαίνει από το max(id), χωρίς count(*) και χωρίς τα παλιά meta.
+   * Read connection while another connection imports games (step 4 of the Scid design): count
+   * and max id of the database before import. New games get sequential ids, so the committed
+   * count is derived from max(id), without count(*) and without reading stale meta.
    */
   growing: { count: number; maxId: number } | null = null;
 
-  /** `format`: μόνο για νέο αρχείο (π.χ. 1 στα τεστ, για βάση όπως της 2.2.0). */
-  constructor(file: string, opts: { create?: boolean; reader?: boolean; format?: number } = {}) {
+  /** `format`: only for new files (e.g., 1 in tests for a 2.2.0-style database). */
+  constructor(file: string, opts: { create?: boolean; reader?: boolean; format?: number; cacheKb?: number } = {}) {
     if (!opts.create && !fs.existsSync(file)) throw new Error(`Δεν βρέθηκε η βάση ${file}`);
     this.file = file;
     this.reader = Boolean(opts.reader);
     this.db = new DatabaseSync(file, { readOnly: this.reader });
-    // αναμονή αντί για «database is locked» όταν ανοίγουν πολλές συνδέσεις μαζί (workers)
+    // wait instead of "database is locked" when multiple connections open together (workers)
     this.db.exec('PRAGMA busy_timeout=10000;');
-    // πριν από το σχήμα: σε βάση νεότερης μορφής δεν πρέπει να φτιαχτούν ούτε πίνακες
+    // before schema init: do not even create tables on a newer-format database
     const format = storedFormat(this.db);
     if (format > DB_FORMAT) {
       this.db.close();
@@ -390,16 +417,17 @@ export class GameDatabase {
     this.tagCol = this.format >= 2 ? 'tagdata' : 'tags';
     this.tagDict = this.format >= 2 ? new TagDict((sql) => this.prep(sql)) : null;
     if (opts.reader) {
-      // σαρώσεις σε workers: μόνο ανάγνωση, χωρίς σχήμα, μικρή cache
-      this.db.exec('PRAGMA query_only=1; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY;');
+      // worker scans: read-only, skip schema init; configurable cache (default 8 MB for scan workers)
+      const cacheKb = Math.max(4096, Math.min(262144, Math.round(opts.cacheKb ?? 8192)));
+      this.db.exec(`PRAGMA query_only=1; PRAGMA cache_size=-${cacheKb}; PRAGMA temp_store=MEMORY;`);
       return;
     }
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-65536; PRAGMA temp_store=MEMORY;');
-    // νέο αρχείο: σχήμα και «format» μαζί, ώστε να μη μείνει ποτέ σχήμα μορφής 2 χωρίς «format»
+    // new file: create schema and "format" together so a format-2 schema never lacks "format"
     if (format === 0) this.db.exec('BEGIN');
     this.db.exec(schema(this.format));
     this.db.exec(INDEXES);
-    // κενές εγγραφές λεξικών (id 0 = «?»)
+    // empty dictionary entries (id 0 = "?")
     for (const d of ['players', 'events', 'sites', 'annotators'] as DictName[]) {
       this.db.exec(`INSERT OR IGNORE INTO ${d}(id, name, key) VALUES (0, '', '')`);
     }
@@ -410,9 +438,9 @@ export class GameDatabase {
   }
 
   /**
-   * ROLLBACK μιας συναλλαγής που άνοιξε ο καλών. Ό,τι μπήκε στα λεξικά (παίκτες, τουρνουά, ετικέτες)
-   * μέσα της χάθηκε, άρα ξεχνιούνται και οι κρυφές μνήμες τους· αλλιώς οι επόμενες παρτίδες θα έδειχναν
-   * σε id που δεν υπάρχουν.
+   * ROLLBACK of a caller-opened transaction. Anything inserted into the dictionaries (players,
+   * tournaments, tags) during it is lost, so their caches must be cleared; otherwise subsequent
+   * games would reference nonexistent ids.
    */
   rollback(): void {
     this.db.exec('ROLLBACK');
@@ -421,27 +449,13 @@ export class GameDatabase {
     this.tagDict?.reset();
   }
 
-  /** Πρόσθετες ετικέτες → τιμή της στήλης `tags`/`tagdata`. */
+  /** Extra tags → `tags`/`tagdata` column value. */
   private packTags(tags: Record<string, string> | null): Uint8Array | null {
     if (!tags) return null;
     return this.tagDict ? this.tagDict.encode(tags) : packJson(tags);
   }
 
-  /** Τιμή της στήλης `tags`/`tagdata` → ετικέτες (σφάλμα αν είναι χαλασμένες). */
-  /**
-   * Returns URLs of online games stored in this database: all Site names (Lichess) and each game's Link tag
-   * (Chess.com). Used during full-history import to skip duplicates without parsing move data.
-   */
-  gameUrls(): Set<string> {
-    const out = new Set((this.db.prepare('SELECT DISTINCT sites.name FROM sites JOIN games ON games.site = sites.id').all() as Array<{ name: string }>).map((r) => r.name));
-    for (const r of this.db.prepare(`SELECT ${this.tagCol} AS tags FROM games WHERE ${this.tagCol} IS NOT NULL`).iterate() as Iterable<{ tags: unknown }>) {
-      const link = this.unpackTags(r.tags)?.Link;
-      if (link) out.add(link);
-    }
-    return out;
-  }
-
-  /** Index only source-owned records by their stable provider game identifier. */
+  /** `tags`/`tagdata` column value → tags (throws if corrupted). */
   syncGameTags(source:string):Map<string,{id:number;fingerprint:string;missing:boolean}> {
     const result=new Map<string,{id:number;fingerprint:string;missing:boolean}>();
     for(const row of this.db.prepare(`SELECT id, ${this.tagCol} AS tags FROM games WHERE ${this.tagCol} IS NOT NULL`).iterate() as Iterable<{id:number;tags:unknown}>){
@@ -460,7 +474,7 @@ export class GameDatabase {
     try {
       this.db.close();
     } catch {
-      // ήδη κλειστή
+      // already closed
     }
   }
 
@@ -468,6 +482,19 @@ export class GameDatabase {
     let s = this.stmt[sql];
     if (!s) this.stmt[sql] = s = this.db.prepare(sql);
     return s;
+  }
+
+  /**
+   * Returns URLs of online games stored in this database: all Site names (Lichess) and each game's Link tag
+   * (Chess.com). Used during full-history import to skip duplicates without parsing move data.
+   */
+  gameUrls(): Set<string> {
+    const out = new Set((this.db.prepare('SELECT DISTINCT sites.name FROM sites JOIN games ON games.site = sites.id').all() as Array<{ name: string }>).map((r) => r.name));
+    for (const r of this.db.prepare(`SELECT ${this.tagCol} AS tags FROM games WHERE ${this.tagCol} IS NOT NULL`).iterate() as Iterable<{ tags: unknown }>) {
+      const link = this.unpackTags(r.tags)?.Link;
+      if (link) out.add(link);
+    }
+    return out;
   }
 
   getMeta(key: string): string | null {
@@ -483,8 +510,8 @@ export class GameDatabase {
   private dataVersion = -1;
 
   /**
-   * Μόνιμη σύνδεση (π.χ. του worker των λιστών): αν έγραψε άλλη σύνδεση από την τελευταία
-   * φορά, οι μετρήσεις στη μνήμη δεν ισχύουν πια (ξαναδιαβάζονται από το meta).
+   * Persistent connection (e.g., list worker): if another connection wrote since the last
+   * check, in-memory counts are stale and must be re-read from meta.
    */
   syncCounts(): void {
     const v = (this.prep('PRAGMA data_version').get() as { data_version: number }).data_version;
@@ -495,8 +522,14 @@ export class GameDatabase {
     this.speedCache = null;
   }
 
-  /** Πλήθος παρτίδων (με κρυφή μνήμη: σε βάσεις εκατομμυρίων το count(*) κοστίζει).
-   * `persist=false`: η επισκόπηση δεν αποθηκεύει νέο μετρητή στη βάση. */
+  /** Size in bytes, with what is still in the journal (.kbdb-wal) and not in the file yet. */
+  bytes(): number {
+    const { page_count: pages } = this.prep('PRAGMA page_count').get() as { page_count: number };
+    const { page_size: size } = this.prep('PRAGMA page_size').get() as { page_size: number };
+    return pages * size;
+  }
+
+  /** Game count (cached: count(*) is expensive on multi-million-game databases). */
   count(persist = true): number {
     if (this.growing) return this.growing.count + Math.max(0, this.maxId() - this.growing.maxId);
     if (this.cachedCount !== null) return this.cachedCount;
@@ -507,7 +540,7 @@ export class GameDatabase {
     return (this.cachedCount = c);
   }
 
-  /** Μετά από εγγραφές: οι αποθηκευμένες μετρήσεις/στατιστικά δεν ισχύουν πια. */
+  /** After writes: cached counts and statistics are no longer valid. */
   private invalidateCounts(): void {
     this.cachedCount = null;
     this.cachedStats = null;
@@ -526,20 +559,26 @@ export class GameDatabase {
     return (this.prep('SELECT ifnull(max(id), 0) AS m FROM games').get() as { m: number }).m;
   }
 
+  /** The games among these ids that start from a position of their own (exercises, endgames, …). */
+  ownStarts(from: number, to: number): number[] {
+    const rows = this.prep(`SELECT id FROM games WHERE id BETWEEN ? AND ? AND fen IS NOT NULL AND (flags & ${GF_DELETED}) = 0 ORDER BY id`).all(from, to);
+    return (rows as Array<{ id: number }>).map((r) => r.id);
+  }
+
   // -------------------------------------------------------------------------
-  // Ρυθμός (κλασικό / rapid / blitz / αλληλογραφία) ανά τουρνουά
+  // Time control speed (classical / rapid / blitz / correspondence) per tournament
 
   private speedCache: { sig: string; masks: Uint8Array } | null = null;
 
-  /** Το αρχείο ρυθμών δίπλα στη βάση, όπως τα .pos / .tree. */
+  /** The speed sidecar file next to the database, like .pos / .tree. */
   private speedFile(): string {
     return this.file.replace(/\.(skdb|kbdb)$/i, '') + '.speed';
   }
 
   /**
-   * Μάσκα ρυθμού (SPEED_*) για κάθε id τουρνουά: από το όνομα και τις ετικέτες (Mode, TimeControl) της
-   * πρώτης παρτίδας του. Υπολογίζεται μία φορά (Lumbras: 600 χιλ. τουρνουά, λίγα δευτερόλεπτα) και μένει στη
-   * μνήμη και στο <βάση>.speed· ξαναϋπολογίζεται όταν αλλάξουν οι παρτίδες ή τα τουρνουά.
+   * Speed bitmask (SPEED_*) per tournament id: derived from its name and the tags (Mode,
+   * TimeControl) of its first game. Computed once (e.g., 600k tournaments in a few seconds), kept
+   * in memory and in <db>.speed, and recomputed when games or tournaments change.
    */
   eventSpeeds(): Uint8Array {
     const maxEvent = (this.prep('SELECT ifnull(max(id), 0) AS m FROM events').get() as { m: number }).m;
@@ -555,11 +594,11 @@ export class GameDatabase {
         return masks;
       }
     } catch {
-      // δεν υπάρχει ακόμη
+      // does not exist yet
     }
     const masks = new Uint8Array(maxEvent + 1);
-    // ονόματα πρώτα· ετικέτες (της πρώτης παρτίδας) μόνο όπου το όνομα δεν αρκεί, διαβασμένες με τη σειρά
-    // των id (σειριακά στον δίσκο, όχι σκόρπια)
+    // names first; read first-game tags only where the name is insufficient, ordered
+    // by id (sequential disk reads, not random)
     const names = new Map<number, string>();
     for (const e of this.db.prepare('SELECT id, name FROM events').iterate() as Iterable<{ id: number; name: string }>) {
       const byName = eventNameSpeed(e.name);
@@ -587,13 +626,13 @@ export class GameDatabase {
     try {
       fs.writeFileSync(file, Buffer.concat([Buffer.from(sig + '\n', 'utf8'), Buffer.from(masks.buffer, masks.byteOffset, masks.byteLength)]));
     } catch {
-      // π.χ. φάκελος μόνο για ανάγνωση: μένει η μνήμη
+      // e.g., read-only directory: keep in memory only
     }
     return masks;
   }
 
   // -------------------------------------------------------------------------
-  // Μαζική εισαγωγή
+  // Bulk import
 
   beginBulk(): void {
     this.bulk = true;
@@ -614,7 +653,7 @@ export class GameDatabase {
     this.db.exec('PRAGMA synchronous=NORMAL;');
   }
 
-  /** Σβήνει τα ευρετήρια πριν από μεγάλη εισαγωγή (ξαναφτιάχνονται στο endBulk). */
+  /** Drops indexes before a large import (rebuilt in endBulk). */
   dropIndexes(): void {
     for (const name of ['games_white', 'games_black', 'games_event', 'games_date', 'games_eco']) this.db.exec(`DROP INDEX IF EXISTS ${name}`);
   }
@@ -660,7 +699,7 @@ export class GameDatabase {
       /^[A-E]\d\d/.test(h.ECO ?? '') ? h.ECO!.slice(0, 3) : '',
       plies,
       this.dictId('annotators', h.Annotator),
-      // μετάλλια στα bits 16–31 (από την ετικέτα Medals)
+      // medals in bits 16-31 (from the Medals tag)
       (flags & 0xffff) + textToMedals(h.Medals) * 65536,
       fen,
       this.packTags(tags),
@@ -680,7 +719,7 @@ export class GameDatabase {
     return s;
   }
 
-  /** Μαζική εισαγωγή με γνωστά id (firstId, firstId+1, …). */
+  /** Bulk import with known ids (firstId, firstId+1, ...). */
   insertBatch(games: NewGame[], firstId: number): void {
     this.invalidateCounts();
     const CHUNK = 64;
@@ -724,14 +763,14 @@ export class GameDatabase {
     }
   }
 
-  /** ids των παρτίδων με κάποια από τις σημαίες της μάσκας (π.χ. σχολιασμένες). */
+  /** Ids of games matching any flag in the bitmask (e.g., annotated). */
   idsWithFlags(mask: number): Int32Array {
     const out: number[] = [];
     for (const r of this.prep('SELECT id FROM games WHERE (flags & ?) <> 0').iterate(mask) as Iterable<{ id: number }>) out.push(r.id);
     return Int32Array.from(out);
   }
 
-  /** Αφαιρεί βαριάντες / σχόλια / σύμβολα / γραφικά από παρτίδες (μία συναλλαγή· UnAnnotateDB). */
+  /** Strips variations / comments / NAGs / graphics from games (single transaction; UnAnnotateDB). */
   stripGames(ids: ArrayLike<number>, opts: { variations?: boolean; comments?: boolean; nags?: boolean; shapes?: boolean }): void {
     const ANN = GF_VARIATIONS | GF_COMMENTS | GF_NAGS | GF_SHAPES;
     const upMoves = this.prep('UPDATE moves SET data = ?, comments = ? WHERE id = ?');
@@ -754,7 +793,7 @@ export class GameDatabase {
     }
   }
 
-  /** Σημαδεύει / ξε-σημαδεύει παρτίδες ως διαγραμμένες· σβήνονται με την οριστική αφαίρεση. */
+  /** Marks / unmarks games as deleted; permanently removed on purge. */
   setDeleted(ids: number[], deleted: boolean): void {
     const st = this.prep(deleted ? `UPDATE games SET flags = flags | ${GF_DELETED} WHERE id = ?` : `UPDATE games SET flags = flags & ~${GF_DELETED} WHERE id = ?`);
     this.db.exec('BEGIN');
@@ -762,7 +801,7 @@ export class GameDatabase {
     this.db.exec('COMMIT');
   }
 
-  /** Οριστική αφαίρεση των σημαδεμένων παρτίδων· επιστρέφει πόσες σβήστηκαν. */
+  /** Permanently deletes marked games; returns how many were removed. */
   purgeDeleted(): number {
     this.invalidateCounts();
     this.db.exec('BEGIN');
@@ -772,7 +811,7 @@ export class GameDatabase {
     return Number(r.changes);
   }
 
-  /** Οριστική αφαίρεση συγκεκριμένων παρτίδων (Delete στη λίστα)· επιστρέφει πόσες σβήστηκαν. */
+  /** Permanently deletes specific games (Delete in the list); returns how many were removed. */
   deleteGames(ids: number[]): number {
     this.invalidateCounts();
     const moves = this.prep('DELETE FROM moves WHERE id = ?');
@@ -788,18 +827,19 @@ export class GameDatabase {
   }
 
   /**
-   * Διπλές παρτίδες (ίδιοι παίκτες, αποτέλεσμα, ημικινήσεις, έτος και κινήσεις)· μένει η
-   * παλαιότερη, οι ήδη διαγραμμένες δεν μετρούν. Πρώτα υποψήφιες με κλειδί 52 bit από τα
-   * πεδία (~20 B ανά παρτίδα, άρα αντέχει και 12 εκατ.), μετά σύγκριση κινήσεων μόνο γι' αυτές.
+   * Duplicate games (same players, result, plies, year, starting position and moves); keeps the oldest, or the
+   * one with comments when the other has none: a comment is never on a duplicate. Ignores already-deleted games.
+   * First finds candidates using a 52-bit key from header fields (~20 B per game, scaling to 12M+), then compares
+   * moves only for those candidates.
    */
-  /** `onProgress`: (done, total) το πολύ κάθε 250 ms, από 0 ως done = total. */
+  /** `onProgress`: (done, total) at most every 250 ms, from 0 up to done = total. */
   doubleIds(onProgress?: (done: number, total: number) => void): Int32Array {
     const minId = this.minId();
     const cap = this.maxId() - minId + 1;
     const ids = new Int32Array(cap);
     const keys = new Float64Array(cap);
     let n = 0;
-    // σάρωση όλων των γραμμών ως το SPLIT, έλεγχος κινήσεων των υποψηφίων το υπόλοιπο
+    // scanning all rows takes up to SPLIT; comparing candidate moves takes the rest
     const TOTAL = 1000;
     const SPLIT = 850;
     let last = 0;
@@ -827,24 +867,43 @@ export class GameDatabase {
     const cand: number[] = [];
     for (let i = 0; i < n; i++) if (dupKeys.has(keys[i])) cand.push(ids[i]);
     cand.sort((a, b) => a - b);
-    const one = this.prep('SELECT g.white AS w, g.black AS b, g.result AS r, g.plies AS p, g.date AS d, m.data AS data FROM games g JOIN moves m ON m.id = g.id WHERE g.id = ?');
-    const seen = new Set<string>();
+    const one = this.prep('SELECT g.white AS w, g.black AS b, g.result AS r, g.plies AS p, g.date AS d, g.fen AS fen, m.data AS data, m.comments AS comments FROM games g JOIN moves m ON m.id = g.id WHERE g.id = ?');
+    const sha1 = (...parts: Array<Uint8Array | string>) => parts.reduce((h, x) => h.update(x), createHash('sha1')).digest('base64');
+    /** the copy without comments that stays (0: one with comments stays, so every copy without them goes) */
+    const plain = new Map<string, number>();
+    const commented = new Set<string>();
     const dups: number[] = [];
     for (let j = 0; j < cand.length; j++) {
       const id = cand[j];
       if (onProgress && (j & 1023) === 1023) tick(SPLIT + Math.floor(((TOTAL - SPLIT) * j) / cand.length));
-      const g = one.get(id) as { w: number; b: number; r: number; p: number; d: number; data: Uint8Array } | undefined;
+      const g = one.get(id) as { w: number; b: number; r: number; p: number; d: number; fen: string | null; data: Uint8Array; comments: Uint8Array | string | null } | undefined;
       if (!g) continue;
-      const k = `${g.w}|${g.b}|${g.r}|${g.p}|${Math.floor(g.d / 10000)}|${createHash('sha1').update(g.data).digest('base64')}`;
-      if (seen.has(k)) dups.push(id);
-      else seen.add(k);
+      // the moves, without the marks of where a comment is
+      const moves = blobToTokens(g.data).filter((t) => t < TK_PRE);
+      const k = `${g.w}|${g.b}|${g.r}|${g.p}|${Math.floor(g.d / 10000)}|${g.fen ?? ''}|${sha1(new Uint8Array(moves.buffer, moves.byteOffset, moves.byteLength))}`;
+      const kept = plain.get(k);
+      if (!g.comments) {
+        if (kept === undefined) plain.set(k, id);
+        else dups.push(id);
+        continue;
+      }
+      // the clocks and evaluations of a site are the same in every copy of a game: only the rest is compared
+      const text = (unpackJson<string[]>(g.comments) ?? []).map((t) => t.replace(/\[%(clk|emt|eval)\b[^\]]*\]/g, '').trim());
+      const own = `${k}|${text.some(Boolean) ? sha1(g.data, text.join('\n')) : ''}`;
+      if (commented.has(own)) {
+        dups.push(id);
+        continue;
+      }
+      commented.add(own);
+      if (kept) dups.push(kept);
+      plain.set(k, 0);
     }
     onProgress?.(TOTAL, TOTAL);
-    return Int32Array.from(dups);
+    return Int32Array.from(dups).sort();
   }
 
   // -------------------------------------------------------------------------
-  // Ανάγνωση
+  // Read
 
   private static ROW_SQL = `SELECT g.id, pw.name AS white, pb.name AS black, g.welo, g.belo, e.name AS event, s.name AS site,
       g.date, g.round, g.result, g.eco, g.plies, a.name AS annotator, g.flags
@@ -872,7 +931,7 @@ export class GameDatabase {
     try {
       tags = this.unpackTags(g.tags);
     } catch {
-      // χαλασμένες ετικέτες: αγνοούνται
+      // corrupted tags: ignored
     }
     const headers = rowToHeaders(row, tags);
     if (g.fen) {
@@ -888,13 +947,68 @@ export class GameDatabase {
     };
   }
 
-  /** Κινήσεις μόνο (για ευρετήρια / αναζητήσεις). */
+  /** Compact numeric ranking fields for position-games (avoids 5-way name JOINs on thousands of candidates). */
+  rankCandidates(ids: ArrayLike<number>): RankCandidate[] {
+    if (!ids.length) return [];
+    const list = Array.from(ids);
+    const out = new Map<number, RankCandidate>();
+    for (let k = 0; k < list.length; k += 500) {
+      const chunk = list.slice(k, k + 500);
+      const sql = `SELECT id, welo, belo, date, result FROM games WHERE id IN (${chunk.map(() => '?').join(',')}) AND (flags & ${GF_DELETED}) = 0`;
+      for (const r of this.db.prepare(sql).all(...chunk) as unknown as RankCandidate[]) out.set(r.id, r);
+    }
+    return list.map((id) => out.get(id)).filter((r): r is RankCandidate => Boolean(r));
+  }
+
+  /** Batched moves lookup (for position-games continuations). */
+  moveDataBatch(ids: ArrayLike<number>): Map<number, { tokens: Uint16Array; fen: string | null }> {
+    const out = new Map<number, { tokens: Uint16Array; fen: string | null }>();
+    if (!ids.length) return out;
+    const list = Array.from(ids);
+    for (let k = 0; k < list.length; k += 500) {
+      const chunk = list.slice(k, k + 500);
+      const sql = `SELECT m.id AS id, m.data AS data, g.fen AS fen FROM moves m JOIN games g ON g.id = m.id WHERE m.id IN (${chunk.map(() => '?').join(',')})`;
+      for (const r of this.db.prepare(sql).all(...chunk) as Array<{ id: number; data: Uint8Array; fen: string | null }>) {
+        out.set(r.id, { tokens: blobToTokens(r.data), fen: r.fen });
+      }
+    }
+    return out;
+  }
+
+  /** Batched numeric headers + moves for uncached (< TREE_THRESHOLD) opening tree positions. */
+  treeFallbackBatch(ids: ArrayLike<number>): TreeFallbackRow[] {
+    if (!ids.length) return [];
+    const list = Array.from(ids);
+    const out: TreeFallbackRow[] = [];
+    for (let k = 0; k < list.length; k += 500) {
+      const chunk = list.slice(k, k + 500);
+      const sql = `SELECT g.id AS id, g.result AS result, g.welo AS welo, g.belo AS belo, g.date AS date, g.fen AS fen, m.data AS data
+        FROM games g JOIN moves m ON m.id = g.id
+        WHERE g.id IN (${chunk.map(() => '?').join(',')}) AND (g.flags & ${GF_DELETED}) = 0`;
+      for (const r of this.db.prepare(sql).all(...chunk) as Array<{ id: number; result: number; welo: number; belo: number; date: number; fen: string | null; data: Uint8Array }>) {
+        out.push({ id: r.id, result: r.result, welo: r.welo, belo: r.belo, date: r.date, fen: r.fen, tokens: blobToTokens(r.data) });
+      }
+    }
+    return out;
+  }
+
+  private newestFirstCache: boolean | null = null;
+  /** Whether the database's newest games reside at low IDs (e.g., Lumbras) or high IDs. */
+  isNewestFirst(): boolean {
+    if (this.newestFirstCache === null) {
+      const avg = (where: string, ...args: number[]) => (this.db.prepare(`SELECT avg(date) AS d FROM games WHERE ${where} AND date > 0`).get(...args) as { d: number | null }).d ?? 0;
+      this.newestFirstCache = avg('id <= ?', this.minId() + 500) > avg('id >= ?', this.maxId() - 500);
+    }
+    return this.newestFirstCache;
+  }
+
+  /** Moves only (for indexes / searches). */
   moveData(id: number): { tokens: Uint16Array; fen: string | null } | null {
     const m = this.prep('SELECT m.data AS data, g.fen AS fen FROM moves m JOIN games g ON g.id = m.id WHERE m.id = ?').get(id) as { data: Uint8Array; fen: string | null } | undefined;
     return m ? { tokens: blobToTokens(m.data), fen: m.fen } : null;
   }
 
-  /** Επαναλήπτης όλων των παρτίδων (κινήσεις + βασικά πεδία) σε σειρά id. */
+  /** Iterator over all games (moves + core fields) in id order. */
   *iterateMoves(fromId = 0): Generator<{ id: number; tokens: Uint16Array; fen: string | null; result: number; welo: number; belo: number; date: number }> {
     const st = this.db.prepare('SELECT g.id AS id, m.data AS data, g.fen AS fen, g.result AS result, g.welo AS welo, g.belo AS belo, g.date AS date FROM games g JOIN moves m ON m.id = g.id WHERE g.id > ? ORDER BY g.id');
     for (const r of st.iterate(fromId) as Iterable<{ id: number; data: Uint8Array; fen: string | null; result: number; welo: number; belo: number; date: number }>) {
@@ -902,7 +1016,7 @@ export class GameDatabase {
     }
   }
 
-  /** Επαναλήπτης των παρτίδων (όχι των διαγραμμένων) με τα σχόλιά τους, π.χ. για το δέντρο εκπαίδευσης. */
+  /** Iterator over non-deleted games with their comments, e.g., for the training tree. */
   *iterateWithComments(): Generator<{ id: number; tokens: Uint16Array; fen: string | null; comments: string[] | null }> {
     const st = this.db.prepare(`SELECT g.id AS id, m.data AS data, g.fen AS fen, m.comments AS comments FROM games g JOIN moves m ON m.id = g.id WHERE (g.flags & ${GF_DELETED}) = 0 ORDER BY g.id`);
     for (const r of st.iterate() as Iterable<{ id: number; data: Uint8Array; fen: string | null; comments: unknown }>) {
@@ -910,7 +1024,7 @@ export class GameDatabase {
     }
   }
 
-  /** Κινήσεις των παρτίδων ενός εύρους id (σαρώσεις σε workers). */
+  /** Moves for games in an id range (worker scans). */
   *movesInRange(from: number, to: number): Generator<{ id: number; tokens: Uint16Array; fen: string | null }> {
     const st = this.prep('SELECT g.id AS id, m.data AS data, g.fen AS fen FROM games g JOIN moves m ON m.id = g.id WHERE g.id BETWEEN ? AND ?');
     for (const r of st.iterate(from, to) as Iterable<{ id: number; data: Uint8Array; fen: string | null }>) {
@@ -922,7 +1036,7 @@ export class GameDatabase {
     const n = this.count();
     const out = new Int32Array(n);
     let k = 0;
-    // σάρωση στενού ευρετηρίου (πολύ πιο γρήγορη από τον πίνακα με τις ετικέτες)
+    // narrow index scan (much faster than scanning the table with tags)
     let st: StatementSync;
     try {
       st = this.db.prepare('SELECT id FROM games INDEXED BY games_date');
@@ -937,7 +1051,7 @@ export class GameDatabase {
     return res.sort();
   }
 
-  /** Ταξινόμηση πολλών id κατά όνομα (παίκτης / τουρνουά) στη μνήμη, με σάρωση ευρετηρίου. */
+  /** In-memory sort of many ids by name (player / tournament) via an index scan. */
   private sortByName(ids: Int32Array, column: 'white' | 'black' | 'event', desc: boolean): Int32Array {
     const dict = column === 'event' ? 'events' : 'players';
     const maxDict = (this.db.prepare(`SELECT ifnull(max(id), 0) AS m FROM ${dict}`).get() as { m: number }).m;
@@ -951,7 +1065,7 @@ export class GameDatabase {
     const gs = this.db.prepare(`SELECT id, ${column} FROM games INDEXED BY games_${column}`);
     gs.setReturnArrays(true);
     for (const row of gs.iterate() as Iterable<number[]>) keyOf[row[0]] = rank[row[1]];
-    // σταθερή ταξινόμηση μέτρησης κατά κλειδί (τα id πρώτα σε αύξουσα σειρά)
+    // stable counting sort by key (ids sorted ascending first)
     const sorted = ids.slice().sort();
     const counts = new Int32Array(r + 1);
     for (let i = 0; i < sorted.length; i++) counts[keyOf[sorted[i]] + 1]++;
@@ -962,15 +1076,15 @@ export class GameDatabase {
   }
 
   // -------------------------------------------------------------------------
-  // Αναζήτηση κεφαλίδων
+  // Header search
 
   /**
-   * Ονόματα (παίκτες, τουρνουά…) που ταιριάζουν σε κείμενο αναζήτησης:
-   * - με «*»: οπουδήποτε (LIKE)·
-   * - μία λέξη ή με κόμμα: από την αρχή του ονόματος, όπως πάντα («carl» → «Carlsen, Magnus»)·
-   * - πολλές λέξεις χωρίς κόμμα: και με οποιαδήποτε σειρά, κάθε λέξη αρχή κάποιας λέξης του ονόματος
-   *   («Magnus Carlsen» → «Carlsen, Magnus»). Υποψήφια από το ευρετήριο, ένα εύρος ανά λέξη (στο κλειδί
-   *   πρώτο είναι το επώνυμο)· τα αρχικά («M») δεν ανοίγουν εύρος, μόνο φιλτράρουν.
+   * Names (players, tournaments, ...) matching a search query:
+   * - with "*": anywhere (LIKE);
+   * - single word or contains comma: prefix match from start ("carl" → "Carlsen, Magnus");
+   * - multiple words without comma: any order, each word matching the prefix of any name word
+   *   ("Magnus Carlsen" → "Carlsen, Magnus"). Candidates come from the index, one range per word
+   *   (surname is first in the key); single-letter initials ("M") only filter without opening a range.
    */
   private dictMatch(d: DictName, text: string): number[] | null {
     const key = searchKey(text);
@@ -1002,8 +1116,13 @@ export class GameDatabase {
       }
       where.push(`${col} IN (${ids.join(',')})`);
     };
-    const pw = c.white ? this.dictMatch('players', c.white) : null;
-    const pb = c.black ? this.dictMatch('players', c.black) : null;
+    const named = (name: string) => {
+      if (!c.exact) return this.dictMatch('players', name);
+      const id = this.playerIdByName(name);
+      return id === null ? [] : [id];
+    };
+    const pw = c.white ? named(c.white) : null;
+    const pb = c.black ? named(c.black) : null;
     if (pw && pb) {
       if (c.ignoreColors) {
         const a = pw.join(',') || '-1';
@@ -1025,7 +1144,7 @@ export class GameDatabase {
       } else inList('black', pb);
     }
     if (c.player) {
-      const p = this.dictMatch('players', c.player) ?? [];
+      const p = named(c.player) ?? [];
       const a = p.join(',') || '-1';
       where.push(`(white IN (${a}) OR black IN (${a}))`);
     }
@@ -1037,24 +1156,28 @@ export class GameDatabase {
       args.push(c.yearFrom * 10000);
     }
     if (c.yearTo) {
-      where.push('date < ?');
+      // (a game without a date is not "up to" a year, as with days, ECO and Elo)
+      where.push('date > 0 AND date < ?');
       args.push((c.yearTo + 1) * 10000);
     }
-    if (c.eloFrom) {
-      where.push(c.eloBoth ? 'welo >= ? AND belo >= ?' : '(welo >= ? OR belo >= ?)');
-      args.push(c.eloFrom, c.eloFrom);
+    if (c.dateFrom || c.dateTo) {
+      where.push('date BETWEEN ? AND ?');
+      args.push(c.dateFrom ?? 1, c.dateTo ?? 99999999);
     }
-    if (c.eloTo) {
-      where.push(c.eloBoth ? 'welo <= ? AND belo <= ?' : '(welo <= ? OR belo <= ?)');
-      args.push(c.eloTo, c.eloTo);
+    if (c.eloFrom || c.eloTo) {
+      // the same player within both limits: 2500 against 1500 is not a game "from 2000 to 2200". 0 is an unknown Elo
+      const range = [Math.max(1, c.eloFrom ?? 1), c.eloTo || 9999];
+      where.push(`(welo BETWEEN ? AND ? ${c.eloBoth ? 'AND' : 'OR'} belo BETWEEN ? AND ?)`);
+      args.push(...range, ...range);
     }
     if (c.ecoFrom) {
       where.push('eco >= ?');
       args.push(c.ecoFrom.toUpperCase());
     }
     if (c.ecoTo) {
+      // ("to B" and "to B9" take the whole of B, or of B9x)
       where.push('eco <= ? AND eco <> \'\'');
-      args.push(c.ecoTo.toUpperCase());
+      args.push(c.ecoTo.toUpperCase() + '~');
     }
     if (c.results && c.results.length && c.results.length < 4) where.push(`result IN (${c.results.map(Number).join(',')})`);
     if (c.minPlies) {
@@ -1071,7 +1194,7 @@ export class GameDatabase {
     if (c.ids) where.push(`id IN (${c.ids.map(Number).join(',') || '-1'})`);
     const speeds = (c.speeds ?? 0) & SPEED_ALL;
     if (speeds && speeds !== SPEED_ALL) {
-      // τουρνουά του ρυθμού, ή όσα δεν είναι (όποια λίστα είναι μικρότερη: τα κλασικά είναι τα περισσότερα)
+      // tournaments matching the speed, or excluded ones (whichever list is smaller: classical is most common)
       const masks = this.eventSpeeds();
       const yes: number[] = [];
       const no: number[] = [];
@@ -1095,15 +1218,16 @@ export class GameDatabase {
   }
 
   // -------------------------------------------------------------------------
-  // Ταξινόμηση
+  // Sorting
 
-  /** Ταξινομεί λίστα id κατά στήλη. */
+  /** Sorts an id list by column. */
   sortIds(ids: Int32Array, column: string, desc: boolean): Int32Array {
     const sorts: Record<string, [string, string]> = {
       white: ['pw.key', 'JOIN players pw ON pw.id = g.white'],
       black: ['pb.key', 'JOIN players pb ON pb.id = g.black'],
       welo: ['g.welo', ''],
       belo: ['g.belo', ''],
+      elo: ['g.welo + g.belo', ''],
       event: ['e.key', 'JOIN events e ON e.id = g.event'],
       site: ['s.key', 'JOIN sites s ON s.id = g.site'],
       date: ['g.date', ''],
@@ -1122,14 +1246,14 @@ export class GameDatabase {
       try {
         return this.sortByName(ids, column, desc);
       } catch {
-        // χωρίς ευρετήριο: συνέχεια με SQL
+        // no index: fall back to SQL
       }
     }
     const dir = desc ? 'DESC' : 'ASC';
     let from = 'games g';
-    // σύνδεση ανάγνωσης: το πλήθος της μπορεί να είναι παλιό (βάση που μεγαλώνει), άρα πάντα με τον πίνακα
+    // read connection: its cached count may be stale (growing database), so always join via table
     if (this.reader || ids.length !== this.count()) {
-      // ο προσωρινός πίνακας δεν αγγίζει το αρχείο της βάσης, αλλά το query_only τον απαγορεύει
+      // temp table does not touch the database file, but query_only forbids creating it
       if (this.reader) this.db.exec('PRAGMA query_only=0');
       try {
         this.db.exec('DROP TABLE IF EXISTS temp.sel; CREATE TEMP TABLE sel(id INTEGER PRIMARY KEY);');
@@ -1151,29 +1275,28 @@ export class GameDatabase {
   }
 
   // -------------------------------------------------------------------------
-  // Κατάλογοι (παίκτες, τουρνουά)
+  // Catalogs (players, tournaments)
 
   players(prefix: string, limit = 200): Array<{ id: number; name: string; games: number; maxElo: number; first: number; last: number }> {
     const key = searchKey(prefix);
-    const cols = `p.id, p.name,
-          (SELECT count(*) FROM games WHERE white = p.id) + (SELECT count(*) FROM games WHERE black = p.id) AS games`;
-    // πολλές λέξεις χωρίς κόμμα («Magnus Carlsen»): με οποιαδήποτε σειρά, όπως στην αναζήτηση
+    // multiple words without comma ("Magnus Carlsen"): any order, matching header search
     const anyOrder = !key.includes(',') && !key.includes('*') && nameWords(key).length > 1;
     const ids = anyOrder ? (this.dictMatch('players', prefix) ?? []).slice(0, 5000) : [];
     const rows = (
       anyOrder
         ? ids.length
-          ? this.db.prepare(`SELECT ${cols} FROM players p WHERE p.id > 0 AND p.id IN (${ids.join(',')}) ORDER BY p.key LIMIT ?`).all(limit)
+          ? this.db.prepare(`SELECT p.id, p.name FROM players p WHERE p.id > 0 AND p.id IN (${ids.join(',')}) ORDER BY p.key LIMIT ?`).all(limit)
           : []
-        : this.db.prepare(`SELECT ${cols} FROM players p WHERE p.id > 0 AND p.key >= ? AND p.key < ? ORDER BY p.key LIMIT ?`).all(key, key + '￿', limit)
-    ) as Array<{ id: number; name: string; games: number }>;
+        : this.db.prepare(`SELECT p.id, p.name FROM players p WHERE p.id > 0 AND p.key >= ? AND p.key < ? ORDER BY p.key LIMIT ?`).all(key, key + '￿', limit)
+    ) as Array<{ id: number; name: string }>;
     return rows.map((r) => {
       const s = this.db
         .prepare(
-          `SELECT max(CASE WHEN white = ? THEN welo ELSE belo END) AS maxElo, min(nullif(date,0)) AS first, max(date) AS last FROM games WHERE white = ? OR black = ?`,
+          `SELECT count(*) AS games, max(CASE WHEN white = ? THEN welo ELSE belo END) AS maxElo, min(nullif(date,0)) AS first, max(date) AS last
+           FROM games WHERE (white = ? OR black = ?) AND (flags & ${GF_DELETED}) = 0`,
         )
-        .get(r.id, r.id, r.id) as { maxElo: number | null; first: number | null; last: number | null };
-      return { ...r, maxElo: s.maxElo ?? 0, first: s.first ?? 0, last: s.last ?? 0 };
+        .get(r.id, r.id, r.id) as { games: number; maxElo: number | null; first: number | null; last: number | null };
+      return { ...r, games: s.games, maxElo: s.maxElo ?? 0, first: s.first ?? 0, last: s.last ?? 0 };
     });
   }
 
@@ -1188,16 +1311,16 @@ export class GameDatabase {
   }
 
   // -------------------------------------------------------------------------
-  // Βελτίωση βάσης (ImproveDB)
+  // Database maintenance (ImproveDB)
 
-  /** Όλοι οι παίκτες: id → όνομα. */
+  /** All players: id → name. */
   playerNames(): Map<number, string> {
     const out = new Map<number, string>();
     for (const r of this.db.prepare('SELECT id, name FROM players WHERE id > 0').iterate() as Iterable<{ id: number; name: string }>) out.set(r.id, r.name);
     return out;
   }
 
-  /** Παρτίδες ανά παίκτη (όνομα → πλήθος, χωρίς τις διαγραμμένες). */
+  /** Games per player (name → count, excluding deleted). */
   playerGameCounts(): Map<string, number> {
     const byId = new Map<number, number>();
     for (const col of ['white', 'black']) {
@@ -1213,7 +1336,7 @@ export class GameDatabase {
     return out;
   }
 
-  /** Παίκτες με κλειδί αναζήτησης που αρχίζει από `prefix`. */
+  /** Players whose search key starts with `prefix`. */
   playersByKeyPrefix(prefix: string): Array<{ id: number; name: string }> {
     return this.prep('SELECT id, name FROM players WHERE key >= ? AND key < ?').all(prefix, prefix + '￿') as Array<{ id: number; name: string }>;
   }
@@ -1222,12 +1345,12 @@ export class GameDatabase {
     return (this.prep('SELECT (SELECT count(*) FROM games WHERE white = ?1) + (SELECT count(*) FROM games WHERE black = ?1) AS n').get(id) as { n: number }).n;
   }
 
-  /** Ιστορικό Elo ενός παίκτη από τις παρτίδες με γνωστή ημερομηνία. */
+  /** Elo history of a player from games with a known date. */
   eloHistory(id: number): Array<{ date: number; elo: number }> {
     return this.prep('SELECT date, welo AS elo FROM games WHERE white = ?1 AND welo > 0 AND date > 0 UNION ALL SELECT date, belo AS elo FROM games WHERE black = ?1 AND belo > 0 AND date > 0').all(id) as Array<{ date: number; elo: number }>;
   }
 
-  /** FIDE ID ενός παίκτη από τις ετικέτες των πιο πρόσφατων παρτίδων του ('' αν δεν βρεθεί). */
+  /** FIDE ID of a player from the tags of their most recent games ('' if not found). */
   fideIdOf(id: number): string {
     for (const [col, tag] of [['white', 'WhiteFideId'], ['black', 'BlackFideId']] as const) {
       for (const r of this.prep(`SELECT ${this.tagCol} AS tags FROM games WHERE ${col} = ? AND ${this.tagCol} IS NOT NULL ORDER BY date DESC LIMIT 8`).all(id) as Array<{ tags: unknown }>) {
@@ -1238,12 +1361,12 @@ export class GameDatabase {
     return '';
   }
 
-  /** Παρτίδες με γνωστή ημερομηνία όπου λείπει το Elo κάποιας πλευράς. */
+  /** Games with a known date where either side is missing an Elo rating. */
   missingElo(): Array<{ id: number; white: number; black: number; welo: number; belo: number; date: number }> {
     return this.db.prepare(`SELECT id, white, black, welo, belo, date FROM games WHERE (welo = 0 OR belo = 0) AND date > 0 AND (flags & ${GF_DELETED}) = 0`).all() as Array<{ id: number; white: number; black: number; welo: number; belo: number; date: number }>;
   }
 
-  /** Παίκτες και FIDE ID (από τις ετικέτες) κάθε παρτίδας. */
+  /** Players and FIDE IDs (from tags) of each game. */
   *fideTags(): Generator<{ id: number; white: number; black: number; wf: string; bf: string }> {
     for (const r of this.db.prepare(`SELECT id, white, black, ${this.tagCol} AS tags FROM games WHERE (flags & ${GF_DELETED}) = 0`).iterate() as Iterable<{ id: number; white: number; black: number; tags: unknown }>) {
       const t = this.unpackTags(r.tags);
@@ -1464,14 +1587,12 @@ export class GameDatabase {
     return { games, merged, from, to: toTrim };
   }
 
-
-  /** Μετονομασία παίκτη σε όλες τις παρτίδες (συγχώνευση αν το νέο όνομα υπάρχει ήδη). */
+  /** Renames a player across all games (merges if the new name already exists). */
   renamePlayer(from: string, to: string): number {
-    if (!to.trim() || ['?', '-'].includes(to.trim())) return 0;
     return this.renameName('players', from, to).games;
   }
 
-  /** Συμπλήρωση Elo (μία συναλλαγή). */
+  /** Fills in missing Elo ratings (single transaction). */
   setElos(list: ReadonlyArray<{ id: number; side: 'w' | 'b'; elo: number }>): void {
     const w = this.prep('UPDATE games SET welo = ? WHERE id = ?');
     const b = this.prep('UPDATE games SET belo = ? WHERE id = ?');
@@ -1481,7 +1602,7 @@ export class GameDatabase {
     this.invalidateCounts();
   }
 
-  /** Πρόσθετες ετικέτες σε παρτίδες, π.χ. FIDE ID (μία συναλλαγή). */
+  /** Adds extra tags to games, e.g., FIDE ID (single transaction). */
   addTags(list: ReadonlyArray<{ id: number; tags: Record<string, string> }>): void {
     const get = this.prep(`SELECT ${this.tagCol} AS tags FROM games WHERE id = ?`);
     const put = this.prep(`UPDATE games SET ${this.tagCol} = ? WHERE id = ?`);
@@ -1506,19 +1627,29 @@ export class GameDatabase {
 
   tournaments(prefix: string, limit = 300): Array<{ event: string; site: string; year: number; games: number; eventId: number; siteId: number }> {
     const key = searchKey(prefix);
-    // πρώτα τα τουρνουά (λεξικό), μετά μόνο οι δικές τους παρτίδες — γρήγορο και σε τεράστιες βάσεις
+    // filter tournaments first (dictionary), then only their games; fast even on huge databases
     const eventIds = key
       ? (this.db.prepare('SELECT id FROM events WHERE key >= ? AND key < ? ORDER BY key LIMIT ?').all(key, key + '￿', limit) as Array<{ id: number }>).map((r) => r.id)
       : (this.db.prepare('SELECT DISTINCT event AS id FROM (SELECT event FROM games ORDER BY id DESC LIMIT 50000) LIMIT ?').all(limit) as Array<{ id: number }>).map((r) => r.id);
     if (!eventIds.length) return [];
-    return this.db
+    type Year = { event: string; site: string; year: number; games: number; eventId: number; siteId: number; first: number; last: number };
+    const years = this.db
       .prepare(
-        `SELECT e.name AS event, s.name AS site, g.date / 10000 AS year, count(*) AS games, g.event AS eventId, g.site AS siteId
+        `SELECT e.name AS event, s.name AS site, g.date / 10000 AS year, count(*) AS games, g.event AS eventId, g.site AS siteId, min(g.date) AS first, max(g.date) AS last
          FROM games g JOIN events e ON e.id = g.event JOIN sites s ON s.id = g.site
-         WHERE g.event IN (${eventIds.join(',')})
+         WHERE g.event IN (${eventIds.join(',')}) AND (g.flags & ${GF_DELETED}) = 0
          GROUP BY g.event, g.site, g.date / 10000 ORDER BY year DESC, e.key LIMIT ?`,
       )
-      .all(limit) as Array<{ event: string; site: string; year: number; games: number; eventId: number; siteId: number }>;
+      .all(limit) as Year[];
+    const at = new Map(years.map((y) => [`${y.eventId}|${y.siteId}|${y.year}`, y]));
+    return years
+      .filter((y) => {
+        const start = at.get(`${y.eventId}|${y.siteId}|${y.year - 1}`);
+        if (!start || !overNewYear(start, y)) return true;
+        start.games += y.games;
+        return false;
+      })
+      .map(({ first: _first, last: _last, ...t }) => t);
   }
 
   /** Ακριβές τουρνουά όταν η περιορισμένη λίστα δεν περιλαμβάνει την επιλεγμένη γραμμή. */
@@ -1532,16 +1663,23 @@ export class GameDatabase {
   }
 
   tournamentGames(eventId: number, siteId: number, year: number): Int32Array {
+    const years = this.db
+      .prepare(
+        `SELECT date / 10000 AS year, min(date) AS first, max(date) AS last FROM games
+         WHERE event = ? AND site = ? AND date / 10000 IN (?, ?) AND (flags & ${GF_DELETED}) = 0 GROUP BY 1 ORDER BY 1`,
+      )
+      .all(eventId, siteId, year, year + 1) as Array<{ year: number; first: number; last: number }>;
+    const last = years.length === 2 && overNewYear(years[0], years[1]) ? year + 1 : year;
     const out: number[] = [];
     for (const r of this.db
-      .prepare('SELECT id FROM games WHERE event = ? AND site = ? AND date / 10000 = ? ORDER BY id')
-      .iterate(eventId, siteId, year) as Iterable<{ id: number }>) out.push(r.id);
+      .prepare(`SELECT id FROM games WHERE event = ? AND site = ? AND date / 10000 BETWEEN ? AND ? AND (flags & ${GF_DELETED}) = 0 ORDER BY id`)
+      .iterate(eventId, siteId, year, last) as Iterable<{ id: number }>) out.push(r.id);
     return Int32Array.from(out);
   }
 
-  /** Βασικά στατιστικά της βάσης. */
+  /** Basic database statistics. */
   private cachedStats: DbStats | null = null;
-  /** τα στατιστικά του meta είναι από παλιότερο τύπο (ξαναϋπολογισμός με `refreshStats`, σε worker) */
+  /** meta statistics are from an older format (recompute with `refreshStats` in a worker) */
   statsOutdated = false;
 
   stats(): DbStats {
@@ -1558,14 +1696,14 @@ export class GameDatabase {
     return (this.cachedStats = s);
   }
 
-  /** Τα στατιστικά ξαναδιαβάζονται από το meta (π.χ. μετά από `refreshStats` άλλης σύνδεσης). */
+  /** Re-reads statistics from meta (e.g., after `refreshStats` on another connection). */
   forgetStats(): void {
     this.cachedStats = null;
   }
 
   /**
-   * Ξαναϋπολογίζει τα στατιστικά και τα γράφει στο meta σε μία συναλλαγή: αν η βάση άλλαξε από
-   * άλλη σύνδεση στο μεταξύ, δεν γράφεται τίποτα (false). `beforeWrite`: μόνο για τα τεστ.
+   * Recomputes stats and writes them to meta in a single transaction: if the database was
+   * modified by another connection in the meantime, nothing is written (false). `beforeWrite`: for tests only.
    */
   refreshStats(beforeWrite?: () => void): boolean {
     this.db.exec('BEGIN');
@@ -1581,7 +1719,7 @@ export class GameDatabase {
       try {
         this.db.exec('ROLLBACK');
       } catch {
-        // η συναλλαγή έκλεισε ήδη
+        // transaction already closed
       }
       return false;
     }
@@ -1608,11 +1746,11 @@ export class GameDatabase {
   }
 
   /**
-   * Μετατροπή βάσης μορφής 1 στην τρέχουσα (μόνο με κουμπί, ποτέ αυτόματα). Γράφεται νέο αρχείο
-   * δίπλα (`<αρχείο>.convert`) με τις ίδιες παρτίδες και τα ίδια id (άρα ισχύουν τα .pos/.tree/.speed),
-   * μετά το παλιό γίνεται αντίγραφο ασφαλείας `<αρχείο>.bak` και το νέο παίρνει τη θέση του. Ως εκείνη
-   * τη στιγμή το αρχικό αρχείο μένει ανέγγιχτο· σε σφάλμα ή ακύρωση σβήνει μόνο το μισό νέο.
-   * Οι υπόλοιπες συνδέσεις στη βάση πρέπει να έχουν κλείσει.
+   * Converts a format-1 database to the current format (manual trigger only, never automatic).
+   * Writes a new file alongside (`<file>.convert`) with the same games and IDs (preserving .pos/.tree/.speed),
+   * then backs up the old file as `<file>.bak` and swaps the new one into place. Until then the original
+   * file remains untouched; on error or cancellation only the partial new file is deleted.
+   * All other connections to the database must be closed.
    */
   static async convertToCurrentFormat(
     file: string,
@@ -1653,7 +1791,7 @@ export class GameDatabase {
           try {
             tags = unpackJson<Record<string, string>>(r.tags);
           } catch {
-            // χαλασμένες ετικέτες: και η ανάγνωση της μορφής 1 τις αγνοεί
+            // malformed tags: format-1 reader ignores them too
           }
           ins.run(r.id, r.white, r.black, r.welo, r.belo, r.event, r.site, r.date, r.round, r.result, r.eco, r.plies, r.annotator, r.flags, r.fen, d.packTags(tags));
           done++;
@@ -1707,6 +1845,9 @@ export class GameDatabase {
     return { backup, before, after: fs.statSync(file).size };
   }
 }
+
+/** One tournament over New Year: the games of the first year are all in December and those of the next all in January. */
+const overNewYear = (a: { first: number; last: number }, b: { first: number; last: number }): boolean => a.first % 10000 >= 1201 && b.first % 10000 >= 101 && b.last % 10000 <= 131;
 
 export interface DbStats {
   games: number;

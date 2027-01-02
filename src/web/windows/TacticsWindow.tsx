@@ -1,19 +1,20 @@
-/** Καρτέλα «Τακτική»: οι τρόποι (Βαθμολογημένα, Επανάληψη, Storm, Streak, Rush, Woodpecker, Της ημέρας), «Θέματα και δυσκολία», Πηγές και Στατιστικά στη σειρά πλοήγησης της «Βελτίωσης»· επίπεδο, «Διακοπή», σερί ημερών και σημερινά στο πλαϊνό της λύσης. Χωρίς puzzles στη βάση δείχνει την εισαγωγή της κύριας συλλογής. */
+/** "Tactics" tab: modes (Rated, Review, Storm, Streak, Rush, Woodpecker, Daily), "Themes & difficulty", Sources, and Stats in the "Improve" nav bar; rating, "Stop", day streak, and today's count in the solving sidebar. Without puzzles in the database, shows the main collection intro. */
 import '../tactics/tactics.css';
 import '../tactics/improve.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarDays, ChartLine, CircleCheck, CircleX, Flame, Gauge, Library, Puzzle, RotateCcw, SlidersHorizontal, Square, Timer, Zap, RefreshCw, Repeat, ArrowLeft, Download, ListOrdered, Grid3x3 } from 'lucide-react';
-import { LT, L, fmtNum } from '../i18n.ts';
+import { CalendarDays, ChartLine, CircleCheck, CircleX, Flame, Gauge, Grid3x3, Library, Puzzle, RotateCcw, SlidersHorizontal, Square, Timer, Zap, RefreshCw, Repeat, ArrowLeft, Download, ListOrdered } from 'lucide-react';
+import { L, fmtNum } from '../i18n.ts';
 import { useApp, type Tab } from '../store.ts';
-import { useCommandScope, type Command } from '../commands.ts';
+import { useAssistantStore } from '../assistant/store.ts';
+import { shortcutKey, useCommandScope, type Command } from '../commands.ts';
 import { EmptyState } from '../components/ui/EmptyState.tsx';
 import { Spinner } from '../components/ui/Progress.tsx';
 import { tacticsApi, type AttemptResult, type PickFilters } from '../tactics/api.ts';
 import { setTacticsPrefs, useTactics } from '../tactics/store.ts';
 import { DIFFICULTY_LEVELS, activeFilters, effectiveFilters, prefsKey, readTacticsPrefs, type TacticsMode, type TacticsPrefs } from '../tactics/prefs.ts';
 import { sectionModes, type Section } from '../tactics/sections.ts';
-import { SolverView, type Feed, type FeedItem } from '../tactics/Solver.tsx';
+import { SolverView, idsFeed, type Feed, type FeedItem } from '../tactics/Solver.tsx';
 import { RunView, type RunMode, type RushVariant } from '../tactics/Runs.tsx';
 
 const RUN_MODES: RunMode[] = ['storm', 'streak', 'rush'];
@@ -42,8 +43,8 @@ const MODE_INFO: Array<{ mode: TacticsMode; label: () => string; title: () => st
 ];
 
 /**
- * `slot`: η σειρά πλοήγησης της «Βελτίωσης», όπου μπαίνουν οι τρόποι και τα εργαλεία (null: η σελίδα δεν φαίνεται).
- * Χωρίς `slot` (Φινάλε → ασκήσεις) η σειρά είναι μέσα στη σελίδα.
+ * `slot`: the "Improve" nav bar where modes and tools go (null: the page is hidden).
+ * Without `slot` (Endgames -> exercises), the bar is rendered inside the page.
  */
 export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab: TacticsTab; active: boolean; section?: Section; slot?: HTMLElement | null }) {
   const key = prefsKey(section);
@@ -52,7 +53,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
   const setPrefs = (p: Partial<TacticsPrefs>) => setTacticsPrefs(p, section);
   const { puzzles, sources, streak, today, ratings, due } = useTactics();
   const [view, setView] = useState<'train' | 'stats' | 'sources' | 'collection' | 'coords'>('train');
-  // μια συλλογή μόνη της: η λίστα των θέσεων (index null) ή λύση με τη σειρά από τη θέση index
+  // standalone collection: list of positions (index null) or sequential solving starting from position index
   const [col, setCol] = useState<{ key: string; file: string; index: number | null; seq: number } | null>(null);
   const [colPos, setColPos] = useState<{ index: number; total: number }>({ index: 0, total: 0 });
   const [retry, setRetry] = useState<Retry | null>(null);
@@ -61,20 +62,20 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
   const [reviewDeck, setReviewDeck] = useState<number | null>(null);
   const [reviewVersion, setReviewVersion] = useState(0);
   const [daily, setDaily] = useState<{ day: string; origin: string | null; solved: boolean } | null>(null);
-  // οι γρίφοι ξεκινούν μόνο με «Έναρξη»: ο τρόπος που ξεκίνησε (αλλαγή τρόπου = πάλι η οθόνη έναρξης)
+  // puzzles only start on "Start": the active started mode (switching mode resets to the start screen)
   const [started, setStarted] = useState<TacticsMode | null>(null);
   const commandsRef = useRef<() => Command[]>(() => []);
-  // γύροι (3 λεπτά / Streak / 3 λάθη) που παίζονται τώρα
+  // timed/streak rounds (3 min / Streak / 3 strikes) currently in progress
   const [liveRuns, setLiveRuns] = useState<RunMode[]>([]);
   const onLive = useCallback((m: RunMode, on: boolean) => setLiveRuns((l) => (on ? (l.includes(m) ? l : [...l, m]) : l.filter((x) => x !== m))), []);
   const filtersRef = useRef<PickFilters>(prefs.filters);
-  // οι συλλογές αυτής της σελίδας που έχουν μπει στη βάση
+  // collections for this page that have been imported into the database
   const secSources = sources.filter((s) => s.section === section && s.key !== 'lichess' && s.kind !== 'mine');
   const secCount = secSources.reduce((a, s) => a + s.count, 0);
-  // η κύρια συλλογή τροφοδοτεί τα Τακτικά και, με το θέμα «φινάλε», τα Φινάλε
+  // the main collection feeds Tactics and, with the "endgame" theme, Endgames
   const usesMain = section !== 'strategy' && (puzzles ?? 0) > 0;
   const chosen = secSources.some((s) => s.key === prefs.filters.source) ? prefs.filters.source : '';
-  // χωρίς επιλογή και χωρίς κύρια συλλογή: η πρώτη συλλογή «λύσης» της σελίδας (αλλιώς η πρώτη οποιαδήποτε)
+  // with no selection and no main collection: the page's first "solving" collection (otherwise the first available)
   const fallbackSource = !chosen && !usesMain ? ((secSources.find((s) => s.mode === 'solve') ?? secSources[0])?.key ?? '') : '';
   const picked: PickFilters = { ...prefs.filters, source: chosen || fallbackSource };
   filtersRef.current = effectiveFilters(prefs.filters, { section, usesMain, chosen, fallback: fallbackSource });
@@ -88,16 +89,46 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
 
   const mode: TacticsMode = sectionModes(section).includes(prefs.mode) ? prefs.mode : 'rated';
   const modes = MODE_INFO.filter((m) => sectionModes(section).includes(m.mode));
-  // στα Φινάλε και στα Στρατηγικά τα «βαθμολογημένα» είναι εξάσκηση από τις συλλογές της σελίδας
+  // in Endgames and Strategy, "rated" runs practice from the page's collections
   const modeLabel = (m: (typeof MODE_INFO)[number]) => (section !== 'tactics' && m.mode === 'rated' ? L('Εξάσκηση', 'Practice') : m.label());
   const modeTitle = (m: (typeof MODE_INFO)[number]) => (section !== 'tactics' && m.mode === 'rated' ? L('Θέσεις από τις συλλογές αυτής της σελίδας', 'Positions from this page’s collections') : m.title());
-  // άνοιγμα σε τράπουλα (π.χ. «Λύσε τα σημερινά» της Τράπεζας λαθών): επανάληψη αυτής της τράπουλας
+  const [blindMode, setBlindMode] = useState(false);
+  const pendingTraining = useAssistantStore((s) => s.pendingTraining);
+  const setPendingTraining = useAssistantStore((s) => s.setPendingTraining);
+
+  useEffect(() => {
+    if (!pendingTraining || section !== 'tactics') return;
+    if (pendingTraining.page !== 'tactics' && pendingTraining.page !== 'coordinates') return;
+    const req = pendingTraining;
+    setPendingTraining(null);
+    if (req.page === 'coordinates') {
+      setView('coords');
+      setSetupOpen(false);
+      return;
+    }
+    setView('train');
+    setRetry(null);
+    setSetupOpen(false);
+    setBlindMode(Boolean(req.blind));
+    const nextFilters = { ...readTacticsPrefs(useApp.getState().settings?.ui, section).filters };
+    if (req.theme) nextFilters.themes = [req.theme];
+    if (req.difficulty) nextFilters.difficulty = req.difficulty;
+    const patch: Partial<TacticsPrefs> = {};
+    if (req.mode) patch.mode = req.mode;
+    if (req.theme || req.difficulty) patch.filters = nextFilters;
+    if (Object.keys(patch).length) setPrefs(patch);
+    if (req.mode) setStarted(req.mode);
+    setNonce((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTraining, section]);
+
+  // opening into a deck (e.g., "Solve today's" from Mistake Bank): review that deck
   useEffect(() => {
     if (tab.deck === undefined || section !== 'tactics') return;
     setReviewDeck(tab.deck);
     setView('train');
     setRetry(null);
-    // «Λύσε τα σημερινά»: ο χρήστης ζήτησε ήδη να ξεκινήσει
+    // "Solve today's": user already requested to start
     setStarted('review');
     if (readTacticsPrefs(useApp.getState().settings?.ui, section).mode !== 'review') setPrefs({ mode: 'review' });
   }, [tab.deck, tab.deckSeq]);
@@ -105,15 +136,16 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
     setView('train');
     setRetry(null);
     setSetupOpen(false);
+    setBlindMode(false);
     if (m !== mode) {
       setPrefs({ mode: m });
       setStarted(null);
     }
   };
-  // τρόποι με γρίφους που θα άνοιγαν αμέσως: πρώτα η οθόνη έναρξης
+  // puzzle modes that would start immediately: show the start screen first
   const gated = mode === 'rated' || mode === 'review' || mode === 'daily';
   const rating = ratings?.standard.rating ?? 1500;
-  /** Αλλαγή επιπέδου: φαίνεται αμέσως και (αν τρέχει ήδη) ο επόμενος γρίφος έρχεται στο νέο επίπεδο. */
+  /** Difficulty change: updates immediately and (if already running) the next puzzle uses the new difficulty. */
   const setLevel = (key: string) => {
     if (key === prefs.filters.difficulty) return;
     setPrefs({ filters: { ...prefs.filters, difficulty: key } });
@@ -164,17 +196,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
     [nonce],
   );
   const retryFeed = useMemo<Feed | null>(() => {
-    if (retry?.kind === 'ids') {
-      const queue = [...retry.ids];
-      return {
-        key: `retry-${retry.seq}`,
-        next: async () => {
-          const id = queue.shift();
-          if (!id) return null;
-          return { puzzle: (await tacticsApi.puzzle(id)).puzzle };
-        },
-      };
-    }
+    if (retry?.kind === 'ids') return idsFeed(`retry-${retry.seq}`, retry.ids);
     if (retry?.kind === 'theme') {
       const done: string[] = [];
       const theme = retry.theme;
@@ -193,7 +215,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
     if (!col || col.index === null) return null;
     const { key, file } = col;
     let i = col.index;
-    // δύο αιτήματα μαζί (π.χ. διπλό effect του StrictMode) παίρνουν την ίδια θέση, όχι δύο διαδοχικές
+    // concurrent requests (e.g., StrictMode double effect) get the same position, not two consecutive ones
     let pending: Promise<FeedItem | null> | null = null;
     return {
       key: `col-${key}-${file}-${col.seq}`,
@@ -213,7 +235,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
   }, [col]);
   const feeds = { rated, review, daily: dailyFeed, retry: retryFeed };
 
-  /** Άνοιγμα μιας συλλογής: η λίστα των θέσεών της. */
+  /** Opening a collection: shows its list of positions. */
   const openCollection = (key: string) => {
     setRetry(null);
     setSetupOpen(false);
@@ -226,33 +248,43 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
     setRetry({ ...r, seq: Date.now() } as Retry);
   };
 
-  // χωρίς την κύρια συλλογή δουλεύουν οι συλλογές και η επανάληψη μιας τράπουλας (π.χ. «Τα λάθη μου»)
+  // without the main collection, custom collections and deck reviews (e.g., "My mistakes") still work
   const ready = puzzles !== null && (section === 'tactics' ? puzzles > 0 || secCount > 0 || tab.deck !== undefined : section === 'endgame' ? puzzles > 0 || secCount > 0 : secCount > 0);
   const nFilters = activeFilters(prefs.filters);
 
   useCommandScope(`${tab.id}-${section}`, active, () => {
     const g = L('Τακτική', 'Tactics');
-    const out: Command[] = ready
-      ? [
-          ...modes.map((m) => ({ id: `tx.mode.${m.mode}`, title: LT("Βελτίωση: {mode}", "Improve: {mode}", { mode: modeLabel(m) }), extra: [m.mode, modeTitle(m)], group: g, icon: m.icon ?? Puzzle, checked: view === 'train' && !retry && mode === m.mode, run: () => pickMode(m.mode) })),
-          { id: 'tx.stats', title: L('Στατιστικά τακτικής', 'Tactics statistics'), extra: ['Statistics', 'dashboard', 'στατιστικα'], group: g, icon: ChartLine, checked: view === 'stats', run: () => setView((v) => (v === 'stats' ? 'train' : 'stats')) },
-          { id: 'tx.setup', title: L('Θέματα και δυσκολία…', 'Themes and difficulty…'), extra: ['Themes', 'difficulty', 'opening', 'source', 'θεματα', 'πηγη'], group: g, icon: SlidersHorizontal, disabled: mode !== 'rated', run: () => setSetupOpen(true) },
-        ]
-      : [];
+    // own puzzles from a PGN go in cycles without any collection
+    const out: Command[] = modes
+      .filter((m) => ready || m.mode === 'woodpecker')
+      .map((m) => ({ id: `tx.mode.${m.mode}`, title: L(`Βελτίωση: ${modeLabel(m)}`, `Improve: ${modeLabel(m)}`), extra: [m.mode, modeTitle(m)], group: g, icon: m.icon ?? Puzzle, checked: view === 'train' && !retry && mode === m.mode, run: () => pickMode(m.mode) }));
+    if (ready) {
+      out.push(
+        { id: 'tx.stats', title: L('Στατιστικά τακτικής', 'Tactics statistics'), extra: ['Statistics', 'dashboard', 'στατιστικα'], group: g, icon: ChartLine, checked: view === 'stats', run: () => setView((v) => (v === 'stats' ? 'train' : 'stats')) },
+        { id: 'tx.setup', title: L('Θέματα και δυσκολία…', 'Themes and difficulty…'), extra: ['Themes', 'difficulty', 'opening', 'source', 'θεματα', 'πηγη'], group: g, icon: SlidersHorizontal, disabled: mode !== 'rated', run: () => setSetupOpen(true) },
+      );
+    }
     if (section === 'tactics') {
       out.push({
-        id: 'tx.coords', title: L('Συντεταγμένες', 'Coordinates'), extra: ['Coordinates', 'squares', 'συντεταγμενες'],
-        group: g, icon: Grid3x3, checked: view === 'coords',
-        run: () => { setView('coords'); setSetupOpen(false); },
+        id: 'tx.coords',
+        title: L('Συντεταγμένες', 'Coordinates'),
+        extra: ['Coordinates', 'squares', 'συντεταγμενες'],
+        group: g,
+        icon: Grid3x3,
+        checked: view === 'coords',
+        run: () => {
+          setView('coords');
+          setSetupOpen(false);
+        },
       });
     }
     out.push({ id: 'tx.sources', title: L('Πηγές puzzles: κύρια συλλογή και συλλογές…', 'Puzzle sources: main collection and collections…'), extra: ['Collections', 'Lucas Chess', 'STS', 'συλλογες', 'εισαγωγη'], group: g, icon: Library, checked: view === 'sources', run: () => setView((v) => (v === 'sources' ? 'train' : 'sources')) });
     return view === 'train' ? [...commandsRef.current(), ...out] : out;
   });
 
-  // S: στατιστικά (στην εκπαίδευση το H, N, F, A είναι του λύτη)
+  // S: stats (in training, H, N, F, A belong to the solver)
   useScreenKeys(active && ready && section === 'tactics' && view !== 'coords', (e) => {
-    if (e.key === 's' || e.key === 'S') {
+    if (shortcutKey(e) === 's') {
       setView((v) => (v === 'stats' ? 'train' : 'stats'));
       return true;
     }
@@ -270,40 +302,96 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
     void useTactics.getState().checkPuzzles();
     void useTactics.getState().refresh();
   };
-  const coordsBtn = section === 'tactics' ? (
-    <>
-      <span className="imp-vr" aria-hidden />
-      <button type="button" data-guide="nav-coords" aria-pressed={view === 'coords'}
-        title={L('Μάθε τα τετράγωνα της σκακιέρας', 'Learn the board squares')}
-        onClick={(e) => { setView('coords'); setSetupOpen(false); if (e.detail > 0) e.currentTarget.blur(); }}>
-        <Grid3x3 aria-hidden />{L('Συντεταγμένες', 'Coordinates')}
-      </button>
-    </>
-  ) : null;
-  if (!ready) {
-    const emptyBar = section === 'tactics' ? (
-      <div className="tx txk imp-bar">
+  const coordsBtn =
+    section === 'tactics' ? (
+      <>
         <span className="imp-vr" aria-hidden />
-        <div className="imp-modes" role="group" aria-label={L('Τρόπος', 'Mode')}>
-          <button type="button" aria-pressed={view !== 'coords'} onClick={(e) => { setView('train'); setSetupOpen(false); if (e.detail > 0) e.currentTarget.blur(); }}>
-            <Download aria-hidden />{L('Λήψη puzzles', 'Get puzzles')}
-          </button>
-          {coordsBtn}
-        </div>
-      </div>
+        <button
+          type="button"
+          data-guide="nav-coords"
+          aria-pressed={view === 'coords'}
+          title={L('Μάθε τα τετράγωνα της σκακιέρας', 'Learn the board squares')}
+          onClick={(e) => {
+            setView('coords');
+            setSetupOpen(false);
+            if (e.detail > 0) e.currentTarget.blur();
+          }}
+        >
+          <Grid3x3 aria-hidden />
+          {L('Συντεταγμένες', 'Coordinates')}
+        </button>
+      </>
     ) : null;
+  const inTrain = view === 'train' && !retry;
+  const modeButton = (m: (typeof MODE_INFO)[number]) => (
+    <button
+      key={m.mode}
+      type="button"
+      aria-pressed={inTrain && mode === m.mode}
+      title={modeTitle(m)}
+      onClick={(e) => {
+        pickMode(m.mode);
+        // on mouse click, don't keep focus on the button so Enter stays with the board (move typing)
+        if (e.detail > 0) e.currentTarget.blur();
+      }}
+    >
+      {m.icon && <m.icon aria-hidden />}
+      {modeLabel(m)}
+      {m.mode === 'review' && due > 0 && <span className="imp-badge tnum">{fmtNum(due)}</span>}
+    </button>
+  );
+  const cycles = (own: boolean) => (
+    <WoodpeckerView own={own} active={active} commandsRef={commandsRef} deckPref={prefs.woodpecker} onDeckPref={(id) => setPrefs({ woodpecker: id })} themes={prefs.filters.themes} />
+  );
+  if (!ready) {
+    // no collection on this computer: one's own puzzles still go in cycles
+    const inCycles = inTrain && mode === 'woodpecker';
+    const emptyBar =
+      section === 'tactics' ? (
+        <div className="tx txk imp-bar">
+          <span className="imp-vr" aria-hidden />
+          <div className="imp-modes" role="group" aria-label={L('Τρόπος', 'Mode')}>
+            <button
+              type="button"
+              aria-pressed={view !== 'coords' && !inCycles}
+              title={L('Λήψη της κύριας συλλογής και των πρόσθετων συλλογών', 'Download the main collection and the extra collections')}
+              onClick={(e) => {
+                pickMode('rated');
+                if (e.detail > 0) e.currentTarget.blur();
+              }}
+            >
+              <Download aria-hidden />
+              {L('Λήψη puzzles', 'Get puzzles')}
+            </button>
+            {modes.filter((m) => m.mode === 'woodpecker').map(modeButton)}
+            {coordsBtn}
+          </div>
+        </div>
+      ) : null;
     return (
       <div className={`tx txk${slot !== undefined ? ' tk-slotted' : ''}`}>
-        {emptyBar && (slot === undefined ? <div className="imp-nav imp-sub"><div className="imp-slot">{emptyBar}</div></div> : slot && createPortal(emptyBar, slot))}
-        {view === 'coords' && section === 'tactics' ? <Coordinates active={active} /> : <ImportScreen onReady={onImported} section={section} />}
+        {emptyBar &&
+          (slot === undefined ? (
+            <div className="imp-nav imp-sub">
+              <div className="imp-slot">{emptyBar}</div>
+            </div>
+          ) : (
+            slot && createPortal(emptyBar, slot)
+          ))}
+        {view === 'coords' && section === 'tactics' ? (
+          <Coordinates active={active && view === 'coords'} />
+        ) : inCycles ? (
+          cycles(true)
+        ) : (
+          <ImportScreen onReady={onImported} section={section} />
+        )}
       </div>
     );
   }
 
   const retryLabel = retry?.kind === 'theme' ? L('Επανάληψη όσων έχασες', 'Retry what you missed') : L('Ξανά τα επιλεγμένα', 'Retry the selected');
-  const inTrain = view === 'train' && !retry;
   const losses = today.attempts - today.wins;
-  // στην κορυφή του πλαϊνού της λύσης: επίπεδο (βαθμολογημένα) και «Διακοπή» (πίσω στην έναρξη)
+  // at the top of the solving sidebar: difficulty (rated) and "Stop" (back to start screen)
   const head =
     gated && started === mode ? (
       <>
@@ -315,7 +403,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
               {!DIFFICULTY_LEVELS.some((d) => d.key === prefs.filters.difficulty) && <option value={prefs.filters.difficulty}>{prefs.filters.difficulty}</option>}
               {DIFFICULTY_LEVELS.map((d) => (
                 <option key={d.key} value={d.key}>
-                  {d.key === 'standard' ? LT("{level} · όπως πριν", "{level} · as before", { level: L(d.el, d.en) }) : LT("{level} · βαθμός ≈{rating}", "{level} · rating ≈{rating}", { level: L(d.el, d.en), rating: levelRating(rating, d.delta) })}
+                  {d.key === 'standard' ? L(`${d.el} · όπως πριν`, `${d.en} · as before`) : L(`${d.el} · βαθμός ≈${levelRating(rating, d.delta)}`, `${d.en} · rating ≈${levelRating(rating, d.delta)}`)}
                 </option>
               ))}
             </select>
@@ -327,7 +415,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
         </button>
       </>
     ) : undefined;
-  // στο κάτω μέρος του: σερί ημερών και τα σημερινά
+  // at the bottom: day streak and today's count
   const foot = (
     <>
       <span title={L('Συνεχόμενες μέρες με puzzles', 'Consecutive days with puzzles')}>
@@ -351,7 +439,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
   let content: React.ReactNode;
   let curRun: RunMode | null = null;
   if (view === 'coords' && section === 'tactics') {
-    content = <Coordinates active={active} />;
+    content = <Coordinates active={active && view === 'coords'} />;
   } else if (view === 'sources') {
     content = <ImportScreen onReady={onImported} section={section} onOpen={openCollection} />;
   } else if (view === 'collection' && col) {
@@ -456,6 +544,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
         key={feeds.rated.key}
         feed={feeds.rated}
         mode="rated"
+        blind={blindMode}
         angle={prefs.filters.themes}
         active={active}
         commandsRef={commandsRef}
@@ -494,7 +583,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
         key={feeds.review.key}
         feed={feeds.review}
         mode="review"
-        blind={Boolean(tab.blind) && reviewDeck === tab.deck}
+        blind={blindMode || (Boolean(tab.blind) && reviewDeck === tab.deck)}
         active={active}
         commandsRef={commandsRef}
         onResult={onResult}
@@ -549,39 +638,23 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
       />
     );
   } else if (mode === 'woodpecker') {
-    content = <WoodpeckerView active={active} commandsRef={commandsRef} deckPref={prefs.woodpecker} onDeckPref={(id) => setPrefs({ woodpecker: id })} themes={prefs.filters.themes} />;
+    content = cycles(false);
   } else {
     curRun = mode as RunMode;
   }
-  // οι γύροι που παίζονται μένουν ανοιχτοί (κρυφοί) όταν πας αλλού, για να συνεχίσεις από εκεί που έμειναν
+  // active rounds stay mounted (hidden) when switching away, so you can resume where you left off
   const runs = RUN_MODES.filter((m) => m === curRun || liveRuns.includes(m)).map((m) => (
     <div key={m} style={{ display: m === curRun ? 'contents' : 'none' }}>
       <RunView mode={m} variant={prefs.rush as RushVariant} onVariant={(v) => setPrefs({ rush: v })} active={active && m === curRun} commandsRef={commandsRef} onRetry={(ids) => startRetry({ kind: 'ids', ids })} onLive={onLive} />
     </div>
   ));
 
-  // μία σειρά πλοήγησης: τρόποι με υπογράμμιση και, δεξιά, τα εργαλεία (στη σειρά της «Βελτίωσης» ή, στα Φινάλε, δική της)
+  // single nav bar: underlined modes and tools on the right (in the "Improve" bar or, for Endgames, its own bar)
   const bar = (
     <div className="tx txk imp-bar">
       <span className="imp-vr" aria-hidden />
       <div className="imp-modes" role="group" aria-label={L('Τρόπος', 'Mode')}>
-        {modes.map((m) => (
-          <button
-            key={m.mode}
-            type="button"
-            aria-pressed={inTrain && mode === m.mode}
-            title={modeTitle(m)}
-            onClick={(e) => {
-              pickMode(m.mode);
-              // με το ποντίκι η εστίαση δεν μένει στο κουμπί: το Enter ανήκει πάλι στη σκακιέρα (πληκτρολόγηση κίνησης)
-              if (e.detail > 0) e.currentTarget.blur();
-            }}
-          >
-            {m.icon && <m.icon aria-hidden />}
-            {modeLabel(m)}
-            {m.mode === 'review' && due > 0 && <span className="imp-badge tnum">{fmtNum(due)}</span>}
-          </button>
-        ))}
+        {modes.map(modeButton)}
         {coordsBtn}
       </div>
       <div className="imp-tools">
@@ -626,7 +699,7 @@ export function TacticsWindow({ tab, active, section = 'tactics', slot }: { tab:
             />
           )}
         </div>
-        {/* χωρίς την κύρια συλλογή ξεχωρίζει ως «Λήψη puzzles» */}
+        {/* without the main collection, highlighted as "Download puzzles" */}
         <button
           type="button"
           className={`kb-btn sm ${inTrain && puzzles === 0 ? 'primary' : 'ghost'}`}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addLine, lineText, mainLine, nameMatches, newRoot, prepSource, prepSpeed, pruneTree, renameInPgn, sameName, scorePct, speedOfTimeControl, weakLines } from '../src/core/prep.ts';
+import { addLine, lineText, mainLine, nameMatches, newRoot, prepSource, prepSpeed, pruneTree, renameInPgn, sameName, scorePct, siteGameKey, speedOfTimeControl, weakLines } from '../src/core/prep.ts';
 import { parseGames } from '../src/core/pgn.ts';
+import { EMPTY_NAV, playNavMove, seekNav, setNavLine, stepNav } from '../src/web/prep/nav.ts';
 
 describe('ρυθμός και πηγή', () => {
   it('TimeControl με τα όρια του Lichess (βάση + 40 × προσθήκη)', () => {
@@ -23,6 +24,19 @@ describe('ρυθμός και πηγή', () => {
     expect(prepSource({ Site: 'https://lichess.org/abcd1234' })).toBe('lichess');
     expect(prepSource({ Site: 'Chess.com', Event: 'Live Chess' })).toBe('chesscom');
     expect(prepSource({ Site: 'Wijk aan Zee NED' })).toBe('otb');
+  });
+  it('siteGameKey αναγνωρίζει Chess.com numeric και UUID links (Issue #125)', () => {
+    expect(siteGameKey({ Link: 'https://www.chess.com/game/live/1234567890' })).toBe('cc:live:1234567890');
+    expect(siteGameKey({ Link: 'https://www.chess.com/game/live/1b2c3d4e-5f6a-7b8c-9d0e-1f2a3b4c5d6e' })).toBe(
+      'cc:live:1b2c3d4e-5f6a-7b8c-9d0e-1f2a3b4c5d6e',
+    );
+    expect(siteGameKey({ Site: 'https://www.chess.com/analysis/game/live/A1B2C3D4-E5F6-7890-ABCD-EF1234567890' })).toBe(
+      'cc:live:a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    );
+    expect(siteGameKey({ Link: 'https://www.chess.com/game/daily/9f8e7d6c-5b4a-3210-fedc-ba9876543210' })).toBe(
+      'cc:daily:9f8e7d6c-5b4a-3210-fedc-ba9876543210',
+    );
+    expect(siteGameKey({ Site: 'https://lichess.org/AbCd1234' })).toBe('li:AbCd1234');
   });
 });
 
@@ -74,5 +88,39 @@ describe('δέντρο ρεπερτορίου', () => {
     const weak = weakLines(r, 3, 40);
     expect(weak.map((x) => x.sans.join(' '))).toEqual(['e4 c5 Nf3']);
     expect(lineText(['e4', 'c5', 'Nf3'])).toBe('1.e4 c5 2.Nf3');
+  });
+});
+
+describe('πλοήγηση γραμμής στον εξερευνητή Prep', () => {
+  it('κρατά τη συνέχεια στο πίσω/μπροστά και προχωρά χωρίς κόψιμο αν ταιριάζει η κίνηση', () => {
+    let nav = EMPTY_NAV;
+    nav = playNavMove(nav, 'e4');
+    nav = playNavMove(nav, 'c5');
+    nav = playNavMove(nav, 'Nf3');
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nf3'], ply: 3 });
+
+    // step back preserves forward continuation
+    nav = stepNav(nav, -1);
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nf3'], ply: 2 });
+    nav = seekNav(nav, 0);
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nf3'], ply: 0 });
+    expect(stepNav(nav, -1)).toBe(nav);
+
+    // playing the matching next move advances without truncating
+    nav = playNavMove(nav, 'e4');
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nf3'], ply: 1 });
+    nav = seekNav(nav, 99);
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nf3'], ply: 3 });
+    expect(stepNav(nav, 1)).toBe(nav);
+  });
+
+  it('διακλαδίζεται καθαρά όταν παιχτεί διαφορετική κίνηση στη μέση και αντικαθιστά με setNavLine', () => {
+    let nav = setNavLine(['e4', 'c5', 'Nf3', 'd6']);
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nf3', 'd6'], ply: 4 });
+    nav = seekNav(nav, 2);
+    nav = playNavMove(nav, 'Nc3');
+    expect(nav).toEqual({ line: ['e4', 'c5', 'Nc3'], ply: 3 });
+    nav = setNavLine([]);
+    expect(nav).toEqual({ line: [], ply: 0 });
   });
 });

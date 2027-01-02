@@ -1,7 +1,7 @@
-/** Chip φίλτρου (αφαιρείται με ×), ετικέτα (tag) και μικρές τελείες κατάστασης. */
+/** Filter chip (removable with ×), tag, and small status dots. */
 import type { ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
-import { L, LT } from '../../i18n.ts';
+import { L } from '../../i18n.ts';
 
 export function Chip({ k, children, onRemove, title }: { k?: string; children: ReactNode; onRemove?: () => void; title?: string }) {
   return (
@@ -9,7 +9,7 @@ export function Chip({ k, children, onRemove, title }: { k?: string; children: R
       {k && <span className="k">{k}</span>}
       {children}
       {onRemove && (
-        <button type="button" className="chip-x" aria-label={k ? LT('Αφαίρεση φίλτρου {key}', 'Remove filter {key}', { key: k }) : L('Αφαίρεση φίλτρου', 'Remove filter')} onClick={onRemove}>
+        <button type="button" className="chip-x" aria-label={L(`Αφαίρεση φίλτρου ${k ?? ''}`.trim(), `Remove filter ${k ?? ''}`.trim())} onClick={onRemove}>
           <X className="ic ic-sm" aria-hidden />
         </button>
       )}

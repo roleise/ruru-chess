@@ -1,15 +1,15 @@
 /**
- * Απλό ραβδόγραμμα μίας σειράς (χωρίς βιβλιοθήκη): λεπτές ράβδοι ενός χρώματος (--chart-bar,
- * ελεγμένο για αντίθεση σε φωτεινό και σκοτεινό θέμα), tooltip σε κάθε ράβδο και πίνακας με τις
- * τιμές για όποιον δεν βλέπει το γράφημα. Οριζόντιο για κατηγορίες, κάθετο για τον χρόνο.
+ * Simple single-series bar chart (no library): thin monochrome bars (--chart-bar,
+ * contrast-checked for light and dark themes), per-bar tooltips, and an accessible value
+ * table. Horizontal for categories, vertical for time series.
  */
 import { useState } from 'react';
-import { L, LT, fmtNum } from '../i18n.ts';
+import { Lv, L, fmtNum } from '../i18n.ts';
 
 export interface Bar {
   label: string;
   value: number;
-  /** κείμενο για το tooltip (αλλιώς η τιμή) */
+  /** tooltip text (defaults to the value) */
   note?: string;
 }
 
@@ -71,7 +71,7 @@ export function BarChart({ title, bars, orientation = 'horizontal', unit, valueL
             ))}
           </div>
           <div className="vbars-readout faint tnum" aria-live="polite">
-            {hot !== null ? tip(bars[hot]) : LT('Μέγιστο: {value}', 'Peak: {value}', { value: fmt(max) })}
+            {hot !== null ? tip(bars[hot]) : Lv('Μέγιστο: {value}', 'Peak: {value}', { value: fmt(max) })}
           </div>
         </div>
       )}

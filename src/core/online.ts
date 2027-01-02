@@ -1,62 +1,66 @@
 /**
- * Παρτίδα με φίλο μέσω link: οι κανόνες του δωματίου (κινήσεις, ρολόι, ισοπαλία, εγκατάλειψη, ρεβάνς) και τα
- * μηνύματα ανάμεσα στους παίκτες και τον server. Ο server (relay/, Cloudflare Durable Object) κρατά την
- * κατάσταση και αποφασίζει· οι σκακιέρες (Ruru και η σελίδα του φίλου) απλώς τη δείχνουν.
- * Χωρίς εξαρτήσεις πέρα από το `chess.ts`, ώστε να τρέχει ίδιο και στον server και στους browsers.
+ * Friend game over a link: room rules (moves, clock, draw, resignation, rematch) and
+ * messages between players and server. The server (relay/, Cloudflare Durable Object) owns the
+ * state and decides outcomes; the boards (Ruru and the friend's page) only render it.
+ * No dependencies beyond `chess.ts`, so it runs identically on the server and in browsers.
  */
 import { Position, START_FEN } from './chess.ts';
 import type { OwlEmoteId } from './emotes.ts';
 
 export type Color = 'w' | 'b';
-export interface OnlineChatMsg { by: 'host' | 'guest'; name: string; text: string; at: number }
-export const ONLINE_MAX_CHAT = 300;
-export const ONLINE_CHAT_KEEP = 80;
 export type OnlineEnd = 'checkmate' | 'stalemate' | 'insufficient' | 'repetition' | 'fifty' | 'resign' | 'agreement' | 'flag' | 'abort';
 
+export interface OnlineChatMsg {
+  by: 'host' | 'guest';
+  name: string;
+  text: string;
+  at: number;
+}
+
+export const ONLINE_MAX_CHAT = 300;
+export const ONLINE_CHAT_KEEP = 80;
+
 export interface OnlineClock {
-  /** χιλιοστά που απομένουν σε κάθε πλευρά (της πλευράς που παίζει: τη στιγμή `since`) */
+  /** milliseconds remaining for each side (for the active side: as of `since`) */
   w: number;
   b: number;
   inc: number;
-  /** ποια πλευρά μετρά */
+  /** which side's clock is running */
   side: Color;
-  /** ώρα του server όταν ξεκίνησε να μετρά η `side` */
+  /** server timestamp when `side` started ticking */
   since: number;
-  /** το ρολόι ξεκινά όταν έχουν παίξει και οι δύο την πρώτη τους κίνηση */
+  /** clock starts once both players have made their first move */
   running: boolean;
 }
 
-/** Η κατάσταση που βλέπουν όλοι (χωρίς τα κλειδιά των παικτών). */
+/** Public state visible to everyone (without player keys). */
 export interface RoomState {
   id: string;
-  /** αύξων αριθμός της παρτίδας στο δωμάτιο (ρεβάνς = νέα παρτίδα) */
+  /** sequential game number in the room (rematch = new game) */
   game: number;
-  /** χρονικός έλεγχος σε δευτερόλεπτα (null: χωρίς ρολόι) */
+  /** time control in seconds (null: untimed) */
   tc: { base: number; inc: number } | null;
-  /** ποιο χρώμα έχει ο οικοδεσπότης σε αυτή την παρτίδα */
+  /** color assigned to the host in this game */
   hostColor: Color;
   names: { host: string; guest: string };
-  /** μπήκε ήδη ο φίλος (έχει κλειδί); */
+  /** has the friend joined yet (has a key)? */
   guestJoined: boolean;
   moves: string[];
   sans: string[];
-  /** χιλιοστά που έμειναν μετά από κάθε κίνηση σε αυτόν που την έπαιξε (για το [%clk] του PGN) */
+  /** milliseconds remaining after each move for the player who played it (for PGN [%clk]) */
   clk: number[];
   fen: string;
   clock: OnlineClock | null;
   result: string | null;
   reason: OnlineEnd | null;
   drawOffer: Color | null;
-  /** Αίτημα αναίρεσης κίνησης. */
   takebackOffer?: Color | null;
   chat?: OnlineChatMsg[];
-  /** Ταυτότητα κοινής ανάλυσης μετά την παρτίδα. */
   analysisId?: string | null;
-  emotes?: boolean;
   rematch: { host: boolean; guest: boolean };
 }
 
-/** Μηνύματα από τον παίκτη προς τον server. */
+/** Messages from a player to the server. */
 export type ClientMsg =
   | { t: 'move'; uci: string; ply: number }
   | { t: 'resign' }
@@ -64,16 +68,16 @@ export type ClientMsg =
   | { t: 'decline' }
   | { t: 'takeback' }
   | { t: 'declineTakeback' }
-  | { t: 'chat'; text: string }
-  | { t: 'share'; analysisId: string }
-  | { t: 'emote'; id: OwlEmoteId }
   | { t: 'abort' }
   | { t: 'flag' }
   | { t: 'rematch' }
+  | { t: 'chat'; text: string }
+  | { t: 'share'; analysisId: string }
+  | { t: 'emote'; id: OwlEmoteId }
   | { t: 'name'; name: string }
   | { t: 'ping' };
 
-/** Μηνύματα από τον server προς τον παίκτη. */
+/** Messages from the server to a player. */
 export type ServerMsg =
   | { t: 'welcome'; role: 'host' | 'guest' | 'spectator'; token?: string }
   | { t: 'state'; state: RoomState; online: { host: boolean; guest: boolean }; now: number }
@@ -92,14 +96,14 @@ export function cleanName(name: unknown, fallback: string): string {
   return s || fallback;
 }
 
-/** Χρόνος που απομένει σε μια πλευρά τη στιγμή `now` (ώρα του server). */
+/** Time remaining for a side at `now` (server time). */
 export function timeLeft(c: OnlineClock, side: Color, now: number): number {
   return c[side] - (c.running && c.side === side ? now - c.since : 0);
 }
 
 export interface NewRoom {
   id: string;
-  /** λεπτά + δευτερόλεπτα προσαύξησης, ή null */
+  /** minutes + increment seconds, or null */
   tc: { base: number; inc: number } | null;
   hostColor: Color;
   hostName: string;
@@ -125,14 +129,13 @@ export function newRoom(o: NewRoom, now: number): RoomState {
       takebackOffer: null,
       chat: [],
       analysisId: null,
-      emotes: true,
       rematch: { host: false, guest: false },
     },
     now,
   );
 }
 
-/** Νέα παρτίδα στο ίδιο δωμάτιο (στην αρχή και σε κάθε ρεβάνς). */
+/** Starts a new game in the same room (initially and on each rematch). */
 function startGame(s: RoomState, now: number): RoomState {
   const ms = s.tc ? s.tc.base * 1000 : 0;
   return {
@@ -152,7 +155,7 @@ function startGame(s: RoomState, now: number): RoomState {
   };
 }
 
-/** Τέλος της παρτίδας: το ρολόι σταματά με τον χρόνο της στιγμής. */
+/** Ends the game: stops the clock at the current time. */
 function end(s: RoomState, result: string, reason: OnlineEnd, now: number): RoomState {
   const c = s.clock;
   const clock = c ? { ...c, [c.side]: Math.max(0, timeLeft(c, c.side, now)), since: now, running: false } : null;
@@ -161,7 +164,7 @@ function end(s: RoomState, result: string, reason: OnlineEnd, now: number): Room
 
 const winFor = (c: Color) => (c === 'w' ? '1-0' : '0-1');
 
-/** Μόνο ο βασιλιάς: όποιος δεν μπορεί πια να κάνει ματ δεν κερδίζει ούτε στον χρόνο. */
+/** Lone king: a side that can no longer deliver checkmate cannot win on time either. */
 function bareKing(fen: string, side: Color): boolean {
   const board = fen.split(' ')[0];
   for (const ch of board) {
@@ -172,10 +175,16 @@ function bareKing(fen: string, side: Color): boolean {
   return true;
 }
 
+/** What spectators receive: the game without the players' chat (PRIVACY.md). */
+export function spectatorState(s: RoomState): RoomState {
+  const { chat: _chat, ...rest } = s;
+  return rest;
+}
+
 export type Outcome = { ok: true; state: RoomState } | { ok: false; error: string };
 const fail = (error: string): Outcome => ({ ok: false, error });
 
-/** Η πλευρά που μετρά ξέμεινε από χρόνο; Τότε η παρτίδα τελειώνει (ο server το ελέγχει σε κάθε μήνυμα). */
+/** Did the ticking side run out of time? If so, ends the game (checked by the server on every message). */
 export function checkFlag(s: RoomState, now: number): RoomState {
   const c = s.clock;
   if (s.result || !c || !c.running || timeLeft(c, c.side, now) > 0) return s;
@@ -213,7 +222,7 @@ export function applyMove(s0: RoomState, by: Color, uci: string, ply: number, no
   let left = 0;
   if (clock) {
     left = clock.running ? timeLeft(clock, by, now) + clock.inc : clock[by];
-    // το ρολόι ξεκινά μόλις παίξουν και οι δύο την πρώτη τους κίνηση
+    // clock starts once both players have made their first move
     clock = { ...clock, [by]: left, side: opposite(by), since: now, running: moves.length >= 2 };
   }
   let next: RoomState = { ...s, moves, sans: [...s.sans, san], clk: clock ? [...s.clk, left] : s.clk, fen, clock, drawOffer: null, takebackOffer: null };
@@ -230,12 +239,12 @@ export function applyMove(s0: RoomState, by: Color, uci: string, ply: number, no
 export function resign(s0: RoomState, by: Color, now: number): Outcome {
   const s = checkFlag(s0, now);
   if (s.result) return fail('over');
-  // πριν παίξουν και οι δύο: ακύρωση χωρίς αποτέλεσμα
+  // before both players have moved: abort without result
   if (s.moves.length < 2) return { ok: true, state: end(s, '*', 'abort', now) };
   return { ok: true, state: end(s, winFor(opposite(by)), 'resign', now) };
 }
 
-/** Πρόταση ισοπαλίας· αν την είχε ήδη προτείνει ο αντίπαλος, είναι αποδοχή. */
+/** Draw offer; if the opponent already offered one, counts as acceptance. */
 export function offerDraw(s0: RoomState, by: Color, now: number): Outcome {
   const s = checkFlag(s0, now);
   if (s.result) return fail('over');
@@ -296,7 +305,7 @@ export function declineTakeback(s: RoomState, _by: Color): Outcome {
   return { ok: true, state: { ...s, takebackOffer: null } };
 }
 
-/** Ρεβάνς: όταν το ζητήσουν και οι δύο, νέα παρτίδα με αλλαγμένα χρώματα. */
+/** Rematch: when both players request it, starts a new game with swapped colors. */
 export function requestRematch(s: RoomState, role: 'host' | 'guest', now: number): Outcome {
   if (!s.result) return fail('playing');
   const rematch = { ...s.rematch, [role]: true };
@@ -305,7 +314,7 @@ export function requestRematch(s: RoomState, role: 'host' | 'guest', now: number
 }
 
 // ---------------------------------------------------------------------------
-// PGN της παρτίδας (για ανάλυση στο Ruru ή για κατέβασμα από τη σελίδα του φίλου)
+// Game PGN (for analysis in Ruru or download from the friend's page)
 
 const pgnDate = (d: Date) => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
 
@@ -314,21 +323,23 @@ function clkText(ms: number): string {
   return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-export function roomPgn(s: RoomState, event: string, date = new Date()): string {
+/** PGN of the room's current game. `site`: the relay's host (e.g. play.ruruchess.com). */
+export function roomPgn(s: RoomState, event: string, date = new Date(), site = 'Ruru Chess'): string {
   const white = s.hostColor === 'w' ? s.names.host : s.names.guest || '?';
   const black = s.hostColor === 'b' ? s.names.host : s.names.guest || '?';
   const esc = (v: string) => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const result = s.result ?? '*';
   const tags: Array<[string, string]> = [
     ['Event', event],
-    ['Site', 'Ruru Chess'],
+    ['Site', site],
     ['Date', pgnDate(date)],
     ['Round', String(s.game)],
     ['White', white],
     ['Black', black],
     ['Result', result],
   ];
-  if (s.tc) tags.push(['TimeControl', `${s.tc.base}+${s.tc.inc}`]);
+  // PGN standard: "-" for a game without a clock
+  tags.push(['TimeControl', s.tc ? `${s.tc.base}+${s.tc.inc}` : '-']);
   if (s.reason === 'flag') tags.push(['Termination', 'time forfeit']);
   const head = tags.map(([k, v]) => `[${k} "${esc(v)}"]`).join('\n');
   const parts: string[] = [];
@@ -338,7 +349,7 @@ export function roomPgn(s: RoomState, event: string, date = new Date()): string 
     if (s.clk[i] !== undefined) parts.push(`{[%clk ${clkText(s.clk[i])}]}`);
   });
   parts.push(result);
-  // γραμμές έως ~80 χαρακτήρες
+  // wrap lines at ~80 characters
   const lines: string[] = [];
   let line = '';
   for (const p of parts) {
@@ -351,7 +362,16 @@ export function roomPgn(s: RoomState, event: string, date = new Date()): string 
   return `${head}\n\n${lines.join('\n')}\n`;
 }
 
-/** Τυχαίο αναγνωριστικό (δωμάτιο, κλειδί) από ασφαλή γεννήτρια. */
+/**
+ * Wait before reconnect attempt n (0, 1, 2, ...): 1, 2, 4 ... seconds up to max, then a random 50 to 100%
+ * of that, so a class that lost Wi-Fi together does not hit the server again in the same second.
+ */
+export function retryDelay(n: number, max: number): number {
+  const d = Math.min(max, 1000 * 2 ** n);
+  return d / 2 + Math.random() * (d / 2);
+}
+
+/** Random identifier (room, key) from a cryptographically secure generator. */
 export function randomId(len: number): string {
   const abc = 'abcdefghijkmnpqrstuvwxyz23456789';
   const bytes = new Uint8Array(len);
@@ -359,4 +379,13 @@ export function randomId(len: number): string {
   let s = '';
   for (const b of bytes) s += abc[b % abc.length];
   return s;
+}
+
+/** A match room id as a code to type in (shown under the QR code, e.g. on a projector): "abcd efgh". */
+export const roomCode = (id: string): string => `${id.slice(0, 4)} ${id.slice(4)}`;
+
+/** A typed code back to the room id (any case, spaces and dashes ignored), or null if it cannot be one. */
+export function parseRoomCode(text: string): string | null {
+  const id = text.toLowerCase().replace(/[\s-]+/g, '');
+  return /^[a-z2-9]{8}$/.test(id) ? id : null;
 }

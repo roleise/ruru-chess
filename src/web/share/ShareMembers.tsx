@@ -1,14 +1,15 @@
 /**
- * Κοινή ανάλυση: ποιοι είναι μέσα και η φωνή. Σε κάθε άτομο: ποιος μιλά, μικρόφωνο, κάμερα, δική σου σίγαση και
- * ένταση· ο οικοδεσπότης δίνει ή παίρνει την άδεια αλλαγών και κάμερας, σιγεί κάποιον για όλους ή τον βγάζει. Πάνω,
- * ένα παράθυρο με μία κάμερα ή πλέγμα καμερών (κλικ σε ανοιχτή κάμερα: καρφίτσωμα)· κάτω, τα κουμπιά της φωνής: μικρόφωνο,
- * deafen, κάμερα, έξοδος. Ίδιο στο Ruru και στη σελίδα του φίλου.
+ * Shared analysis: participants and voice. Per member: speaking indicator, mic, camera, local mute and
+ * volume; the host grants or revokes edit and camera permissions, server-mutes, or kicks. Top:
+ * single-camera pane (click a name with an active camera to pin); bottom: voice controls (mic,
+ * deafen, camera, leave). Shared between Ruru and the guest web page.
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ChevronDown, Crown, Eye, Hand, HeadphoneOff, Headphones, LoaderCircle, Mic, MicOff, Minus, MoreVertical, Pencil, PhoneOff, Pin, PinOff, TriangleAlert, Tv, UserX, Video, VideoOff, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, Crown, Eye, Hand, HeadphoneOff, Headphones, LoaderCircle, Mic, MicOff, Minus, MoreVertical, Pencil, PhoneOff, Pin, PinOff, TriangleAlert, Tv, UserX, Video, VideoOff, Volume2, VolumeX, X } from 'lucide-react';
 import { canCam, canEdit, type Pid } from '../../core/share.ts';
-import { L, LT } from '../i18n.ts';
+import { L, Lv } from '../i18n.ts';
 import { VideoEmbed, type VideoScope } from '../components/VideoEmbed.tsx';
+import { playSound } from '../sounds.ts';
 import type { ShareConn } from './useShare.ts';
 import './members.css';
 
@@ -29,17 +30,19 @@ export function ShareMembers({ conn, video }: { conn: ShareConn; video?: ShareVi
   const host = conn.pid !== null && conn.pid === hostPid;
   const canShareVideo = conn.canEdit;
   const guests = presence.online.filter((p) => p !== hostPid);
-  // ο οικοδεσπότης πρώτος, μετά εμείς, μετά οι άλλοι με τη σειρά που μπήκαν
+  // host first, then self, then others in join order
   const order = [...presence.online].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, undefined, { numeric: true }));
   function rank(p: Pid) {
     return p === hostPid ? 0 : p === conn.pid ? 1 : 2;
   }
   const editors = guests.filter((p) => canEdit(rules, p, hostPid)).length;
+  /** how many stay without a name here */
+  const nameless = conn.namesHidden ? order.filter((p) => rank(p) === 2).length : 0;
 
-  // βίντεο στην κοινή ανάλυση:
-  // - αν υπάρχει κοινό βίντεο δωματίου (conn.video), φαίνεται μόνο εκείνο (χωρίς 2η τοπική επιλογή)
-  // - αλλιώς κάθε συμμετέχων (και καλεσμένος) μπορεί να ανοίξει το δικό του τοπικό βίντεο
-  // - όποιος έχει άδεια (host / editor) επιλέγει «Για όλους» ή «Μόνο για μένα»
+  // video in shared analysis:
+  // - if a shared room video (conn.video) is active, show only that (no second local option)
+  // - otherwise any participant (including guests) can open their own local video
+  // - anyone with edit permission (host / editor) chooses "For everyone" or "Just for me"
   const [ownOpen, setOwnOpen] = useState(false);
   const [ownLocalId, setOwnLocalId] = useState<string | null>(null);
   const localOpen = video ? video.open : ownOpen;
@@ -47,17 +50,37 @@ export function ShareMembers({ conn, video }: { conn: ShareConn; video?: ShareVi
   const setLocalOpen = video ? video.onOpenChange : setOwnOpen;
   const setLocalId = video ? video.onLocalId : setOwnLocalId;
   const [draftScope, setDraftScope] = useState<VideoScope>(() => (localId ? 'local' : host ? 'room' : 'local'));
-  /** κοινό βίντεο που έκρυψε ο καλεσμένος (ώστε να μπορεί να ανοίξει δικό του τοπικό βίντεο) */
+  /** shared video hidden by the guest (so they can open their own local video) */
   const [dismissedRoom, setDismissedRoom] = useState<string | null>(null);
-  /** συγχρονισμός YouTube (play/pause + δευτερόλεπτο) στο δωμάτιο */
+  /** YouTube sync (play/pause + timestamp) in the room */
   const [videoSyncOn, setVideoSyncOn] = useState(true);
-  /** το id του κοινού βίντεο που βάλαμε εμείς οι ίδιοι (ώστε να μη μας ζητά «Προβολή») */
+  /** id of the shared video we started ourselves (so it does not prompt us with "Watch") */
   const iSharedRef = useRef<string | null>(null);
 
   const roomVideo = conn.video;
   useEffect(() => {
     if (!roomVideo || (dismissedRoom && dismissedRoom !== roomVideo)) setDismissedRoom(null);
   }, [roomVideo, dismissedRoom]);
+
+  // gentle notification sound when another participant newly raises their hand (not on initial join)
+  const seenHands = useRef<Set<Pid> | null>(null);
+  useEffect(() => {
+    if (conn.status !== 'open') {
+      seenHands.current = null;
+      return;
+    }
+    if (!conn.pid || !presence.online.length) return;
+    const prev = seenHands.current;
+    seenHands.current = new Set(conn.hands);
+    if (!prev) return;
+    if (conn.hands.some((p) => p !== conn.pid && !prev.has(p))) {
+      try {
+        playSound('notify');
+      } catch {
+        // ignore audio error
+      }
+    }
+  }, [conn.hands, conn.pid, conn.status, presence.online.length]);
 
   const showRoomVideo = Boolean(roomVideo && dismissedRoom !== roomVideo);
   const roomIsYouTube = Boolean(roomVideo?.startsWith('yt:'));
@@ -157,6 +180,17 @@ export function ShareMembers({ conn, video }: { conn: ShareConn; video?: ShareVi
           {L('Μέσα', 'Here')} · {presence.online.length}
         </span>
         <span className="sa-spacer" />
+        <button
+          type="button"
+          className={`sm-hand-btn${conn.handUp ? ' on' : ''}`}
+          aria-pressed={conn.handUp}
+          disabled={conn.status !== 'open'}
+          title={conn.handUp ? L('Κατέβασε το χέρι σου', 'Lower your hand') : L('Σήκωσε το χέρι για να μιλήσεις', 'Raise your hand to speak')}
+          onClick={conn.toggleHand}
+        >
+          <Hand size={12} aria-hidden />
+          {conn.handUp ? L('Χεράκι', 'Hand up') : L('Χεράκι', 'Raise hand')}
+        </button>
         {roomVideo && !showRoomVideo && !localOpen && !localId && (
           <button
             type="button"
@@ -211,10 +245,46 @@ export function ShareMembers({ conn, video }: { conn: ShareConn; video?: ShareVi
           </span>
         )}
       </div>
+      {conn.hands.length > 0 && (
+        <div className="sm-hands" role="status" aria-live="polite">
+          <div className="sm-hands-top">
+            <Hand size={13} className="sm-hands-ic" aria-hidden />
+            <span className="sm-hands-lbl">{L('Θέλουν να μιλήσουν:', 'Hands raised:')}</span>
+            {host && conn.hands.length >= 2 && (
+              <button type="button" className="sm-hands-all" onClick={() => conn.lowerHand('*')}>
+                {L('Κατέβασμα όλων', 'Lower all')}
+              </button>
+            )}
+          </div>
+          <div className="sm-hands-list">
+            {conn.hands.map((p, idx) => {
+              const nm = conn.nameOf(p);
+              return (
+                <span key={p} className={`sm-hand-chip${p === conn.pid ? ' is-me' : ''}`}>
+                  <span className="sm-hand-num tnum">{idx + 1}.</span>
+                  <span className="sm-hand-name">{nm}</span>
+                  {host && (
+                    <button
+                      type="button"
+                      className="sm-hand-x"
+                      title={L('Κατέβασμα χεριού', 'Lower hand')}
+                      aria-label={L(`Κατέβασμα χεριού: ${nm}`, `Lower hand: ${nm}`)}
+                      onClick={() => conn.lowerHand(p)}
+                    >
+                      <X size={11} aria-hidden />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <ul className="sm-list">
-        {order.map((p) => (
+        {order.slice(0, order.length - nameless).map((p) => (
           <Member key={p} conn={conn} pid={p} />
         ))}
+        {nameless > 0 && <li className="sm-more">{Lv('και ακόμη {n}', 'and {n} more', { n: nameless })}</li>}
       </ul>
       {voice.supported && <VoiceBar conn={conn} />}
     </div>
@@ -225,7 +295,7 @@ function Member({ conn, pid }: { conn: ShareConn; pid: Pid }) {
   const { voice, rules } = conn;
   const hostPid = conn.host;
   const me = pid === conn.pid;
-  const name = conn.presence.names[pid] ?? pid;
+  const name = conn.nameOf(pid);
   const vs = conn.voices[pid];
   const silenced = !!rules?.silenced.includes(pid);
   const mutedByMe = !!voice.muted[pid];
@@ -234,11 +304,11 @@ function Member({ conn, pid }: { conn: ShareConn; pid: Pid }) {
   const editor = canEdit(rules, pid, hostPid);
   const hostView = conn.pid !== null && conn.pid === hostPid && !!rules && pid !== hostPid;
   const [menu, setMenu] = useState(false);
-  // κάμερα: ανοιχτή (και με άδεια) → κλικ στο όνομα την καρφιτσώνει στο παράθυρο
+  // camera: active (and permitted) -> clicking the name pins it to the video pane
   const camOn = voice.camSupported && voice.joined && !!vs?.cam && canCam(rules, pid, hostPid);
   const pinned = voice.pinned === pid;
   const camOk = !!rules?.cams?.includes(pid);
-  const handIndex = conn.hands?.indexOf(pid) ?? -1;
+  const handIdx = conn.hands.indexOf(pid);
   const who = (
     <>
       <span className={`sm-avatar${speaking ? ' speaking' : ''}`} style={{ '--hue': hueOf(pid) } as CSSProperties} aria-hidden>
@@ -246,9 +316,6 @@ function Member({ conn, pid }: { conn: ShareConn; pid: Pid }) {
       </span>
       <span className="sm-name">
         <span className="sm-name-text">{name}</span>
-        {handIndex >= 0 && <span className="sm-hand-badge" title={L('Σήκωσε χέρι', 'Hand raised')}>
-          <Hand size={13} aria-hidden />#{handIndex + 1}
-        </span>}
         {pid === hostPid && <Crown size={13} className="sm-crown" aria-label={L('Host', 'Host')} />}
         {me && <span className="faint"> ({L('εσύ', 'you')})</span>}
       </span>
@@ -276,7 +343,7 @@ function Member({ conn, pid }: { conn: ShareConn; pid: Pid }) {
           type="button"
           className="sm-who cam"
           aria-pressed={pinned}
-          title={pinned ? LT('{name}: ξεκαρφίτσωμα από το παράθυρο της κάμερας', '{name}: unpin from the camera window', { name }) : LT('{name}: δείξε την κάμερά του/της στο παράθυρο', '{name}: show their camera in the window', { name })}
+          title={pinned ? L(`${name}: ξεκαρφίτσωμα από το παράθυρο της κάμερας`, `${name}: unpin from the camera window`) : L(`${name}: δείξε την κάμερά του/της στο παράθυρο`, `${name}: show their camera in the window`)}
           onClick={() => voice.pin(pinned ? null : pid)}
         >
           {who}
@@ -318,6 +385,12 @@ function Member({ conn, pid }: { conn: ShareConn; pid: Pid }) {
         </button>
       )}
       <span className="sm-icons">
+        {handIdx >= 0 && (
+          <span className="sm-hand-badge" title={L('Σήκωσε χέρι', 'Hand raised')}>
+            <Hand size={13} aria-hidden />
+            {conn.hands.length >= 2 && <span className="tnum">#{handIdx + 1}</span>}
+          </span>
+        )}
         {camOn && (
           <span className={`sm-ic ${pinned ? 'is-pin' : 'is-on'}`} title={pinned ? L('Καρφιτσωμένη κάμερα', 'Pinned camera') : L('Κάμερα ανοιχτή', 'Camera on')}>
             {pinned ? <Pin size={13} /> : <Video size={14} />}
@@ -416,7 +489,7 @@ function MemberMenu({ conn, pid, name, onClose }: { conn: ShareConn; pid: Pid; n
             role="menuitem"
             onClick={() => {
               onClose();
-              if (window.confirm(LT('Να γίνει host ο/η {name}; Θα παραμείνεις στην ανάλυση ως συμμετέχων.', 'Make {name} the host? You will stay in the analysis as a participant.', { name }))) {
+              if (window.confirm(L(`Να γίνει host ο/η ${name}; Θα παραμείνεις στην ανάλυση ως συμμετέχων.`, `Make ${name} the host? You will stay in the analysis as a participant.`))) {
                 conn.send({ t: 'transfer', pid });
               }
             }}
@@ -430,7 +503,7 @@ function MemberMenu({ conn, pid, name, onClose }: { conn: ShareConn; pid: Pid; n
             className="danger"
             onClick={() => {
               onClose();
-              if (window.confirm(LT('Να βγει ο/η {name} από την κοινή ανάλυση; Το δωμάτιο κλειδώνει: κανείς νέος δεν μπαίνει ώσπου να το ξεκλειδώσεις.', 'Remove {name} from the shared analysis? The room locks: nobody new can join until you unlock it.', { name }))) conn.send({ t: 'kick', pid });
+              if (window.confirm(L(`Να βγει ο/η ${name} από την κοινή ανάλυση; Το δωμάτιο κλειδώνει: κανείς νέος δεν μπαίνει ώσπου να το ξεκλειδώσεις.`, `Remove ${name} from the shared analysis? The room locks: nobody new can join until you unlock it.`))) conn.send({ t: 'kick', pid });
             }}
           >
             <UserX size={15} />
@@ -518,42 +591,182 @@ function VoiceBar({ conn }: { conn: ShareConn }) {
   );
 }
 
-/** Οι κάμερες (16:9): πλέγμα ή η καρφιτσωμένη σε μεγαλύτερο πλαίσιο· μαζεύονται σε μία λωρίδα. */
-function CameraTile({ conn, pid }: { conn: ShareConn; pid: Pid }) {
+/** Single camera tile (used in single view, 2-column grid, spotlight main, and spotlight thumbnails). */
+function CameraTile({
+  conn,
+  pid,
+  mode,
+  onPin,
+  onUnpin,
+  onCollapse,
+  onClick,
+}: {
+  conn: ShareConn;
+  pid: Pid;
+  mode: 'single' | 'grid' | 'spot' | 'thumb';
+  onPin?: () => void;
+  onUnpin?: () => void;
+  onCollapse?: () => void;
+  onClick?: () => void;
+}) {
   const { voice } = conn;
   const ref = useRef<HTMLVideoElement>(null);
   const stream = !voice.collapsed ? voice.streamOf(pid) : null;
-  useEffect(() => { if (ref.current && ref.current.srcObject !== stream) ref.current.srcObject = stream; });
-  const name = conn.presence.names[pid] ?? pid;
+  useEffect(() => {
+    const el = ref.current;
+    if (el && el.srcObject !== stream) el.srcObject = stream;
+  });
+
+  const name = conn.nameOf(pid);
   const me = pid === conn.pid;
   const label = me ? `${name} (${L('εσύ', 'you')})` : name;
-  const pinned = voice.pinned === pid;
+  const speaking = Boolean(voice.speaking[pid] && !(me ? false : voice.muted[pid] || voice.deaf));
+  const raised = conn.hands.includes(pid);
+
+  const inner = (
+    <>
+      <span className="sv-ph" style={{ '--hue': hueOf(pid) } as CSSProperties} aria-hidden>
+        {initial(name)}
+      </span>
+      <video ref={ref} className={me ? 'mirror' : ''} autoPlay playsInline muted aria-label={L(`Κάμερα: ${label}`, `Camera: ${label}`)} />
+      {raised && (
+        <span className="sv-hand" title={L('Σήκωσε χέρι', 'Hand raised')}>
+          <Hand size={12} aria-hidden />
+        </span>
+      )}
+      <span className="sv-name">
+        {(mode === 'spot' || (mode === 'single' && voice.pinned === pid)) && <Pin size={11} aria-hidden />}
+        {label}
+      </span>
+    </>
+  );
+
+  if (mode === 'thumb') {
+    return (
+      <button
+        type="button"
+        className={`sv is-thumb${speaking ? ' is-speaking' : ''}`}
+        title={L(`Καρφίτσωμα: ${name}`, `Pin: ${name}`)}
+        onClick={onClick}
+      >
+        {inner}
+      </button>
+    );
+  }
+
   return (
-    <div className={`sv${voice.speaking[pid] && (me || (!voice.muted[pid] && !voice.deaf)) ? ' is-speaking' : ''}${pinned && voice.shownList.length > 1 ? ' sv-spotlight' : ''}`}>
-      <span className="sv-ph" style={{ '--hue': hueOf(pid) } as CSSProperties} aria-hidden>{initial(name)}</span>
-      <video ref={ref} className={me ? 'mirror' : ''} autoPlay playsInline muted aria-label={LT('Κάμερα: {name}', 'Camera: {name}', { name: label })} />
-      {conn.hands?.includes(pid) && <span className="sv-hand" role="img" aria-label={L('Σήκωσε χέρι', 'Hand raised')}><Hand size={14} /></span>}
-      <span className="sv-name">{pinned && <Pin size={11} />}{label}</span>
+    <div className={`sv is-${mode}${speaking ? ' is-speaking' : ''}`}>
+      {inner}
       <span className="sv-tools">
-        <button type="button" title={pinned ? L('Ξεκαρφίτσωμα', 'Unpin') : L('Καρφίτσωμα', 'Pin')} aria-label={pinned ? LT('Ξεκαρφίτσωμα: {name}', 'Unpin: {name}', { name }) : LT('Καρφίτσωμα: {name}', 'Pin: {name}', { name })} onClick={() => voice.pin(pinned ? null : pid)}>{pinned ? <PinOff size={14} /> : <Pin size={14} />}</button>
-        <button type="button" title={L('Μάζεμα: μόνο σκάκι (δεν έρχεται βίντεο)', 'Collapse: chess only (no video comes in)')} aria-label={L('Μάζεμα καμερών', 'Collapse cameras')} onClick={() => voice.setCollapsed(true)}><Minus size={14} /></button>
+        {onPin && (
+          <button type="button" title={L('Καρφίτσωμα (Spotlight)', 'Pin (Spotlight)')} aria-label={L(`Καρφίτσωμα: ${name}`, `Pin: ${name}`)} onClick={onPin}>
+            <Pin size={13} aria-hidden />
+          </button>
+        )}
+        {onUnpin && (
+          <button
+            type="button"
+            title={mode === 'spot' ? L('Επιστροφή σε πλέγμα', 'Back to grid') : L('Ξεκαρφίτσωμα (ξανά ο οικοδεσπότης)', 'Unpin (back to the host)')}
+            aria-label={mode === 'spot' ? L('Επιστροφή σε πλέγμα', 'Back to grid') : L('Ξεκαρφίτσωμα', 'Unpin')}
+            onClick={onUnpin}
+          >
+            <PinOff size={14} aria-hidden />
+          </button>
+        )}
+        {onCollapse && (
+          <button type="button" title={L('Μάζεμα: μόνο σκάκι (δεν έρχεται βίντεο)', 'Collapse: chess only (no video comes in)')} aria-label={L('Μάζεμα καμερών', 'Collapse cameras')} onClick={onCollapse}>
+            <Minus size={14} aria-hidden />
+          </button>
+        )}
       </span>
     </div>
   );
 }
 
+/** Multi-camera viewport: single 16:9 tile, 2-column grid, or spotlight (pinned + thumbnails); collapses to a strip. */
 function ShareVideo({ conn }: { conn: ShareConn }) {
   const { voice } = conn;
-  if (!voice.shownList.length) return null;
-  if (voice.collapsed) return (
-    <button type="button" className="sv-bar" aria-label={L('Εμφάνιση καμερών', 'Show cameras')} title={L('Εμφάνιση της κάμερας', 'Show the camera')} onClick={() => voice.setCollapsed(false)}>
-      <Video size={14} /><span className="sv-bar-name">{L('Κάμερες', 'Cameras')} ({voice.shownList.length})</span><ChevronDown size={14} />
-    </button>
+  const list = voice.shownList;
+  if (!list.length) return null;
+
+  const labelOf = (p: Pid) => {
+    const name = conn.nameOf(p);
+    return p === conn.pid ? `${name} (${L('εσύ', 'you')})` : name;
+  };
+
+  if (voice.collapsed) {
+    const barLabel = list.length === 1 ? labelOf(list[0]) : L(`Κάμερες (${list.length})`, `Cameras (${list.length})`);
+    return (
+      <button type="button" className="sv-bar" title={L('Εμφάνιση καμερών', 'Show cameras')} onClick={() => voice.setCollapsed(false)}>
+        <Video size={14} aria-hidden />
+        <span className="sv-bar-name">{barLabel}</span>
+        <ChevronDown size={14} aria-hidden />
+      </button>
+    );
+  }
+
+  const pinnedActive = voice.pinned && list.includes(voice.pinned) ? voice.pinned : null;
+
+  if (list.length === 1) {
+    return (
+      <CameraTile
+        conn={conn}
+        pid={list[0]}
+        mode="single"
+        onUnpin={pinnedActive ? () => voice.pin(null) : undefined}
+        onCollapse={() => voice.setCollapsed(true)}
+      />
+    );
+  }
+
+  if (pinnedActive) {
+    return (
+      <div className="sv-spot">
+        <CameraTile
+          conn={conn}
+          pid={pinnedActive}
+          mode="spot"
+          onUnpin={() => voice.pin(null)}
+          onCollapse={() => voice.setCollapsed(true)}
+        />
+        <div className="sv-thumbs">
+          {list
+            .filter((p) => p !== pinnedActive)
+            .map((p) => (
+              <CameraTile key={p} conn={conn} pid={p} mode="thumb" onClick={() => voice.pin(p)} />
+            ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sv-grid-wrap">
+      <div className="sv-bar-head">
+        <span className="sv-bar-head-lbl">
+          <Video size={13} aria-hidden />
+          {L(`Κάμερες (${list.length})`, `Cameras (${list.length})`)}
+        </span>
+        <button
+          type="button"
+          className="sv-head-btn"
+          title={L('Μάζεμα καμερών (δεν έρχεται βίντεο)', 'Collapse cameras (no video comes in)')}
+          aria-label={L('Μάζεμα καμερών', 'Collapse cameras')}
+          onClick={() => voice.setCollapsed(true)}
+        >
+          <Minus size={14} aria-hidden />
+        </button>
+      </div>
+      <div className="sv-grid">
+        {list.map((p) => (
+          <CameraTile key={p} conn={conn} pid={p} mode="grid" onPin={() => voice.pin(p)} />
+        ))}
+      </div>
+    </div>
   );
-  return <div className="sv-grid">{voice.shownList.map((pid) => <CameraTile key={pid} conn={conn} pid={pid} />)}</div>;
 }
 
-/** Για όποιον μόνο βλέπει: τι ισχύει, και μικρό «τίναγμα» όταν προσπαθεί να αλλάξει κάτι. */
+/** For read-only viewers: status notice and subtle shake when trying to edit. */
 export function ShareViewOnly({ conn }: { conn: ShareConn }) {
   const [flash, setFlash] = useState(false);
   const [granted, setGranted] = useState(false);

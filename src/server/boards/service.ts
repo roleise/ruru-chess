@@ -57,6 +57,8 @@ export class EBoardService {
   private lastArm = 0;
   private botMoveKey = '';
   private botMoveFields: string[] | null = null;
+  private confirmMoves = false;
+  private candidate: { placement: string; timer: ReturnType<typeof setTimeout>; requested: boolean } | null = null;
   private reading: { resolve: (placement: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   private canImport: () => boolean;
   private scanWait: { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -122,6 +124,8 @@ export class EBoardService {
     return this.state;
   }
   private disconnected(error: string): void {
+    this.cancelCandidate();
+    this.confirmMoves = false;
     if (this.portRead) { clearTimeout(this.portRead.timer); this.portRead.reject(new Error('USB enumeration cancelled')); this.portRead = null; }
     if (this.scanWait) { clearTimeout(this.scanWait.timer); this.scanWait.reject(new Error('Bluetooth scan cancelled')); this.scanWait = null; }
     if (this.reading) { clearTimeout(this.reading.timer); this.reading.reject(new Error('Board disconnected while reading position')); this.reading = null; }
@@ -134,9 +138,15 @@ export class EBoardService {
     this.state = { ...this.state, phase: 'disconnected', transport: null, name: '', placement: '', guidance: '', error };
     this.publish();
   }
-  arm(body: { owner: string; fen: string; revision: string; canMove: boolean; takebackFen?: string; takebackFens?: string[]; botMove?: EBoardMoveHint }): EBoardState {
+  arm(body: { owner: string; fen: string; revision: string; canMove: boolean; takebackFen?: string; takebackFens?: string[]; botMove?: EBoardMoveHint; playing?: boolean }): EBoardState {
     if (this.state.phase !== 'connected') throw new HttpError(409, 'Connect a board first');
     if (!/^[\w:-]{1,160}$/.test(body.owner ?? '') || typeof body.revision !== 'string' || body.revision.length > 200) throw new HttpError(400, 'Invalid game identity');
+    // A previous heartbeat can arrive after the next position was armed.
+    if (body.owner === this.session.owner && /^\d+$/.test(body.revision) && /^\d+$/.test(this.session.revision) &&
+        Number(body.revision) < Number(this.session.revision)) return this.state;
+    const confirmMoves = body.playing === true && this.driver.kind === 'chesslink' && this.state.transport === 'bluetooth';
+    if (this.session.owner !== body.owner || this.session.fen !== body.fen || this.session.revision !== body.revision ||
+        this.session.canMove !== body.canMove || this.confirmMoves !== confirmMoves) this.cancelCandidate();
     let fields: string[] | null = null;
     try {
       if (body.botMove) {
@@ -148,20 +158,28 @@ export class EBoardService {
         if (pos.fen() !== body.fen) throw new Error('Bot move does not match the current game position');
       }
       const permitted = this.canImport();
-      this.session.arm(body.owner, body.fen, body.revision, body.canMove === true && permitted, permitted ? body.takebackFen ?? '' : '', permitted ? body.takebackFens ?? [] : []);
+      this.session.arm(body.owner, body.fen, body.revision, body.canMove === true && permitted,
+        permitted ? body.takebackFen ?? '' : '', permitted ? body.takebackFens ?? [] : [], permitted ? body.botMove?.fen : '');
     }
     catch (e) { throw new HttpError(409, (e as Error).message); }
+    this.confirmMoves = confirmMoves;
     const key = body.botMove ? JSON.stringify([body.owner, body.botMove]) : '';
     if (key !== this.botMoveKey) { this.botMoveKey = key; this.botMoveFields = fields; }
     this.lastArm = Date.now();
-    // Matching the current reading may establish synchronization, but never applies an old move.
-    if (this.state.placement === placementOf(body.fen)) this.session.position(this.state.placement);
+    // The confirmation and the user's reply may already be buffered before
+    // the UI sends the new arm request. Only a verified bot transition may
+    // consume a non-matching cached placement.
+    if (!this.reading && this.state.placement === placementOf(body.fen)) this.session.position(this.state.placement);
+    else if (!this.reading && body.botMove && !this.session.synchronized && this.state.placement && this.canImport())
+      this.acceptInput(false);
     this.publish();
     if (!this.reading) { this.write('S'); this.guide(); }
     return this.state;
   }
   release(owner: string): EBoardState {
     if (owner !== this.session.owner) return this.state;
+    this.cancelCandidate();
+    this.confirmMoves = false;
     if (this.reading) { clearTimeout(this.reading.timer); this.reading.reject(new Error('Board context released while reading position')); this.reading = null; }
     this.cancelGuidance();
     this.session.release(owner); this.clearLeds(); this.state.guidance = ''; this.publish();
@@ -169,19 +187,21 @@ export class EBoardService {
     return this.state;
   }
   reverse(automatic = false): EBoardState {
+    this.cancelCandidate();
     this.orientationRevision++;
     this.clearLeds();
     this.manual = !automatic;
     this.state.orientationMode = automatic ? 'automatic' : 'manual';
     if (!automatic) { this.state.rotated = !this.state.rotated; this.state.orientationKnown = true; }
-    this.session.synchronized = false; this.lastLed = '';
+    this.session.invalidate(); this.lastLed = '';
     if (this.raw) this.position(this.raw, false);
     this.publish(); return this.state;
   }
   synchronize(owner: string): EBoardState {
     if (this.session.owner !== owner || !this.session.fen) throw new HttpError(409, 'Select the active board before synchronizing');
+    this.cancelCandidate();
     this.botMoveFields = null;
-    this.session.synchronized = false; this.write('S'); this.guide(); return this.state;
+    this.session.invalidate(); this.write('S'); this.guide(); return this.state;
   }
   async importPosition(body: { owner: string; fen: string; side?: 'current' | 'white' | 'black' }): Promise<{ fen: string }> {
     if (this.state.phase !== 'connected') throw new HttpError(409, 'Connect a board first');
@@ -191,6 +211,7 @@ export class EBoardService {
     if (body.side && !['current', 'white', 'black'].includes(body.side)) throw new HttpError(400, 'Invalid side to move');
     const { owner, fen, revision } = this.session;
     const orientationRevision = this.orientationRevision;
+    this.cancelCandidate();
     this.cancelGuidance(); this.clearLeds();
     const placement = await new Promise<string>((resolve, reject) => {
       this.reading = { resolve, reject, timer: setTimeout(() => { this.reading = null; reject(new Error('Timed out reading the physical board')); }, 4000) };
@@ -273,14 +294,39 @@ export class EBoardService {
       clearTimeout(pending.timer); pending.resolve(this.state.placement);
       this.publish(); return;
     }
-    if (input && this.canImport()) {
-      const result = this.session.position(this.state.placement);
-      if (result) {
-        this.clearLeds(); this.state.guidance = 'Move received';
-        this.emit('eboardInput', { ...result, owner: this.session.owner, baseFen: this.session.fen, revision: this.session.revision });
-      }
-    }
+    if (input && this.canImport()) this.acceptInput(true);
+    else this.cancelCandidate();
     this.publish(); this.guide();
+  }
+  private cancelCandidate(): void {
+    if (this.candidate) clearTimeout(this.candidate.timer);
+    this.candidate = null;
+  }
+  private acceptInput(fresh: boolean): void {
+    if (this.confirmMoves) {
+      const placement = this.state.placement;
+      if (this.candidate?.placement !== placement) this.cancelCandidate();
+      if (!this.candidate) {
+        const proposed = this.session.position(placement, false);
+        if (!proposed) return;
+        // A sliding pawn can briefly register on the intervening square.
+        // A heartbeat or a repeated packet from the same burst is not confirmation.
+        const timer = setTimeout(() => {
+          if (!this.candidate) return;
+          this.candidate.requested = true;
+          this.write('S');
+        }, proposed.kind === 'takeback' ? 1000 : 350);
+        this.candidate = { placement, timer, requested: false };
+        return;
+      }
+      if (!fresh || !this.candidate.requested) return;
+      this.cancelCandidate();
+    }
+    const result = this.session.position(this.state.placement);
+    if (!result) return;
+    this.botMoveFields = null;
+    this.clearLeds(); this.state.guidance = 'Move received';
+    this.emit('eboardInput', { ...result, owner: this.session.owner, baseFen: this.session.fen, revision: this.session.revision });
   }
   private guide(): void {
     if (this.reading || !this.session.fen || !this.state.placement) { this.cancelGuidance();return; }

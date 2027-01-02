@@ -1,40 +1,40 @@
 /**
- * Τα παράθυρα chat των Φίλων κάτω δεξιά (σε όλες τις καρτέλες, όπως στο LoL): με έναν φίλο ή με μια ομάδα. Και οι
- * ειδοποιήσεις πάνω δεξιά: αιτήματα φιλίας, προσκλήσεις σε ομάδα, σε παρτίδα, σε κοινή ανάλυση (και της ομάδας).
+ * Friends chat windows at bottom-right (across all tabs, LoL-style): 1-on-1 with a friend or group chat. Also
+ * top-right notifications: friend requests, team invites, game invites, and shared analysis invites (including team ones).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Database, Flag, Minus, MoreVertical, Paperclip, Radio, Send, Swords, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { parseFile, parseInvite, SOCIAL_MAX_TEXT, type DmMsg, type Friend, type Invite, type TeamRow } from '../../core/social.ts';
-import { L, LT, fmtBytes, language } from '../i18n.ts';
+import { intlLocale } from '../../core/lang.ts';
+import { Lv, L, fmtBytes, language } from '../i18n.ts';
 import { ContextMenu, type MenuItem } from '../components/ui.tsx';
 import { EmojiPicker } from '../share/SharePanel.tsx';
 import { acceptInvite, closeChat, declineInvite, dismissFile, fullName, gamesText, importShared, inviteFriend, inviteTeamAnalysis, olderMessages, openReport, openSend, socialSend, teamKey, toggleChat, useSocial } from './social.ts';
 import { Avatar, statusLabel, TeamAvatar } from './FriendsPanel.tsx';
-import { chatDay, chatTime } from './chatDate.ts';
 import '../tactics/tactics.css';
 import '../online/online.css';
 import './social.css';
 
-/** οι προσκλήσεις ισχύουν λίγη ώρα (μετά το δωμάτιο μπορεί να έχει γεμίσει ή λήξει) */
+/** invites are valid for a short time (afterward the room may be full or expired) */
 const INVITE_FRESH = 15 * 60_000;
 
-/** «5 + 3 · παίζεις μαύρα» ή ο τίτλος της ανάλυσης (`mine`: η πρόσκληση που έστειλα εγώ). */
+/** "5 + 3 · playing Black" or the analysis title (`mine`: invite I sent). */
 export function inviteDetail(inv: Invite, mine = false): string {
   if (inv.kind === 'analysis') return inv.title ?? '';
   const parts: string[] = [];
   if (inv.tc !== undefined) parts.push(inv.tc ? inv.tc.replace('+', ' + ') : L('χωρίς ρολόι', 'no clock'));
-  // το χρώμα είναι του καλεσμένου· σε όποιον έστειλε την πρόσκληση δείχνουμε το δικό του
+  // the color belongs to the invitee; for the sender we show their own color
   const c = mine && inv.color && inv.color !== 'random' ? (inv.color === 'white' ? 'black' : 'white') : inv.color;
   if (c) parts.push(c === 'white' ? L('παίζεις λευκά', 'you play White') : c === 'black' ? L('παίζεις μαύρα', 'you play Black') : L('τυχαία χρώματα', 'random colours'));
   return parts.join(' · ');
 }
 
-const time = (at: number) => chatTime(at, language());
-const day = (at: number) => chatDay(at, language());
+const time = (at: number) => new Date(at).toLocaleTimeString(intlLocale(language()), { hour: '2-digit', minute: '2-digit' });
+const day = (at: number) => new Date(at).toLocaleDateString(intlLocale(language()), { day: 'numeric', month: 'short', year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 
 /**
- * Ειδοποιήσεις όπως στο LoL, πάνω δεξιά σε όλες τις καρτέλες, με ένα μικρό ✓ (αποδοχή) και ✗ (απόρριψη / όχι
- * τώρα) πάνω στην ίδια την ειδοποίηση.
+ * LoL-style notifications, top-right across all tabs, with a small ✓ (accept) and ✗ (decline / not
+ * now) directly on the notification.
  */
 export function SocialNotices() {
   const friends = useSocial((s) => s.friends);
@@ -42,7 +42,7 @@ export function SocialNotices() {
   const invites = useSocial((s) => s.invites);
   const files = useSocial((s) => s.files);
   const ok = useSocial((s) => s.status === 'open');
-  // οι προσκλήσεις λήγουν: ξανά σχεδίαση κάθε λεπτό
+  // invites expire: re-render every minute
   const [, tick] = useState(0);
   useEffect(() => {
     if (!invites.length) return;
@@ -93,13 +93,13 @@ export function SocialNotices() {
           return note(
             key,
             <TeamAvatar t={t} size={34} />,
-            <Radio size={12} aria-hidden />,
-            L('Κοινή ανάλυση ομάδας', 'Team shared analysis'),
+            inv.kind === 'game' ? <Swords size={12} aria-hidden /> : <Radio size={12} aria-hidden />,
+            inv.kind === 'game' ? L('Ανοιχτή πρόκληση στην ομάδα', 'Open challenge to the team') : L('Κοινή ανάλυση ομάδας', 'Team shared analysis'),
             <>
               {nameTag(i.m.name ?? '', i.m.tag)}
               <span className="fr-tag"> · {t.name}</span>
             </>,
-            'nt-analysis',
+            `nt-${inv.kind}`,
             () => acceptInvite(i.m, i.team),
             () => declineInvite(i.m, i.team),
             L('Όχι τώρα', 'Not now'),
@@ -210,7 +210,7 @@ function FriendChat({ f, min }: { f: Friend; min: boolean }) {
       title={f.name}
       sub={<span className={`fr-status s-${f.p.s}`}>{statusLabel(f.p)}</span>}
       label={`${L('Συνομιλία', 'Chat')}: ${fullName(f)}`}
-      empty={LT('Γράψε κάτι στον/στην {name} 👋', 'Say something to {name} 👋', { name: f.name })}
+      empty={Lv('Γράψε κάτι στον/στην {name} 👋', 'Say something to {name} 👋', { name: f.name })}
       onSend={(text) => socialSend({ t: 'send', peer: f.id, text })}
       onRead={() => socialSend({ t: 'read', peer: f.id })}
       onDelete={(mid) => socialSend({ t: 'delmsg', peer: f.id, mid })}
@@ -225,7 +225,7 @@ function FriendChat({ f, min }: { f: Friend; min: boolean }) {
           danger: true,
           disabled: !ok,
           onClick: () => {
-            if (window.confirm(LT('Να σβηστεί όλη η συνομιλία με τον/την {name}; Σβήνεται και για τους δύο, οριστικά.', 'Delete the whole conversation with {name}? It is deleted for both of you, permanently.', { name: fullName(f) })))
+            if (window.confirm(L(`Να σβηστεί όλη η συνομιλία με τον/την ${fullName(f)}; Σβήνεται και για τους δύο, οριστικά.`, `Delete the whole conversation with ${fullName(f)}? It is deleted for both of you, permanently.`)))
               socialSend({ t: 'clear', peer: f.id });
           },
         },
@@ -245,9 +245,9 @@ function TeamChat({ t, min }: { t: TeamRow; min: boolean }) {
       names
       avatar={<TeamAvatar t={t} size={24} />}
       title={t.name}
-      sub={<span className="fr-status">{t.count === 1 ? L('1 μέλη', '1 member') : LT('{count} μέλη', '{count} members', { count: t.count })}</span>}
+      sub={<span className="fr-status">{L(`${t.count} μέλη`, `${t.count} members`)}</span>}
       label={`${L('Συνομιλία', 'Chat')}: ${t.name}`}
-      empty={LT('Γράψε κάτι στην ομάδα «{name}» 👋', 'Say something to “{name}” 👋', { name: t.name })}
+      empty={L(`Γράψε κάτι στην ομάδα «${t.name}» 👋`, `Say something to “${t.name}” 👋`)}
       onSend={(text) => socialSend({ t: 'team_send', team: t.id, text })}
       onRead={() => socialSend({ t: 'team_read', team: t.id })}
       onDelete={(mid) => socialSend({ t: 'team_delmsg', team: t.id, mid })}
@@ -265,7 +265,7 @@ function TeamChat({ t, min }: { t: TeamRow; min: boolean }) {
                 danger: true,
                 disabled: !ok,
                 onClick: () => {
-                  if (window.confirm(LT('Να σβηστεί όλο το chat της ομάδας «{name}»; Σβήνεται για όλα τα μέλη, οριστικά.', 'Delete the whole chat of “{name}”? It is deleted for all members, permanently.', { name: t.name })))
+                  if (window.confirm(L(`Να σβηστεί όλο το chat της ομάδας «${t.name}»; Σβήνεται για όλα τα μέλη, οριστικά.`, `Delete the whole chat of “${t.name}”? It is deleted for all members, permanently.`)))
                     socialSend({ t: 'team_clear', team: t.id });
                 },
               },
@@ -277,7 +277,7 @@ function TeamChat({ t, min }: { t: TeamRow; min: boolean }) {
 }
 
 interface ChatWinProps {
-  /** κλειδί του chat στο store (φίλος ή «t:<ομάδα>») */
+  /** chat key in the store (friend or "t:<team>") */
   ckey: string;
   min: boolean;
   unread: number;
@@ -286,7 +286,7 @@ interface ChatWinProps {
   sub: ReactNode;
   label: string;
   empty: string;
-  /** chat ομάδας: φαίνεται ποιος γράφει */
+  /** team chat: shows who is typing */
   names?: boolean;
   team?: string;
   onSend: (text: string) => boolean;
@@ -310,7 +310,7 @@ function ChatWin({ ckey, min, unread, avatar, title, sub, label, empty, names, t
   const readRef = useRef(onRead);
   readRef.current = onRead;
 
-  // αδιάβαστα: διαβάστηκαν όταν το chat είναι ανοιχτό και το παράθυρο έχει την εστίαση
+  // unread: marked as read when the chat is open and the window is focused
   useEffect(() => {
     if (min || !unread) return;
     const mark = () => document.hasFocus() && readRef.current();
@@ -319,7 +319,7 @@ function ChatWin({ ckey, min, unread, avatar, title, sub, label, empty, names, t
     return () => window.removeEventListener('focus', mark);
   }, [min, unread]);
 
-  // κάτω-κάτω με κάθε νέο μήνυμα (αν ήμασταν ήδη κάτω)
+  // scroll to bottom on each new message (if already at the bottom)
   useEffect(() => {
     const el = listRef.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
@@ -405,7 +405,7 @@ function ChatWin({ ckey, min, unread, avatar, title, sub, label, empty, names, t
               const sep = d !== lastDay;
               lastDay = d;
               const mine = m.from === me?.id;
-              // στην ομάδα: το όνομα πάνω από τα μηνύματα κάποιου άλλου (μία φορά για συνεχόμενα)
+              // in team chat: show the sender's name above someone else's messages (once for consecutive ones)
               const showName = names && !mine && (sep || lastFrom !== m.from);
               lastFrom = m.from;
               return (
@@ -418,6 +418,8 @@ function ChatWin({ ckey, min, unread, avatar, title, sub, label, empty, names, t
                     team={team}
                     onDelete={() => onDelete(m.id)}
                     onReport={() => openReport(team ? { team, mid: m.id } : { id: ckey, mid: m.id }, `${L('Μήνυμα από', 'Message from')} ${names ? (m.name ?? '?') : title}`)}
+                    // the window would cover the game's own chat in "Play", even minimised
+                    onJoinGame={() => closeChat(ckey)}
                   />
                 </div>
               );
@@ -434,7 +436,7 @@ function ChatWin({ ckey, min, unread, avatar, title, sub, label, empty, names, t
             <button type="button" className={`sa-icon-btn sa-emoji-btn${emojis ? ' on' : ''}`} title="Emoji" aria-pressed={emojis} onClick={() => setEmojis((o) => !o)}>
               😊
             </button>
-            {/* chat φίλου: το ckey είναι ο φίλος· chat ομάδας: το team */}
+            {/* friend chat: ckey is the friend; team chat: team */}
             <button type="button" className="sa-icon-btn" disabled={!ok} title={L('Αποστολή βάσης ή βιβλίου…', 'Send a database or book…')} aria-label={L('Αποστολή βάσης ή βιβλίου', 'Send a database or book')} onClick={() => openSend(team ? { team } : { peer: ckey })}>
               <Paperclip size={15} />
             </button>
@@ -462,7 +464,7 @@ function ChatWin({ ckey, min, unread, avatar, title, sub, label, empty, names, t
   );
 }
 
-function Bubble({ m, mine, team, onDelete, onReport }: { m: DmMsg; mine: boolean; team?: string; onDelete: () => void; onReport: () => void }) {
+function Bubble({ m, mine, team, onDelete, onReport, onJoinGame }: { m: DmMsg; mine: boolean; team?: string; onDelete: () => void; onReport: () => void; onJoinGame: () => void }) {
   const inv = parseInvite(m);
   const file = parseFile(m);
   const del = mine ? (
@@ -483,7 +485,7 @@ function Bubble({ m, mine, team, onDelete, onReport }: { m: DmMsg; mine: boolean
           <b>{file.name}</b>
           <span className="faint small">
             <br />
-            {gamesText(file.games)} · {fmtBytes(file.size)} · {days > 0 ? (days === 1 ? L('λήγει σε 1 μέρα', 'expires in 1 day') : LT('λήγει σε {days} μέρες', 'expires in {days} days', { days })) : L('έληξε', 'expired')}
+            {gamesText(file.games)} · {fmtBytes(file.size)} · {days > 0 ? L(`λήγει σε ${days} ${days === 1 ? 'μέρα' : 'μέρες'}`, `expires in ${days} ${days === 1 ? 'day' : 'days'}`) : L('έληξε', 'expired')}
           </span>
         </span>
         {days > 0 && !mine && (
@@ -502,7 +504,9 @@ function Bubble({ m, mine, team, onDelete, onReport }: { m: DmMsg; mine: boolean
         {inv.kind === 'game' ? <Swords size={15} aria-hidden /> : <Radio size={15} aria-hidden />}
         <span>
           {inv.kind === 'game'
-            ? L('Πρόσκληση σε παρτίδα', 'Invitation to a game')
+            ? team
+              ? L('Ανοιχτή πρόκληση στην ομάδα', 'Open challenge to the team')
+              : L('Πρόσκληση σε παρτίδα', 'Invitation to a game')
             : team
               ? L('Κοινή ανάλυση για την ομάδα', 'Shared analysis for the team')
               : L('Πρόσκληση σε κοινή ανάλυση', 'Invitation to a shared analysis')}
@@ -519,7 +523,14 @@ function Bubble({ m, mine, team, onDelete, onReport }: { m: DmMsg; mine: boolean
           )}
         </span>
         {!mine && fresh && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => acceptInvite(m, team)}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              acceptInvite(m, team);
+              if (inv.kind === 'game') onJoinGame();
+            }}
+          >
             {L('Μπες', 'Join')}
           </button>
         )}

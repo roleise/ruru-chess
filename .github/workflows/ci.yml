@@ -34,7 +34,10 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix private-mcp --omit=dev --ignore-scripts
+          npm ci --prefix private-mcp/mcp --ignore-scripts
 
       - name: Check Electron main script
         run: node --check electron/main.cjs

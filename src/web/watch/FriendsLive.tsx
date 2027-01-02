@@ -1,13 +1,13 @@
 /**
- * Watch Live (φάση 3): κάρτες «Φίλοι live».
- * - Lichess: οι φίλοι που παίζουν τώρα, με 👁 για τη live σκακιέρα (το Lichess τη δίνει 3 κινήσεις πίσω).
- * - Chess.com: το δημόσιο API τους δεν δίνει live παρτίδες σε εξέλιξη, οπότε οι daily (αλληλογραφίας) σε εξέλιξη
- *   και η παρτίδα που μόλις τελείωσε (τις τελευταίες 3 ώρες), που ανοίγει στο Ruru.
+ * Watch Live (phase 3): "Friends live" cards.
+ * - Lichess: friends currently playing, with 👁 for the live board (Lichess delays it by 3 moves).
+ * - Chess.com: their public API does not expose live games in progress, so active daily (correspondence)
+ *   games and the most recently finished game (within the last 3 hours), which opens in Ruru.
  */
 import { useEffect, type ReactNode } from 'react';
 import { ExternalLink, Eye, FolderOpen, Radio } from 'lucide-react';
 import type { Friend } from '../../core/social.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { newTabId, useApp } from '../store.ts';
 import type { LiveSource } from './useLive.ts';
 import { openLink } from '../components/About.tsx';
@@ -41,10 +41,10 @@ interface CcUser {
   error?: string;
 }
 
-/** «180+2» → «3+2», «1/86400» → «Daily 1 μέρα». */
+/** "180+2" -> "3+2", "1/86400" -> "Daily 1 day". */
 function ccClock(g: CcGame): string {
   const [a, b] = g.tc.split(/[+/]/).map(Number);
-  if (g.tc.includes('/')) return LT("Daily {days} μέρ.", "Daily {days}d", { days: Math.round((b || 86400) / 86400) });
+  if (g.tc.includes('/')) return L(`Daily ${Math.round((b || 86400) / 86400)} μέρ.`, `Daily ${Math.round((b || 86400) / 86400)}d`);
   if (!Number.isFinite(a)) return g.cls;
   const base = a >= 60 ? String(a / 60) : `${a}″`;
   return `${base}+${Number.isFinite(b) ? b : 0}`;
@@ -58,7 +58,7 @@ function ccResult(g: CcGame): string {
 
 function ago(t: number): string {
   const m = Math.max(1, Math.round((Date.now() - t) / 60_000));
-  return m < 60 ? LT("πριν {minutes}′", "{minutes} min ago", { minutes: m }) : LT("πριν {hours} ώρ.", "{hours} h ago", { hours: Math.round(m / 60) });
+  return m < 60 ? L(`πριν ${m}′`, `${m} min ago`) : L(`πριν ${Math.round(m / 60)} ώρ.`, `${Math.round(m / 60)} h ago`);
 }
 
 export function FriendsLive({
@@ -79,7 +79,7 @@ export function FriendsLive({
   const li = friends.filter((f) => f.acc?.lichess);
   const cc = friends.filter((f) => f.acc?.chesscom);
 
-  // και η δική μου παρτίδα (κάρτα «εσύ»)
+  // and my own game ("you" card)
   const me = useSocial((s) => s.me);
   const myLichess = useMyLichess();
   const myGame = myLichess ? users[myLichess.toLowerCase()]?.playing : undefined;
@@ -94,7 +94,7 @@ export function FriendsLive({
     const g = users[f.acc!.lichess!.toLowerCase()]?.playing;
     return g ? [{ f, g }] : [];
   });
-  // ο αριθμός κίνησης στις κάρτες (ένα αίτημα ανά παρτίδα, το πολύ μία φορά το λεπτό)
+  // the move number on the cards (one request per game, at most once per minute)
   const ids = [...(myGame?.id ? [myGame.id] : []), ...playing.flatMap((p) => (p.g.id ? [p.g.id] : []))].slice(0, 8);
   useEffect(() => {
     if (active) for (const id of ids) loadGameInfo(id);
@@ -105,7 +105,7 @@ export function FriendsLive({
   const ccCards = cc.flatMap((f) => {
     const u = byCc.get(f.acc!.chesscom!.toLowerCase());
     if (!u) return [];
-    // daily: έως 3 ανά φίλο, πρώτα όσες λήγουν νωρίτερα
+    // daily: up to 3 per friend, sorted by earliest expiration
     const daily = [...u.daily].sort((a, b) => (a.moveBy ?? Infinity) - (b.moveBy ?? Infinity)).slice(0, 3);
     return [...u.recent.map((g) => ({ f, g, kind: 'recent' as const })), ...daily.map((g) => ({ f, g, kind: 'daily' as const }))];
   });
@@ -134,7 +134,7 @@ export function FriendsLive({
   else if (status === 'open' && !li.length && !cc.length) note = L('Κανένας φίλος δεν έχει δηλώσει ακόμη Lichess ή Chess.com.', 'No friend has added Lichess or Chess.com yet.');
   else if (!playing.length && !ccCards.length) note = L('Κανένας φίλος δεν παίζει αυτή τη στιγμή.', 'No friend is playing right now.');
 
-  // χωρίς Φίλους μένει μόνο η δική μου παρτίδα, όταν παίζω
+  // with no Friends, only my own game remains when playing
   if (!SOCIAL && !myGame) return null;
   const title = SOCIAL ? L('Φίλοι live', 'Friends live') : L('Η παρτίδα μου', 'My game');
   return (
@@ -219,12 +219,12 @@ export function FriendsLive({
               f,
               kind === 'daily' ? (
                 <>
-                  {LT("{clock} στο Chess.com με {name}", "{clock} on Chess.com vs {name}", { clock: ccClock(g), name: opp.user })}
-                  {toMove && <span className="faint"> · {LT("στην κίνηση: {side}", "to move: {side}", { side: toMove })}</span>}
+                  {L(`${ccClock(g)} στο Chess.com με ${opp.user}`, `${ccClock(g)} on Chess.com vs ${opp.user}`)}
+                  {toMove && <span className="faint"> · {L(`στην κίνηση: ${toMove}`, `to move: ${toMove}`)}</span>}
                 </>
               ) : (
                 <>
-                  {LT("Έπαιξε {clock} στο Chess.com με {name}", "Played {clock} on Chess.com vs {name}", { clock: ccClock(g), name: opp.user })} · <b>{ccResult(g)}</b>
+                  {L(`Έπαιξε ${ccClock(g)} στο Chess.com με ${opp.user}`, `Played ${ccClock(g)} on Chess.com vs ${opp.user}`)} · <b>{ccResult(g)}</b>
                   {g.end && <span className="faint"> · {ago(g.end)}</span>}
                 </>
               ),

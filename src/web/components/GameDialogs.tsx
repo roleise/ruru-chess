@@ -1,19 +1,24 @@
-/** Διάλογοι του παραθύρου σκακιέρας. */
+/** Dialogs for the board window. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BLACK_BIT, F_NULL, Position, START_FEN, BISHOP, KING, KNIGHT, PAWN, QUEEN, ROOK, chess960Fen } from '../../core/chess.ts';
 import type { GameNode } from '../../core/game.ts';
 import { EVAL_NAGS, MOVE_NAGS, NAG_NAMES, OTHER_NAGS, nagGroup, nagSymbol } from '../../core/nag.ts';
 import { MEDALS, medalsToText, textToMedals } from '../../core/medals.ts';
-import { api, pickFiles, type DbInfo } from '../api.ts';
-import { L, LT, fmtNum } from '../i18n.ts';
-import { AutocompleteInput, type DictName } from './AutocompleteInput.tsx';
-import { useApp } from '../store.ts';
+import { formatPgnDate, parsePgnDate } from '../../core/pgnDate.ts';
+import { api, pickFiles, type DbInfo, type Settings } from '../api.ts';
+import { asPng, findDiagrams } from '../books/findDiagrams.ts';
+import { ScanPack, type PackInfo } from '../books/ScanPack.tsx';
+import { L, Ls, fmtNum } from '../i18n.ts';
+import { useMaia2 } from '../play/maia2.ts';
+import { reportError, useApp } from '../store.ts';
 import type { GameController } from '../gameModel.ts';
 import { Board, pieceUrl } from './Board.tsx';
-import { Dialog, Field, WinDialog } from './ui.tsx';
+import { AutocompleteInput, todayPgnDate, type DictName } from './AutocompleteInput.tsx';
+export { todayPgnDate };
+import { Dialog, Field, NumberInput, WinDialog } from './ui.tsx';
 
 // ---------------------------------------------------------------------------
-// Παλέτα συμβόλων
+// Symbol palette
 
 export function NagPalette({ ctrl, node }: { ctrl: GameController; node: GameNode }) {
   const group = (nags: number[]) =>
@@ -47,7 +52,7 @@ export function NagPalette({ ctrl, node }: { ctrl: GameController; node: GameNod
 }
 
 // ---------------------------------------------------------------------------
-// Σχόλιο
+// Comment
 
 export function CommentDialog({ ctrl, node, before, onClose }: { ctrl: GameController; node: GameNode; before: boolean; onClose: () => void }) {
   const initial = before ? node.preComment : node.comment;
@@ -62,11 +67,16 @@ export function CommentDialog({ ctrl, node, before, onClose }: { ctrl: GameContr
   };
   return (
     <Dialog
-      title={node.isRoot ? L('Σχόλιο παρτίδας', 'Game comment') : before ? LT('Σχόλιο πριν από το {move}', 'Comment before {move}', { move: node.san }) : LT('Σχόλιο μετά το {move}', 'Comment after {move}', { move: node.san })}
+      title={node.isRoot ? L('Σχόλιο παρτίδας', 'Game comment') : before ? L(`Σχόλιο πριν από το ${node.san}`, `Comment before ${node.san}`) : L(`Σχόλιο μετά το ${node.san}`, `Comment after ${node.san}`)}
       onClose={onClose}
+      dirty={text !== initial}
       footer={
         <>
-          {initial.trim().length > 0 && <button className="danger" style={{ marginRight: 'auto' }} onClick={remove}>{L('Διαγραφή', 'Delete')}</button>}
+          {initial.trim().length > 0 && (
+            <button className="danger" style={{ marginRight: 'auto' }} onClick={remove}>
+              {L('Διαγραφή', 'Delete')}
+            </button>
+          )}
           <button onClick={onClose}>{L('Άκυρο', 'Cancel')}</button>
           <button className="primary" onClick={save}>
             OK
@@ -90,7 +100,7 @@ export function CommentDialog({ ctrl, node, before, onClose }: { ctrl: GameContr
 }
 
 // ---------------------------------------------------------------------------
-// Κεφαλίδα παρτίδας
+// Game header
 
 const MAIN_TAGS: Array<[string, string, string]> = [
   ['White', 'Λευκά', 'White'],
@@ -105,26 +115,30 @@ const MAIN_TAGS: Array<[string, string, string]> = [
   ['Annotator', 'Σχολιαστής', 'Annotator'],
 ];
 
-const TAG_DICT: Partial<Record<string, DictName>> = { White: 'players', Black: 'players', Event: 'events', Site: 'sites', Annotator: 'annotators' };
+const TAG_DICT: Partial<Record<string, DictName>> = {
+  White: 'players',
+  Black: 'players',
+  Event: 'events',
+  Site: 'sites',
+  Annotator: 'annotators',
+};
 
-/** Τρέχουσα τοπική ημερομηνία στη μορφή PGN. */
-export function todayPgnDate(d: Date = new Date()): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}.${m}.${day}`;
-}
-
-/** `onOk`: αντί για `onClose` μετά το OK (π.χ. η πρώτη αποθήκευση συνεχίζει) */
+/** `onOk`: called instead of `onClose` after OK (e.g. first save continues) */
 export function HeaderDialog({ ctrl, dbId, onClose, onOk }: { ctrl: GameController; dbId?: string | null; onClose: () => void; onOk?: () => void }) {
   const library = useApp((s) => s.library);
   const settings = useApp((s) => s.settings);
   const ui = (settings?.ui ?? {}) as Record<string, unknown>;
   const acDbId = useMemo(() => {
-    if (dbId && library.some((d) => d.id === dbId && !d.busy)) return dbId;
+    if (dbId) {
+      const hit = library.find((d) => d.id === dbId && !d.busy);
+      if (hit) return hit.id;
+    }
     const last = typeof ui.lastSaveDb === 'string' ? library.find((d) => d.id === ui.lastSaveDb && !d.busy) : undefined;
-    return last?.id ?? (library.find((d) => !d.busy && d.games > 0) ?? library.find((d) => !d.busy))?.id ?? null;
+    if (last) return last.id;
+    const first = library.find((d) => !d.busy && d.games > 0) ?? library.find((d) => !d.busy);
+    return first?.id ?? null;
   }, [dbId, library, ui.lastSaveDb]);
+
   const [h, setH] = useState<Record<string, string>>({ ...ctrl.game.headers });
   const [newKey, setNewKey] = useState('');
   const set = (k: string, v: string) => setH((x) => ({ ...x, [k]: v }));
@@ -135,6 +149,7 @@ export function HeaderDialog({ ctrl, dbId, onClose, onOk }: { ctrl: GameControll
     <Dialog
       title={L('Στοιχεία παρτίδας', 'Game data')}
       onClose={onClose}
+      dirty={Object.keys(h).some((k) => (h[k] ?? '') !== (ctrl.game.headers[k] ?? ''))}
       width={620}
       footer={
         <>
@@ -144,6 +159,9 @@ export function HeaderDialog({ ctrl, dbId, onClose, onOk }: { ctrl: GameControll
             onClick={() => {
               const clean: Record<string, string> = {};
               for (const [k, v] of Object.entries(h)) if (v !== undefined && v !== '') clean[k] = v;
+              // "26/12/2026" as other programs read it: 2026.12.26
+              const date = parsePgnDate(clean.Date);
+              if (date) clean.Date = formatPgnDate(date);
               ctrl.setHeaders(clean);
               (onOk ?? onClose)();
             }}
@@ -154,19 +172,30 @@ export function HeaderDialog({ ctrl, dbId, onClose, onOk }: { ctrl: GameControll
       }
     >
       <div className="form-grid">
-        {MAIN_TAGS.map(([k, el, en]) => (
-          <Field key={k} label={L(el, en)}>
-            {k === 'Date' ? (
-              <div className="date-input-row">
-                <input value={h[k] ?? ''} onChange={(e) => set(k, e.target.value)} placeholder="2024.05.17" />
-                <button type="button" className="small-btn date-today-btn" onClick={() => set('Date', todayPgnDate())}
-                  title={L('Συμπλήρωση σημερινής ημερομηνίας (ΕΕΕΕ.ΜΜ.ΗΗ)', 'Fill in today’s date (YYYY.MM.DD)')}>
-                  {L('Σήμερα', 'Today')}
-                </button>
-              </div>
-            ) : TAG_DICT[k] ? <AutocompleteInput value={h[k] ?? ''} onChange={(v) => set(k, v)} dbId={acDbId} kind={TAG_DICT[k]} ariaLabel={L(el, en)} /> : <input value={h[k] ?? ''} onChange={(e) => set(k, e.target.value)} />}
-          </Field>
-        ))}
+        {MAIN_TAGS.map(([k, el, en]) => {
+          const dict = TAG_DICT[k];
+          return (
+            <Field key={k} label={L(el, en)}>
+              {k === 'Date' ? (
+                <div className="date-input-row">
+                  <input value={h[k] ?? ''} onChange={(e) => set(k, e.target.value)} placeholder="2026.12.13" />
+                  <button
+                    type="button"
+                    className="small-btn date-today-btn"
+                    onClick={() => set('Date', todayPgnDate())}
+                    title={L('Συμπλήρωση σημερινής ημερομηνίας (ΕΕΕΕ.ΜΜ.ΗΗ)', 'Fill in today’s date (YYYY.MM.DD)')}
+                  >
+                    {L('Σήμερα', 'Today')}
+                  </button>
+                </div>
+              ) : dict ? (
+                <AutocompleteInput value={h[k] ?? ''} onChange={(v) => set(k, v)} dbId={acDbId} kind={dict} ariaLabel={L(el, en)} />
+              ) : (
+                <input value={h[k] ?? ''} onChange={(e) => set(k, e.target.value)} />
+              )}
+            </Field>
+          );
+        })}
         <Field label={L('Αποτέλεσμα', 'Result')}>
           <select value={h.Result ?? '*'} onChange={(e) => set('Result', e.target.value)}>
             <option value="1-0">1-0</option>
@@ -197,7 +226,7 @@ export function HeaderDialog({ ctrl, dbId, onClose, onOk }: { ctrl: GameControll
         <button
           disabled={!newKey}
           onClick={() => {
-            set(newKey, '');
+            set(newKey, h[newKey] ?? '');
             setNewKey('');
           }}
         >
@@ -209,22 +238,22 @@ export function HeaderDialog({ ctrl, dbId, onClose, onOk }: { ctrl: GameControll
 }
 
 // ---------------------------------------------------------------------------
-// Θέση (επεξεργασία θέσης)
+// Position (position editor)
 
 const PALETTE = [KING, QUEEN, ROOK, BISHOP, KNIGHT, PAWN];
 
-/** Γιατί δεν στήνεται μια θέση («Στήσε θέση», διάγραμμα βιβλίου)· null: στήνεται. */
+/** Why a position cannot be set up ("Set up position", book diagram); null if valid. */
 export function setupProblem(fen: string): string | null {
   const rows = fen.split(' ')[0].split('/');
   if (!rows.join('').includes('K') || !rows.join('').includes('k')) return L('Τοποθέτησε και τους δύο βασιλιάδες.', 'Place both kings.');
   try {
     const p = Position.fromFen(fen);
-    // ο παίκτης που δεν παίζει δεν μπορεί να είναι σε σαχ
+    // the side not to move cannot be in check
     if (p.isAttacked(p.kingSq[p.turn ^ 1], p.turn)) return L('Ο βασιλιάς της πλευράς που δεν παίζει είναι σε σαχ.', 'The side not to move is in check.');
     if (/[pP]/.test(rows[0] ?? '') || /[pP]/.test(rows[7] ?? '')) return L('Πιόνι στην πρώτη ή τελευταία γραμμή.', 'Pawn on first or last rank.');
     return null;
   } catch (e) {
-    return (e as Error).message;
+    return Ls((e as Error).message);
   }
 }
 
@@ -255,7 +284,10 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
   const [moveNo, setMoveNo] = useState(init.move);
   const [brush, setBrush] = useState<number>(PAWN);
   const [fenText, setFenText] = useState('');
+  const [fenError, setFenError] = useState('');
   const [flipped, setFlipped] = useState(false);
+  const [picture, setPicture] = useState<'' | 'pack' | 'reading' | 'none' | 'done'>('');
+  const pictureInput = useRef<HTMLInputElement>(null);
 
   const fen = useMemo(() => {
     let s = '';
@@ -277,18 +309,47 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
     return `${s} ${turn ? 'b' : 'w'} ${castling || '-'} ${ep || '-'} 0 ${moveNo}`;
   }, [board, turn, castling, ep, moveNo]);
 
-  useEffect(() => setFenText(fen), [fen]);
+  const [first] = useState(fen);
+  useEffect(() => {
+    setFenText(fen);
+    setFenError('');
+  }, [fen]);
 
-  const validation = useMemo(() => setupProblem(fen), [fen]);
+  const problem = useMemo(() => setupProblem(fen), [fen]);
+  const validation = fenError || problem;
 
   const apply = (sq: number, button: number) => {
     const b = board.slice();
     if (button === 2) b[sq] = 0;
     else if (brush === 0) b[sq] = 0;
     else b[sq] = b[sq] === brush ? 0 : brush;
-    // ένας βασιλιάς ανά χρώμα
+    // one king per color
     if ((brush & 7) === KING && button !== 2) for (let s = 0; s < 128; s++) if (s !== sq && b[s] === brush) b[s] = 0;
     setBoard(b);
+  };
+
+  /** Pictures are read by the Scan Pack: without it, only where there is none for this system. */
+  const scanPack = () => api.get<PackInfo>('/api/book/scanpack');
+  const choosePicture = async () => {
+    const pack = await scanPack();
+    if (pack.supported && !pack.installed) setPicture('pack');
+    else pictureInput.current?.click();
+  };
+  const readPicture = async (file: File) => {
+    setPicture('reading');
+    try {
+      const [found] = await findDiagrams(await asPng(file));
+      if (!found || (found.source !== 'net' && (await scanPack()).supported)) return setPicture('none');
+      const p = parse(found.fen);
+      setBoard(p.board);
+      setCastling(p.castling === '-' ? '' : p.castling);
+      setEp('-');
+      setMoveNo(1);
+      setPicture('done');
+    } catch (e) {
+      setPicture('');
+      reportError(e);
+    }
   };
 
   const toggleCastle = (c: string) => setCastling((x) => (x.includes(c) ? x.replace(c, '') : 'KQkq'.split('').filter((k) => k === c || x.includes(k)).join('')));
@@ -297,6 +358,7 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
     <Dialog
       title={L('Θέση', 'Set up position')}
       onClose={onClose}
+      dirty={fen !== first}
       width={860}
       footer={
         <>
@@ -311,6 +373,18 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
       <div className="setup">
         <div className="setup-board">
           <Board fen={fen} orientation={flipped ? 'black' : 'white'} movable="none" theme={settings?.boardTheme} pieceSet={settings?.pieceSet} onSquareClick={apply} frame={false} />
+          {picture === 'pack' && (
+            <>
+              <div className="small">{L('Για τις θέσεις από εικόνες χρειάζεται μία δωρεάν λήψη, μόνο την πρώτη φορά.', 'Positions from images need one free download, only the first time.')}</div>
+              <ScanPack variant="picture" />
+            </>
+          )}
+          {picture === 'none' && (
+            <div className="small error-text" role="alert">
+              {L('Δεν βρέθηκε σκακιέρα στην εικόνα. Κόψε την κοντά στη σκακιέρα και δοκίμασε ξανά.', 'No chess board was found in the image. Crop it close to the board and try again.')}
+            </div>
+          )}
+          {picture === 'done' && <div className="small">{L('Έλεγξε τη θέση και διάλεξε ποιος παίζει.', 'Check the position and choose who is to move.')}</div>}
         </div>
         <div className="setup-side">
           <div className="palette">
@@ -332,7 +406,13 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
           </div>
           <div className="muted tiny">{L('Αριστερό κλικ: τοποθέτηση · δεξί κλικ: αφαίρεση', 'Left click: place · right click: remove')}</div>
           <Field label={L('Παίζουν', 'To move')}>
-            <select value={turn} onChange={(e) => setTurn(Number(e.target.value))}>
+            <select
+              value={turn}
+              onChange={(e) => {
+                setTurn(Number(e.target.value));
+                setEp('-');
+              }}
+            >
               <option value={0}>{L('Λευκά', 'White')}</option>
               <option value={1}>{L('Μαύρα', 'Black')}</option>
             </select>
@@ -362,12 +442,16 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
             </select>
           </Field>
           <Field label={L('Αριθμός κίνησης', 'Move number')}>
-            <input type="number" min={1} value={moveNo} onChange={(e) => setMoveNo(Math.max(1, Number(e.target.value) || 1))} />
+            <NumberInput min={1} value={moveNo} onChange={setMoveNo} />
           </Field>
           <Field label="FEN" wide>
             <input
               value={fenText}
-              onChange={(e) => setFenText(e.target.value)}
+              onChange={(e) => {
+                setFenText(e.target.value);
+                setFenError('');
+              }}
+              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
               onBlur={() => {
                 try {
                   const p = parse(Position.fromFen(fenText).fen());
@@ -376,8 +460,8 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
                   setCastling(p.castling === '-' ? '' : p.castling);
                   setEp(p.ep);
                   setMoveNo(p.move);
-                } catch {
-                  setFenText(fen);
+                } catch (e) {
+                  setFenError(Ls((e as Error).message));
                 }
               }}
             />
@@ -410,7 +494,7 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
               setEp('-');
             }}>{L('Άδεια σκακιέρα', 'Empty board')}</button>
             <button onClick={() => {
-              // αντιστροφή χρωμάτων
+              // swap colors
               const b = new Int8Array(128);
               for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
                 const p = board[r * 16 + f];
@@ -418,10 +502,26 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
               }
               setBoard(b);
               setTurn(turn ^ 1);
+              setCastling('KQkq'.split('').filter((k) => castling.includes(k === k.toUpperCase() ? k.toLowerCase() : k.toUpperCase())).join(''));
+              setEp(ep === '-' ? '-' : ep[0] + (9 - Number(ep[1])));
             }}>{L('Αντιστροφή χρωμάτων', 'Swap colours')}</button>
             <button className={flipped ? 'on' : ''} aria-pressed={flipped} onClick={() => setFlipped((f) => !f)}>
               {L('Γύρισμα σκακιέρας', 'Flip board')}
             </button>
+            <button disabled={picture === 'reading'} onClick={() => void choosePicture().catch(reportError)}>
+              {picture === 'reading' ? L('Ανάγνωση της εικόνας…', 'Reading the image…') : L('Από εικόνα…', 'From an image…')}
+            </button>
+            <input
+              ref={pictureInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void readPicture(file);
+              }}
+            />
           </div>
         </div>
       </div>
@@ -430,20 +530,21 @@ export function SetupDialog({ initialFen, onClose, onDone }: { initialFen: strin
 }
 
 // ---------------------------------------------------------------------------
-// Αποθήκευση
+// Save
 
 /**
- * «Επιλογή βάσης»: λίστα με τις βάσεις, OK / Νέα βάση… / Άκυρο. Η παρτίδα
- * αποθηκεύεται ως νέα στη βάση που διαλέγεις (διπλό κλικ ή Enter = OK).
+ * "Select database": list of databases, OK / New database... / Cancel. The game
+ * is saved as a new entry in the selected database (double-click or Enter = OK).
  */
-export function SaveDialog({ ctrl, source, onClose, onSaved }: { ctrl: GameController; source?: { dbId: string; gameId: number }; onClose: () => void; onSaved: (dbId: string, gameId: number) => void }) {
+export function SaveDialog({ ctrl, source, onClose, onSaved, botGame = false }: { ctrl: GameController; source?: { dbId: string; gameId: number }; onClose: () => void; onSaved: (dbId: string, gameId: number) => void; botGame?: boolean }) {
   const library = useApp((s) => s.library);
   const settings = useApp((s) => s.settings);
-  const writable = library.filter((d) => !d.busy);
   const ui = (settings?.ui ?? {}) as Record<string, unknown>;
+  const writable = library.filter((d) => !d.busy && (!botGame || d.kind === 'mygames' ||
+    (d.kind === 'user' && d.origin !== 'book' && d.id !== ui.referenceDb)));
   const last = writable.find((d) => d.id === ui.lastSaveDb);
   const mine = writable.find((d) => d.kind === 'mygames');
-  const [target, setTarget] = useState(source?.dbId ?? last?.id ?? mine?.id ?? writable[0]?.id ?? '');
+  const [target, setTarget] = useState(source?.dbId ?? (botGame ? mine?.id : last?.id) ?? mine?.id ?? writable[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -457,7 +558,9 @@ export function SaveDialog({ ctrl, source, onClose, onSaved }: { ctrl: GameContr
     setBusy(true);
     setErr(null);
     try {
-      const r = await api.post<{ ids: number[] }>(`/api/db/${dbId}/games`, { pgn: ctrl.pgn() });
+      const r = botGame
+        ? { ids: [(await api.post<{ id: number }>(`/api/mcp-board/db/${dbId}/save-copy`, { pgn: ctrl.pgn() })).id] }
+        : await api.post<{ ids: number[] }>(`/api/db/${dbId}/games`, { pgn: ctrl.pgn() });
       if (ui.lastSaveDb !== dbId) void useApp.getState().saveUi({ lastSaveDb: dbId }).catch(() => {});
       ctrl.markSaved();
       onSaved(dbId, r.ids[0]);
@@ -467,7 +570,7 @@ export function SaveDialog({ ctrl, source, onClose, onSaved }: { ctrl: GameContr
       setBusy(false);
     }
   };
-  // «Νέα βάση…»: όνομα και φάκελος από το παράθυρο των Windows, και αποθήκευση εκεί
+  // "New database...": pick name and folder via the Windows dialog, and save there
   const newDb = async () => {
     setErr(null);
     try {
@@ -495,20 +598,20 @@ export function SaveDialog({ ctrl, source, onClose, onSaved }: { ctrl: GameContr
   };
   return (
     <WinDialog
-      title={L('Επιλογή βάσης', 'Select database')}
+      title={botGame ? L('Αποθήκευση της παρτίδας;', 'Save this game?') : L('Επιλογή βάσης', 'Select database')}
       width={460}
       onClose={onClose}
       footer={
         <>
           {err && <span className="error-text small">{err}</span>}
           <button className="win-btn default" disabled={busy || !target} onClick={() => void save(target)}>
-            OK
+            {botGame ? L('Αποθήκευση', 'Save') : 'OK'}
           </button>
           <button className="win-btn" disabled={busy} onClick={() => void newDb()}>
             {L('Νέα βάση…', 'New database…')}
           </button>
           <button className="win-btn" onClick={onClose}>
-            {L('Άκυρο', 'Cancel')}
+            {botGame ? L('Όχι', 'No') : L('Άκυρο', 'Cancel')}
           </button>
         </>
       }
@@ -530,9 +633,9 @@ export function SaveDialog({ ctrl, source, onClose, onSaved }: { ctrl: GameContr
 }
 
 // ---------------------------------------------------------------------------
-// Πλήρης ανάλυση / έλεγχος λαθών
+// Full game analysis / blunder check
 
-/** Οι κινήσεις της κύριας γραμμής σε UCI (ως την πρώτη κενή κίνηση). */
+/** Mainline moves in UCI format (up to the first null move). */
 export function mainlineUci(ctrl: GameController): string[] {
   const out: string[] = [];
   for (const n of ctrl.game.mainline()) {
@@ -543,32 +646,70 @@ export function mainlineUci(ctrl: GameController): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Παιχνίδι εναντίον μηχανής
+// Play against engine
 
 export interface PlaySettings {
-  engineId?: string;
+  color: 'white' | 'black';
   elo?: number;
   manualBoth?: boolean;
   engineBoth?: boolean;
   sessionNonce?: string;
   mcpScope?: string;
   engineSides?: { white?: {engineId:string;level:number;elo?:number;useBook?:boolean;book?:string;useTablebases?:boolean;resigns?:boolean}; black?: {engineId:string;level:number;elo?:number;useBook?:boolean;book?:string;useTablebases?:boolean;resigns?:boolean} };
-  color: 'white' | 'black';
+  /** Configured UCI engine id, or 'maia2' for Human Play (Maia-2). */
+  engineId?: string;
+  /** Human-readable name of the chosen engine (for PGN headers). */
+  engineName?: string;
+  /** Target Elo (1100-2000) when engineId === 'maia2'. */
+  maiaElo?: number;
   level: number;
   movetime: number;
-  /** ρολόι σε δευτερόλεπτα (βάση + προσαύξηση ανά κίνηση)· χωρίς ρολόι η μηχανή σκέφτεται movetime */
+  /** clock in seconds (base + increment per move); without a clock the engine uses movetime */
   clock: { base: number; inc: number } | null;
 }
 
-/** Χρονικοί έλεγχοι bullet / blitz / rapid (λεπτά + δευτερόλεπτα προσαύξησης). */
+/** Time controls for bullet / blitz / rapid (minutes + increment seconds). */
 const TIME_CONTROLS = ['1+0', '2+1', '3+0', '3+2', '5+0', '5+3', '10+0', '10+5', '15+10', '30+0'];
 
-export function PlayDialog({ onClose, onStart }: { onClose: () => void; onStart: (s: PlaySettings) => void }) {
-  const [color, setColor] = useState<'white' | 'black' | 'random'>('white');
-  const [level, setLevel] = useState(8);
-  const [movetime, setMovetime] = useState(1000);
-  const [tc, setTc] = useState('');
+/** The engine to play with: the one asked for, if it is still there, otherwise the default one. */
+const engineOf = (settings: Settings | null, maia2: boolean, id = ''): string => {
+  const engines = settings?.engines ?? [];
+  const there = id === 'maia2' ? maia2 : engines.some((e) => e.id === id);
+  return there ? id : settings?.defaultEngine || engines[0]?.id || (maia2 ? 'maia2' : '');
+};
+const engineNameOf = (settings: Settings | null, id: string, maiaElo: number): string =>
+  id === 'maia2' ? `Maia-2 (${maiaElo})` : (settings?.engines.find((e) => e.id === id)?.name ?? settings?.engines[0]?.name ?? 'Engine');
+
+/** The settings of the last game against the engine: with them the button under the board starts at once. */
+export function lastPlay(settings: Settings | null, maia2: boolean): Omit<PlaySettings, 'color'> {
+  const last = (settings?.ui as { enginePlay?: Partial<PlaySettings> } | undefined)?.enginePlay ?? {};
+  const engineId = engineOf(settings, maia2, last.engineId);
+  const maiaElo = last.maiaElo ?? 1500;
+  return {
+    engineId: engineId || undefined,
+    engineName: engineNameOf(settings, engineId, maiaElo),
+    maiaElo,
+    level: last.level ?? 8,
+    movetime: last.movetime ?? 1000,
+    clock: last.clock ?? null,
+  };
+}
+
+export function PlayDialog({ side, onClose, onStart }: { side: 'white' | 'black'; onClose: () => void; onStart: (s: PlaySettings) => void }) {
+  const settings = useApp((s) => s.settings);
+  const maia2 = useMaia2();
+  const engines = settings?.engines ?? [];
+  const [last] = useState(() => lastPlay(settings, true));
+  const [engineId, setEngineId] = useState(last.engineId ?? '');
+  const [maiaElo, setMaiaElo] = useState(last.maiaElo ?? 1500);
+  const [color, setColor] = useState<'white' | 'black' | 'random'>(side);
+  const [level, setLevel] = useState(last.level);
+  const [movetime, setMovetime] = useState(last.movetime);
+  const [tc, setTc] = useState(last.clock ? `${last.clock.base / 60}+${last.clock.inc}` : '');
   const clock = tc ? { base: Number(tc.split('+')[0]) * 60, inc: Number(tc.split('+')[1]) } : null;
+  const activeEngineId = engineOf(settings, Boolean(maia2?.installed), engineId);
+  const isMaia2 = activeEngineId === 'maia2';
+  const engineName = engineNameOf(settings, activeEngineId, maiaElo);
   return (
     <Dialog
       title={L('Παιχνίδι με τη μηχανή', 'Play against the engine')}
@@ -576,12 +717,40 @@ export function PlayDialog({ onClose, onStart }: { onClose: () => void; onStart:
       footer={
         <>
           <button onClick={onClose}>{L('Άκυρο', 'Cancel')}</button>
-          <button className="primary" onClick={() => onStart({ color: color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color, level, movetime, clock })}>
+          <button
+            className="primary"
+            onClick={() => {
+              void useApp.getState().saveUi({ enginePlay: { engineId: activeEngineId, maiaElo, level, movetime, clock } }).catch(reportError);
+              onStart({
+                color: color === 'random' ? (Math.random() < 0.5 ? 'white' : 'black') : color,
+                engineId: activeEngineId || undefined,
+                engineName,
+                ...(isMaia2 ? { maiaElo } : {}),
+                level,
+                movetime,
+                clock,
+              });
+            }}
+          >
             {L('Έναρξη', 'Start')}
           </button>
         </>
       }
     >
+      {(engines.length > 0 || maia2?.installed) && (
+        <Field label={L('Μηχανή', 'Engine')}>
+          <select value={activeEngineId} onChange={(e) => setEngineId(e.target.value)}>
+            {engines.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+            {maia2?.installed && (
+              <option value="maia2">{L('Human Play (Maia-2)', 'Human Play (Maia-2)')}</option>
+            )}
+          </select>
+        </Field>
+      )}
       <Field label={L('Παίζω με', 'I play')}>
         <select value={color} onChange={(e) => setColor(e.target.value as 'white')}>
           <option value="white">{L('Λευκά', 'White')}</option>
@@ -589,9 +758,15 @@ export function PlayDialog({ onClose, onStart }: { onClose: () => void; onStart:
           <option value="random">{L('Τυχαία', 'Random')}</option>
         </select>
       </Field>
-      <Field label={`${L('Δύναμη μηχανής', 'Engine strength')}: ${level}/20`} wide>
-        <input type="range" min={0} max={20} value={level} onChange={(e) => setLevel(Number(e.target.value))} />
-      </Field>
+      {isMaia2 ? (
+        <Field label={`${L('Επίπεδο Human Play (Elo)', 'Human Play rating (Elo)')}: ${maiaElo}`} wide>
+          <input type="range" min={1100} max={2000} step={100} value={maiaElo} onChange={(e) => setMaiaElo(Number(e.target.value))} />
+        </Field>
+      ) : (
+        <Field label={`${L('Δύναμη μηχανής', 'Engine strength')}: ${level}/20`} wide>
+          <input type="range" min={0} max={20} value={level} onChange={(e) => setLevel(Number(e.target.value))} />
+        </Field>
+      )}
       <Field label={L('Ρολόι', 'Clock')}>
         <select value={tc} onChange={(e) => setTc(e.target.value)}>
           <option value="">{L('Χωρίς ρολόι', 'No clock')}</option>
@@ -602,7 +777,7 @@ export function PlayDialog({ onClose, onStart }: { onClose: () => void; onStart:
           ))}
         </select>
       </Field>
-      {!clock && (
+      {!clock && !isMaia2 && (
         <Field label={L('Χρόνος σκέψης μηχανής', 'Engine thinking time')}>
           <select value={movetime} onChange={(e) => setMovetime(Number(e.target.value))}>
             {[200, 500, 1000, 2000, 5000].map((t) => (
@@ -619,7 +794,7 @@ export function PlayDialog({ onClose, onStart }: { onClose: () => void; onStart:
 }
 
 // ---------------------------------------------------------------------------
-// Προσθήκη της τρέχουσας γραμμής σε βάση ρεπερτορίου
+// Add the current line to a repertoire database
 
 export function RepertoireAddDialog({ ctrl, node, opening, onClose }: { ctrl: GameController; node: GameNode; opening: string; onClose: () => void }) {
   const library = useApp((s) => s.library);
@@ -696,8 +871,8 @@ export function RepertoireAddDialog({ ctrl, node, opening, onClose }: { ctrl: Ga
 }
 
 /**
- * Εύρεση καινοτομίας: η πρώτη κίνηση της κύριας γραμμής
- * που οδηγεί σε θέση χωρίς παλαιότερες παρτίδες στη βάση αναφοράς· σημειώνεται με N ($146).
+ * Find novelty: the first mainline move that leads to a position
+ * with no earlier games in the reference database; annotated with N ($146).
  */
 export function NoveltyDialog({ ctrl, source, defaultDb, onClose }: { ctrl: GameController; source?: { dbId: string; gameId?: number }; defaultDb: string | null; onClose: () => void }) {
   const library = useApp((s) => s.library);
@@ -772,7 +947,7 @@ export function NoveltyDialog({ ctrl, source, defaultDb, onClose }: { ctrl: Game
           {L('Καινοτομία:', 'Novelty:')} <b>{moveText(node)}</b>{' '}
           {res.before === 1
             ? L('— η θέση πριν από την κίνηση υπήρχε σε 1 παλαιότερη παρτίδα.', '— the position before it occurred in 1 earlier game.')
-            : LT("— η θέση πριν από την κίνηση υπήρχε σε {count} παλαιότερες παρτίδες.", "— the position before it occurred in {count} earlier games.", { count: fmtNum(res.before) })}
+            : L(`— η θέση πριν από την κίνηση υπήρχε σε ${fmtNum(res.before)} παλαιότερες παρτίδες.`, `— the position before it occurred in ${fmtNum(res.before)} earlier games.`)}
           {res.beyondIndex && (
             <span className="muted small">
               {' '}
@@ -785,7 +960,10 @@ export function NoveltyDialog({ ctrl, source, defaultDb, onClose }: { ctrl: Game
         </p>
       ) : res.limited ? (
         <p>
-          {LT("Δεν βρέθηκε μέσα στο βάθος του ευρετηρίου της βάσης: μέχρι το {move} υπήρχαν παρτίδες.", "Not found within the depth of the database index: games exist up to {move}.", { move: moveText(main[Math.max(0, (res.ply ?? 1) - 1)]) })}
+          {L(
+            `Δεν βρέθηκε μέσα στο βάθος του ευρετηρίου της βάσης: μέχρι το ${moveText(main[Math.max(0, (res.ply ?? 1) - 1)])} υπήρχαν παρτίδες.`,
+            `Not found within the depth of the database index: games exist up to ${moveText(main[Math.max(0, (res.ply ?? 1) - 1)])}.`,
+          )}
         </p>
       ) : (
         <p>{L('Όλες οι θέσεις της κύριας γραμμής υπάρχουν σε παλαιότερες παρτίδες της βάσης.', 'Every position of the main line occurs in earlier games of the database.')}</p>

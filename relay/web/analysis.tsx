@@ -1,18 +1,23 @@
 /**
- * Κοινή ανάλυση, η σελίδα του καλεσμένου (/a/<id>): η ίδια παρτίδα με τον οικοδεσπότη, με βαριάντες, σχόλια,
- * σύμβολα και βέλη. Παίζει κινήσεις, ζωγραφίζει βέλη (δεξί κλικ και σύρσιμο), γράφει σχόλια (chat: features.ts)·
- * βλέπει και τη μηχανή του οικοδεσπότη.
+ * Shared analysis, guest page (/a/<id>): same game as the host, with variations, comments,
+ * symbols, and arrows. Plays moves, draws arrows (right-click and drag), posts comments (chat: features.ts);
+ * also sees the host's engine.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpFromLine, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, FlipVertical2, MessageSquarePlus, Radio, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { ArrowUpFromLine, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, EyeOff, FlipVertical2, MessageSquarePlus, Radio, Trash2, Undo2 } from 'lucide-react';
 import { Board } from '../../src/web/components/Board.tsx';
 import { Notation } from '../../src/web/components/Notation.tsx';
+import { OwlEmoteBubble, OwlEmoteDock } from '../../src/web/components/OwlEmotes.tsx';
+import { dialogOnTop } from '../../src/web/components/ui.tsx';
 import { GameController, useController, useMoveSounds } from '../../src/web/gameModel.ts';
 import { L } from '../../src/web/i18n.ts';
 import { ShareChat, ShareEngine, ShareHead, figSan } from '../../src/web/share/SharePanel.tsx';
+import { QuizStage } from '../../src/web/share/Quiz.tsx';
+import { QuizAskDialog } from '../../src/web/share/QuizAsk.tsx';
 import { useShare } from '../../src/web/share/useShare.ts';
 import type { GameNode } from '../../src/core/game.ts';
 import { nagGroup, nagSymbol } from '../../src/core/nag.ts';
+import { nextMove } from '../../src/core/quiz.ts';
 import { SHARE_CHAT } from '../../src/core/features.ts';
 
 function fmtClock(ms: number, hours = false): string {
@@ -22,26 +27,35 @@ function fmtClock(ms: number, hours = false): string {
   return s < 10 ? s.toFixed(1) : mmss(s);
 }
 
-/** Οι επόμενες κινήσεις μιας βαριάντας (για τη λίστα επιλογής). */
+/** Next moves in a variation (for the selection list). */
 function continuation(n: GameNode): string {
   const out: string[] = [];
   for (let c = n.children[0]; c && out.length < 4; c = c.children[0]) out.push(figSan(c.san));
   return out.join(' ');
 }
 
-export function AnalysisPage({ id, token, name, onToken }: { id: string; token: string | null; name: string; onToken: (t: string) => void }) {
+/** Beside a board as high as the window there is room for two columns. */
+const roomForTwo = () => window.innerWidth >= 1000 && window.innerWidth - window.innerHeight >= 550;
+const onResize = (fn: () => void) => {
+  window.addEventListener('resize', fn);
+  return () => window.removeEventListener('resize', fn);
+};
+
+export function AnalysisPage({ id, token, name, cols, onCols, onToken }: { id: string; token: string | null; name: string; cols: 1 | 2; onCols: (n: 1 | 2) => void; onToken: (t: string) => void }) {
   const ctrl = useMemo(() => new GameController(), []);
   useController(ctrl);
   useMoveSounds(ctrl);
   const conn = useShare(ctrl, location.origin, id, token, { name, onToken });
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
-  /** επιλογή υποβαριάντας (μόνο σε εμάς: οι άλλοι βλέπουν μόνο την κίνηση που θα διαλέξουμε) */
+  const [askOpen, setAskOpen] = useState(false);
+  const wide = useSyncExternalStore(onResize, roomForTwo);
+  /** subvariation selection (local only: others only see the move we pick) */
   const [pick, setPick] = useState<{ node: GameNode; index: number } | null>(null);
   const node = ctrl.node;
   const h = ctrl.game.headers;
-  const hideMoves = Boolean(conn.rules?.hideMoves && conn.role !== 'host');
+  const hideMoves = Boolean(conn.rules?.hideMoves && !conn.isHost);
 
-  // → σε διακλάδωση: λίστα με τις βαριάντες, αλλιώς μία κίνηση μπροστά
+  // → at a branch: show variation list, otherwise step one move forward
   const forward = () => {
     if (hideMoves) return;
     const n = ctrl.node;
@@ -61,6 +75,7 @@ export function AnalysisPage({ id, token, name, onToken }: { id: string; token: 
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (dialogOnTop()) return;
       if (pick) {
         const n = pick.node.children.length;
         if (e.key === 'ArrowDown') setPick({ ...pick, index: (pick.index + 1) % n });
@@ -71,12 +86,12 @@ export function AnalysisPage({ id, token, name, onToken }: { id: string; token: 
         e.preventDefault();
         return;
       }
-      if (hideMoves && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) { e.preventDefault(); return; }
-      if (e.key === 'ArrowLeft') ctrl.back();
+      if (e.key === 'f' || e.key === 'F') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+      else if (hideMoves) return;
+      else if (e.key === 'ArrowLeft') ctrl.back();
       else if (e.key === 'ArrowRight') forward();
       else if (e.key === 'ArrowUp' || e.key === 'Home') ctrl.toStart();
       else if (e.key === 'ArrowDown' || e.key === 'End') ctrl.toEnd();
-      else if (e.key === 'f' || e.key === 'F') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
       else return;
       e.preventDefault();
     };
@@ -84,7 +99,7 @@ export function AnalysisPage({ id, token, name, onToken }: { id: string; token: 
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  /** σύμβολο κίνησης ή θέσης: ξανά το ίδιο το σβήνει */
+  /** move or position symbol: selecting the same one again removes it */
   const nag = (n: number) => {
     if (node.isRoot) return;
     ctrl.setNag(node, node.nags.includes(n) ? 0 : n, nagGroup(n));
@@ -101,10 +116,10 @@ export function AnalysisPage({ id, token, name, onToken }: { id: string; token: 
   };
   const players = h.White && h.White !== '?' ? `${h.White} – ${h.Black}` : '';
   const ready = conn.status === 'open';
-  /** αλλάζει την ανάλυση (ο host μπορεί να το επιτρέπει μόνο σε κάποιους) */
+  /** modifies the analysis (the host may allow this only for specific participants) */
   const edit = ready && conn.canEdit;
 
-  // ζωντανή παρτίδα (Watch Live από τον οικοδεσπότη): ρολόγια που τρέχουν και «Στο live»
+  // live game (Watch Live from the host): running clocks and "Jump to live"
   const [, setTick] = useState(0);
   const live = conn.live;
   const liveTicking = live?.status === 'live' && (live.w !== null || live.b !== null);
@@ -149,11 +164,21 @@ export function AnalysisPage({ id, token, name, onToken }: { id: string; token: 
   while (mainEnd.children.length) mainEnd = mainEnd.children[0];
 
   return (
-    <div className="sa-main">
+    <div className={`sa-main${wide && cols === 2 ? ' two' : ''}`}>
+      <QuizStage conn={conn} onNext={() => setAskOpen(true)} more={false} />
+      {askOpen && (
+        <QuizAskDialog
+          fen={node.fen}
+          next={nextMove(node)}
+          onSend={([q]) => conn.send({ t: 'ask', q })}
+          onClose={() => setAskOpen(false)}
+        />
+      )}
       <section className="sa-boardcol" aria-label={L('Σκακιέρα', 'Board')}>
         {live && liveBar(orientation === 'white' ? 'black' : 'white')}
         <div className="sa-board">
           <Board fen={node.fen} orientation={orientation} movable={edit ? 'both' : 'none'} lastMove={node.isRoot ? undefined : node.move} shapes={node.shapes} onMove={onMove} onShape={(s) => ctrl.toggleShape(node, s)} animationMs={200} oneClick />
+          <OwlEmoteBubble emote={conn.lastEmote} side="corner" showName sound />
           {pick && (
             <div className="var-chooser" role="listbox" aria-label={L('Επιλογή βαριάντας', 'Choose a variation')}>
               <div className="var-title">{L('Βαριάντες', 'Variations')}</div>
@@ -179,74 +204,100 @@ export function AnalysisPage({ id, token, name, onToken }: { id: string; token: 
           </div>
         )}
         <div className="sa-nav">
-          <button type="button" disabled={hideMoves} className="sa-icon-btn" title={L('Αρχή', 'Start')} onClick={() => ctrl.toStart()}>
-            <ChevronFirst size={18} />
-          </button>
-          <button type="button" className="sa-icon-btn" title={L('Πίσω (←)', 'Back (←)')} disabled={hideMoves} onClick={() => ctrl.back()}>
-            <ChevronLeft size={18} />
-          </button>
-          <button type="button" className="sa-icon-btn" title={L('Μπροστά (→)', 'Forward (→)')} disabled={hideMoves} onClick={forward}>
-            <ChevronRight size={18} />
-          </button>
-          <button type="button" className="sa-icon-btn" title={L('Τέλος', 'End')} disabled={hideMoves} onClick={() => ctrl.toEnd()}>
-            <ChevronLast size={18} />
-          </button>
+          <OwlEmoteDock onSend={(id) => conn.send({ t: 'emote', id })} disabled={conn.status !== 'open'} align="left" />
+          <span className="sa-sep" />
+          {!hideMoves && (
+            <>
+              <button type="button" className="sa-icon-btn" title={L('Αρχή', 'Start')} onClick={() => ctrl.toStart()}>
+                <ChevronFirst size={18} />
+              </button>
+              <button type="button" className="sa-icon-btn" title={L('Πίσω (←)', 'Back (←)')} onClick={() => ctrl.back()}>
+                <ChevronLeft size={18} />
+              </button>
+              <button type="button" className="sa-icon-btn" title={L('Μπροστά (→)', 'Forward (→)')} onClick={forward}>
+                <ChevronRight size={18} />
+              </button>
+              <button type="button" className="sa-icon-btn" title={L('Τέλος', 'End')} onClick={() => ctrl.toEnd()}>
+                <ChevronLast size={18} />
+              </button>
+            </>
+          )}
           <button type="button" className="sa-icon-btn" title={L('Γύρισμα σκακιέρας (F)', 'Flip board (F)')} onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}>
             <FlipVertical2 size={17} />
           </button>
           <span className="sa-spacer" />
           {edit && <span className="faint small">{L('Δεξί κλικ και σύρσιμο: βέλη', 'Right-click and drag: arrows')}</span>}
+          {wide && (
+            <span className="sm-all sa-cols" role="group" aria-label={L('Στήλες δίπλα στη σκακιέρα', 'Columns beside the board')}>
+              <button type="button" className={cols === 1 ? 'on' : ''} aria-pressed={cols === 1} title={L('Κινήσεις και καρτέλες σε μία στήλη', 'Moves and panels in one column')} onClick={() => onCols(1)}>
+                {L('1 στήλη', '1 column')}
+              </button>
+              <button type="button" className={cols === 2 ? 'on' : ''} aria-pressed={cols === 2} title={L('Κινήσεις και καρτέλες σε δύο στήλες', 'Moves and panels in two columns')} onClick={() => onCols(2)}>
+                {L('2 στήλες', '2 columns')}
+              </button>
+            </span>
+          )}
         </div>
       </section>
 
       <aside className="sa-side">
-        <div className="sa-panel sa-card">
-          <ShareHead conn={conn} link={location.origin + location.pathname} />
-        </div>
-        <ShareEngine info={conn.engine} fen={node.fen} />
-        <div className="sa-card sa-notes">
-          {players && <div className="sa-players">{players}</div>}
-          {edit && !hideMoves && (
-          <div className="sa-tools">
-            <button type="button" className="sa-icon-btn" title={L('Σχόλιο μετά την κίνηση', 'Comment after the move')} onClick={() => comment(node)}>
-              <MessageSquarePlus size={16} />
-            </button>
-            <button type="button" className="sa-icon-btn" title={L('Η βαριάντα γίνεται κύρια', 'Promote the variation')} disabled={node.isRoot || node.isMainline()} onClick={() => ctrl.promote(node)}>
-              <ArrowUpFromLine size={16} />
-            </button>
-            <button type="button" className="sa-icon-btn" title={L('Διαγραφή της βαριάντας', 'Delete the variation')} disabled={node.isRoot || node.isMainline()} onClick={() => ctrl.deleteVariation(node)}>
-              <Trash2 size={16} />
-            </button>
-            <button type="button" className="sa-icon-btn" title={L('Αναίρεση', 'Undo')} disabled={!ctrl.canUndo} onClick={() => ctrl.undo()}>
-              <Undo2 size={16} />
-            </button>
-            <span className="sa-sep" />
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <button key={n} type="button" className={`sa-nag${node.nags.includes(n) ? ' on' : ''}`} disabled={node.isRoot} title={L('Σύμβολο κίνησης', 'Move symbol')} onClick={() => nag(n)}>
-                {nagSymbol(n)}
+        <div className="sa-study">
+          <ShareEngine info={conn.engine} fen={node.fen} />
+          <div className="sa-card sa-notes">
+            {players && <div className="sa-players">{players}</div>}
+            {edit && !hideMoves && (
+            <div className="sa-tools">
+              <button type="button" className="sa-icon-btn" title={L('Σχόλιο μετά την κίνηση', 'Comment after the move')} onClick={() => comment(node)}>
+                <MessageSquarePlus size={16} />
               </button>
-            ))}
-          </div>
-          )}
-          {edit && !hideMoves && (
-          <div className="sa-tools sa-evals">
-            {[18, 16, 14, 10, 13, 15, 17, 19].map((n) => (
-              <button key={n} type="button" className={`sa-nag${node.nags.includes(n) ? ' on' : ''}`} disabled={node.isRoot} title={L('Αξιολόγηση θέσης', 'Position evaluation')} onClick={() => nag(n)}>
-                {nagSymbol(n)}
+              <button type="button" className="sa-icon-btn" title={L('Η βαριάντα γίνεται κύρια', 'Promote the variation')} disabled={node.isRoot || node.isMainline()} onClick={() => ctrl.promote(node)}>
+                <ArrowUpFromLine size={16} />
               </button>
-            ))}
+              <button type="button" className="sa-icon-btn" title={L('Διαγραφή της βαριάντας', 'Delete the variation')} disabled={node.isRoot || node.isMainline()} onClick={() => ctrl.deleteVariation(node)}>
+                <Trash2 size={16} />
+              </button>
+              <button type="button" className="sa-icon-btn" title={L('Αναίρεση', 'Undo')} disabled={!ctrl.canUndo} onClick={() => ctrl.undo()}>
+                <Undo2 size={16} />
+              </button>
+              <span className="sa-sep" />
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <button key={n} type="button" className={`sa-nag${node.nags.includes(n) ? ' on' : ''}`} disabled={node.isRoot} title={L('Σύμβολο κίνησης', 'Move symbol')} onClick={() => nag(n)}>
+                  {nagSymbol(n)}
+                </button>
+              ))}
+            </div>
+            )}
+            {edit && !hideMoves && (
+            <div className="sa-tools sa-evals">
+              {[18, 16, 14, 10, 13, 15, 17, 19].map((n) => (
+                <button key={n} type="button" className={`sa-nag${node.nags.includes(n) ? ' on' : ''}`} disabled={node.isRoot} title={L('Αξιολόγηση θέσης', 'Position evaluation')} onClick={() => nag(n)}>
+                  {nagSymbol(n)}
+                </button>
+              ))}
+            </div>
+            )}
+            {hideMoves ? (
+              <div className="sa-hidden-moves" role="status">
+                <EyeOff size={18} aria-hidden />
+                <span>{L('Ο οικοδεσπότης έχει κρύψει την παρτιτούρα (μόνο σκακιέρα).', 'The host has hidden the notation (board only).')}</span>
+              </div>
+            ) : (
+              <div className="notation-wrap">
+                <Notation ctrl={ctrl} style="figurine" onlyBox onEditComment={(n, before) => comment(n, before)} />
+              </div>
+            )}
           </div>
-          )}
-          {hideMoves ? <div className="sa-hidden-moves" role="status">{L('Ο οικοδεσπότης έχει κρύψει την παρτιτούρα (μόνο σκακιέρα).', 'The host has hidden the notation (board only).')}</div> : (
-          <div className="notation-wrap">
-            <Notation ctrl={ctrl} style="figurine" onEditComment={(n, before) => comment(n, before)} />
-          </div>)}
         </div>
-        {SHARE_CHAT && (
-          <div className="sa-card">
-            <ShareChat conn={conn} />
+        <div className="sa-talk">
+          <div className="sa-panel sa-card">
+            <ShareHead conn={conn} link={location.origin + location.pathname} onAskQuiz={() => setAskOpen(true)} />
           </div>
-        )}
+          {SHARE_CHAT && (
+            <div className="sa-card sa-chat-card">
+              <ShareChat conn={conn} />
+            </div>
+          )}
+        </div>
       </aside>
     </div>
   );

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Search } from 'lucide-react';
 import { api, type DbInfo } from '../api.ts';
-import { L, LT, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { reportError, useApp } from '../store.ts';
 import { AutocompleteInput, type DictName, type NameEntry } from './AutocompleteInput.tsx';
 import { Dialog, Field } from './ui.tsx';
@@ -145,8 +145,14 @@ export function NameEditorDialog({ db, initialKind = 'players', initialFrom, onC
       });
       toast(
         res.merged
-          ? LT('Συγχωνεύτηκαν «{from}» -> «{to}» ({count} παρτίδες)', 'Merged "{from}" -> "{to}" ({count} games)', { from: res.from, to: res.to, count: fmtNum(res.games) })
-          : LT('Μετονομάστηκε «{from}» -> «{to}» ({count} παρτίδες)', 'Renamed "{from}" -> "{to}" ({count} games)', { from: res.from, to: res.to, count: fmtNum(res.games) }),
+          ? L(
+              `Συγχωνεύτηκαν «${res.from}» -> «${res.to}» (${fmtNum(res.games)} παρτίδες)`,
+              `Merged "${res.from}" -> "${res.to}" (${fmtNum(res.games)} games)`,
+            )
+          : L(
+              `Μετονομάστηκε «${res.from}» -> «${res.to}» (${fmtNum(res.games)} παρτίδες)`,
+              `Renamed "${res.from}" -> "${res.to}" (${fmtNum(res.games)} games)`,
+            ),
         'ok',
       );
       setSelected({ name: res.to, games: null });
@@ -244,7 +250,7 @@ export function NameEditorDialog({ db, initialKind = 'players', initialFrom, onC
                   <span className="ne-cur-cnt tnum">
                     {selected.games === 1
                       ? L('1 παρτίδα', '1 game')
-                      : LT('{count} παρτίδες', '{count} games', { count: fmtNum(selected.games) })}
+                      : L(`${fmtNum(selected.games)} παρτίδες`, `${fmtNum(selected.games)} games`)}
                   </span>
                 )}
               </div>
@@ -266,10 +272,9 @@ export function NameEditorDialog({ db, initialKind = 'players', initialFrom, onC
               <div className="name-merge-warn" role="alert">
                 <AlertTriangle size={15} aria-hidden />
                 <span>
-                  {LT(
-                    'Το «{to}» υπάρχει ήδη σε αυτή τη βάση. Οι {count} παρτίδες του «{from}» θα συγχωνευτούν σε αυτό.',
-                    '“{to}” already exists in this database. All {count} games of “{from}” will be merged into it.',
-                    { to: toTrim, count: fmtNum(fromGames), from: selected.name },
+                  {L(
+                    `Το «${toTrim}» υπάρχει ήδη σε αυτή τη βάση. Οι ${fmtNum(fromGames)} παρτίδες του «${selected.name}» θα συγχωνευτούν σε αυτό.`,
+                    `“${toTrim}” already exists in this database. All ${fmtNum(fromGames)} games of “${selected.name}” will be merged into it.`,
                   )}
                 </span>
               </div>

@@ -1,13 +1,13 @@
 /**
- * Έκδοση, έλεγχος για νέα έκδοση, ιστοσελίδα και «Στήριξε». Οι σύνδεσμοι έρχονται από τον
- * server (package.json)· όσοι δεν έχουν οριστεί δεν εμφανίζονται.
+ * Version info, update check, website, and "Support". Links come from the
+ * server (package.json); unset links are hidden.
  */
 import { useEffect, useState } from 'react';
 import { Download, Globe, Heart, RefreshCw, Sparkles, X } from 'lucide-react';
+import { productName } from '../../../package.json';
 import { api, onServerEvent, type AppInfo, type UpdateInfo } from '../api.ts';
-import { L, LT, fmtBytes } from '../i18n.ts';
+import { L, fmtBytes } from '../i18n.ts';
 import { NOTES_TAB, reportError, useApp } from '../store.ts';
-import { UpdateProgress } from './UpdateProgress.tsx';
 
 let infoRequest: Promise<AppInfo> | null = null;
 
@@ -23,7 +23,7 @@ export function useAppInfo(): AppInfo | null {
   return info;
 }
 
-/** Στον κανονικό browser του χρήστη (όχι στο παράθυρο της εφαρμογής). */
+/** Opens in the user's default browser (not in the app window). */
 export const openLink = (url: string) => api.post('/api/open-link', { url }).catch(reportError);
 
 export function SupportButton() {
@@ -36,7 +36,7 @@ export function SupportButton() {
   );
 }
 
-// ένας αυτόματος έλεγχος σε κάθε εκκίνηση της εφαρμογής, όσα παράθυρα κι αν ανοίξουν
+// one automatic check per app launch, regardless of how many windows open
 let startupCheck: Promise<UpdateInfo> | null = null;
 
 interface UpdateState {
@@ -45,12 +45,13 @@ interface UpdateState {
   got: number;
   total: number;
   error?: string;
+  stagedOnClose?: boolean;
 }
 
 /**
- * Το κουμπί της νέας έκδοσης. Εγκατεστημένη: «Ενημέρωση» με ένα κλικ (ο server κατεβάζει και ελέγχει τον εγκαταστάτη,
- * η εφαρμογή κλείνει και ξανανοίγει)· με `auto` η λήψη ξεκινά μόνη της και μένει το «Εγκατάσταση τώρα». Φορητή: το zip
- * κατεβαίνει κατευθείαν στον browser. Αλλιώς η σελίδα της έκδοσης.
+ * Update action button. Installed build: one-click "Update" (the server downloads and verifies the installer,
+ * then the app restarts); with `auto`, download starts automatically leaving "Install now". Portable: downloads
+ * the zip directly in the browser. Otherwise links to the release page.
  */
 function UpdateAction({ upd, auto = false }: { upd: UpdateInfo; auto?: boolean }) {
   const [st, setSt] = useState<UpdateState | null>(null);
@@ -63,7 +64,7 @@ function UpdateAction({ upd, auto = false }: { upd: UpdateInfo; auto?: boolean }
   }, [auto, oneClick]);
   if (oneClick && upd.setup) {
     const start = () => {
-      // μετά την έναρξη, η τωρινή κατάσταση: ένα γρήγορο σφάλμα μπορεί να έχει έρθει πριν από την απάντηση
+      // after starting, get current state: a fast failure may have arrived before the response
       api
         .post<UpdateState>('/api/update/install', {})
         .then(() => api.get<UpdateState | null>('/api/update/state'))
@@ -71,22 +72,52 @@ function UpdateAction({ upd, auto = false }: { upd: UpdateInfo; auto?: boolean }
         .catch(reportError);
     };
     if (st?.status === 'downloading') {
-      return <UpdateProgress got={st.got} total={st.total} />;
+      const pct = st.total > 0 ? Math.min(100, Math.max(0, Math.round((st.got / st.total) * 100))) : 0;
+      return (
+        <span className="upd-prog" role="status" aria-live="polite">
+          <span className="upd-prog-top">
+            <span className="upd-prog-lbl">{L('Λήψη ενημέρωσης', 'Downloading update')}</span>
+            <span className="upd-prog-pct">
+              {pct}%{st.total > 0 ? ` (${fmtBytes(st.got)} / ${fmtBytes(st.total)})` : ''}
+            </span>
+          </span>
+          <span className="upd-bar" aria-hidden>
+            <span className="upd-bar-fill" style={{ width: `${pct}%` }} />
+          </span>
+        </span>
+      );
     }
     if (st?.status === 'ready') {
       return (
-        <button className="primary" onClick={start} title={L('Το Ruru θα κλείσει και θα ανοίξει ξανά με τη νέα έκδοση', 'Ruru will close and reopen with the new version')}>
-          <Download size={14} /> {L('Εγκατάσταση τώρα', 'Install now')}
-        </button>
+        <>
+          <button className="primary" onClick={start} title={L('Το Ruru θα κλείσει και θα ανοίξει ξανά με τη νέα έκδοση', 'Ruru will close and reopen with the new version')}>
+            <Download size={14} /> {L('Εγκατάσταση τώρα', 'Install now')}
+          </button>
+          {st.stagedOnClose && (
+            <span className="update-status muted small">
+              {L('ή θα μπει αθόρυβα στο κλείσιμο', 'or installs silently on close')}
+            </span>
+          )}
+        </>
       );
     }
     if (st?.status === 'starting') {
       return (
-        <span className="update-status">
-          {L(
-            'Το Ruru κλείνει και ανοίγει ξανά ενημερωμένο. Αν ρωτήσει για αποθήκευση, απάντησε πρώτα· αν το κρατήσεις ανοιχτό, η ενημέρωση μπαίνει όταν το κλείσεις.',
-            'Ruru is closing and will reopen updated. If it asks to save, answer first; if you keep it open, the update installs when you close it.',
+        <span
+          className="upd-prog starting"
+          role="status"
+          aria-live="polite"
+          title={L(
+            'Αν ρωτήσει για αποθήκευση, απάντησε πρώτα. Αν το κρατήσεις ανοιχτό, η ενημέρωση μπαίνει όταν το κλείσεις.',
+            'If it asks to save, answer first. If you keep it open, the update installs when you close it.',
           )}
+        >
+          <span className="upd-prog-top">
+            <span className="upd-prog-lbl">{L('Το Ruru ενημερώνεται και θα ανοίξει ξανά…', 'Updating Ruru Chess, it will reopen shortly…')}</span>
+          </span>
+          <span className="upd-bar" aria-hidden>
+            <span className="upd-bar-fill indet" />
+          </span>
         </span>
       );
     }
@@ -97,13 +128,13 @@ function UpdateAction({ upd, auto = false }: { upd: UpdateInfo; auto?: boolean }
             {st.error}
           </span>
         )}
-        <button className="primary" onClick={start} title={LT('Λήψη {size} και εγκατάσταση', '{size} download and install', { size: fmtBytes(upd.setup.bytes) })}>
+        <button className="primary" onClick={start} title={L(`Λήψη ${fmtBytes(upd.setup.bytes)} και εγκατάσταση`, `${fmtBytes(upd.setup.bytes)} download and install`)}>
           <Download size={14} /> {L('Ενημέρωση', 'Update')}
         </button>
       </>
     );
   }
-  // εγκατεστημένη χωρίς εγκαταστάτη στο release (π.χ. δεν ανέβηκε ακόμη): η σελίδα της έκδοσης, όχι το zip της φορητής
+  // installed build without an installer asset in the release (e.g. not uploaded yet): link to release page, not portable zip
   const url = upd.installed ? upd.url : (upd.portable ?? upd.url);
   if (!url) return null;
   return (
@@ -113,7 +144,7 @@ function UpdateAction({ upd, auto = false }: { upd: UpdateInfo; auto?: boolean }
   );
 }
 
-/** Ειδοποίηση στο παράθυρο βάσεων όταν έχει κυκλοφορήσει νεότερη έκδοση. */
+/** Banner in the database window when a newer release is available. */
 export function UpdateBanner() {
   const enabled = useApp((s) => s.settings?.updateCheck !== false);
   const auto = useApp((s) => s.settings?.autoUpdate !== false);
@@ -128,7 +159,7 @@ export function UpdateBanner() {
   return (
     <div className="update-banner">
       <Download size={16} />
-      <span>{LT('Κυκλοφόρησε το Ruru {latest} (έχεις το {current}).', 'Ruru {latest} is out (you have {current}).', { latest: upd.latest ?? '', current: upd.current })}</span>
+      <span>{L(`Κυκλοφόρησε το Ruru ${upd.latest} (έχεις το ${upd.current}).`, `Ruru ${upd.latest} is out (you have ${upd.current}).`)}</span>
       <UpdateAction upd={upd} auto={auto} />
       <button className="icon-btn" onClick={() => setHidden(true)} title={L('Κλείσιμο', 'Close')}>
         <X size={14} />
@@ -137,7 +168,7 @@ export function UpdateBanner() {
   );
 }
 
-/** Η ενότητα «Σχετικά» των ρυθμίσεων. */
+/** The "About" section in settings. */
 export function AboutSection({ databasesDir }: { databasesDir: string }) {
   const info = useAppInfo();
   const openTab = useApp((s) => s.openTab);
@@ -158,12 +189,12 @@ export function AboutSection({ databasesDir }: { databasesDir: string }) {
     <section>
       <h2>{L('Σχετικά', 'About')}</h2>
       <p>
-        <b>Ruru Chess</b> {info?.version.replace(/-(\w+)$/, (_m, t: string) => ` ${t.toUpperCase()}`)} — {L('βάση δεδομένων και ανάλυση σκακιού', 'chess database and analysis')}.
+        <b>{info?.displayName ?? productName}</b> {info?.version.replace(/-(\w+)$/, (_m, t: string) => ` ${t.toUpperCase()}`)} — {L('βάση δεδομένων και ανάλυση σκακιού', 'chess database and analysis')}.
       </p>
       <p className="small">
         <b>{L('Το Ruru Chess δεν έχει καμία σχέση με την ChessBase GmbH.', 'Ruru Chess has no connection with ChessBase GmbH.')}</b>
         <br />
-        {L('Ούτε με το Lichess, το Chess.com ή τη FIDE. Τα σήματα ανήκουν στους κατόχους τους.', 'Nor with Lichess, Chess.com or FIDE. Trademarks belong to their owners.')}
+        {L('Ούτε με το Lichess, το Chess.com, τη HIARCS ή τη FIDE. Τα σήματα ανήκουν στους κατόχους τους.', 'Nor with Lichess, Chess.com, HIARCS or FIDE. Trademarks belong to their owners.')}
       </p>
       <div className="row gap wrap">
         <button onClick={() => openTab(NOTES_TAB)}>
@@ -185,10 +216,10 @@ export function AboutSection({ databasesDir }: { databasesDir: string }) {
         <p className="small">
           {upd.newer ? (
             <>
-              {LT('Κυκλοφόρησε το Ruru {latest}.', 'Ruru {latest} is out.', { latest: upd.latest ?? '' })} <UpdateAction upd={upd} />
+              {L(`Κυκλοφόρησε το Ruru ${upd.latest}.`, `Ruru ${upd.latest} is out.`)} <UpdateAction upd={upd} />
             </>
           ) : upd.latest ? (
-            LT('Έχεις την τελευταία έκδοση ({current}).', 'You have the latest version ({current}).', { current: upd.current })
+            L(`Έχεις την τελευταία έκδοση (${upd.current}).`, `You have the latest version (${upd.current}).`)
           ) : (
             L('Δεν έχει δημοσιευτεί ακόμη καμία έκδοση.', 'No release has been published yet.')
           )}

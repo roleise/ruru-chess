@@ -47,16 +47,35 @@ export class BoardSession {
   canMove = false;
   takebackFen = '';
   synchronized = false;
+  // An accepted physical move can precede the next arm request. Remember its
+  // full FEN only within this owner's game, never across a reconnect.
+  private confirmedFen = '';
+  private pendingBotBase = '';
+  private delivered = false;
   private legal = new Map<string, string>();
   private takebacks = new Map<string, number>();
-  arm(owner: string, fen: string, revision: string, canMove: boolean, takebackFen = '', takebackFens: string[] = []): void {
+  arm(owner: string, fen: string, revision: string, canMove: boolean, takebackFen = '', takebackFens: string[] = [], botBase = ''): void {
     if (this.owner && this.owner !== owner) throw new Error('The board is in use by another game');
     Position.fromFen(fen);
     if (takebackFen) Position.fromFen(takebackFen);
     if (!Array.isArray(takebackFens) || takebackFens.length > 2000) throw new Error('Invalid takeback history');
     const takebacks = new Map<string, number>();
-    takebackFens.forEach((f, i) => { Position.fromFen(f); const p = placementOf(f); if (!takebacks.has(p)) takebacks.set(p, i + 1); });
-    if (this.fen !== fen || this.owner !== owner) this.synchronized = false;
+    takebackFens.forEach((f, i) => {
+      Position.fromFen(f);
+      // The board may still report the position before the bot's last move.
+      // Keep the original ply distances for genuine multi-move takebacks.
+      if (f === botBase) return;
+      const p = placementOf(f);
+      if (!takebacks.has(p)) takebacks.set(p, i + 1);
+    });
+    if (this.fen !== fen || this.owner !== owner) {
+      // Some transports report the next complete placement without a separate
+      // sample for the already validated bot move. Only bridge that one gap.
+      this.pendingBotBase = owner === this.owner && botBase && botBase === this.confirmedFen ? botBase : '';
+      this.synchronized = false;
+      this.confirmedFen = '';
+      this.delivered = false;
+    } else if (botBase !== this.pendingBotBase) this.pendingBotBase = '';
     this.owner = owner; this.fen = fen; this.revision = revision; this.canMove = canMove; this.takebackFen = takebackFen;
     this.legal = canMove ? legalPlacements(fen) : new Map();
     this.takebacks = takebacks;
@@ -64,20 +83,46 @@ export class BoardSession {
   release(owner: string): void {
     if (this.owner !== owner) return;
     this.owner = ''; this.fen = ''; this.revision = ''; this.canMove = false;
-    this.synchronized = false; this.takebackFen = ''; this.legal.clear();
+    this.invalidate(); this.takebackFen = ''; this.legal.clear();
     this.takebacks.clear();
   }
+  invalidate(): void {
+    this.delivered = false;
+    this.synchronized = false;
+    this.confirmedFen = '';
+    this.pendingBotBase = '';
+  }
   knownPlacements(): Set<string> { return new Set([placementOf(this.fen), ...this.legal.keys(), ...this.takebacks.keys(), placementOf(this.takebackFen)]); }
-  position(placement: string): { kind: 'move'; uci: string } | { kind: 'takeback'; steps?: number } | null {
-    if (!this.owner) return null;
-    if (placement === placementOf(this.fen)) { this.synchronized = true; return null; }
-    if (!this.synchronized) return null;
+  position(placement: string, commit = true): { kind: 'move'; uci: string } | { kind: 'takeback'; steps?: number } | null {
+    // A delayed sample of the old position must not re-arm an input that
+    // has already been sent to the game, even during a heartbeat.
+    if (!this.owner || this.delivered) return null;
+    if (placement === placementOf(this.fen)) {
+      this.synchronized = true;
+      this.confirmedFen = this.fen;
+      this.pendingBotBase = '';
+      return null;
+    }
+    if (!this.synchronized && !this.pendingBotBase) return null;
     const move = this.canMove ? this.legal.get(placement) : undefined;
-    if (move) { this.synchronized = false; return { kind: 'move', uci: move }; }
+    if (move) {
+      if (!commit) return { kind: 'move', uci: move };
+      const position = Position.fromFen(this.fen);
+      position.makeMove(position.parseUci(move));
+      this.confirmedFen = position.fen();
+      this.pendingBotBase = '';
+      this.synchronized = false;
+      this.delivered = true;
+      return { kind: 'move', uci: move };
+    }
+    if (!this.synchronized) return null;
     const steps = this.takebacks.get(placement);
-    if (steps) { this.synchronized = false; return { kind: 'takeback', steps }; }
-    if (this.takebackFen && placement === placementOf(this.takebackFen)) { this.synchronized = false; return { kind: 'takeback' }; }
-    return null;
+    if (!steps && (!this.takebackFen || placement !== placementOf(this.takebackFen))) return null;
+    if (commit) {
+      this.invalidate();
+      this.delivered = true;
+    }
+    return steps ? { kind: 'takeback', steps } : { kind: 'takeback' };
   }
 }
 

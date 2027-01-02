@@ -1,17 +1,17 @@
-import { intlLocale } from '../../core/lang.ts';
 /**
- * Καρτέλα «Watch Live»: παρτίδες σε εξέλιξη από το Lichess (μόνο σκακιέρα: κινήσεις, ρολόγια, αποτέλεσμα).
- * - «GMs και μεγάλα τουρνουά»: τα επίσημα broadcasts του Lichess και οι παρτίδες κάθε γύρου.
- * Κάθε παρτίδα ανοίγει σε κανονικό παράθυρο ανάλυσης σε «live» λειτουργία (μηχανή, βαριάντες, αποθήκευση,
- * κοινή ανάλυση). Οι λίστες ανανεώνονται μόνο όσο η καρτέλα φαίνεται.
+ * "Watch Live" tab: ongoing games from Lichess (board only: moves, clocks, result).
+ * - "GMs and major tournaments": official Lichess broadcasts and each round's games.
+ * Each game opens in a regular analysis window in "live" mode (engine, variations, save,
+ * shared analysis). Lists refresh only while the tab is visible.
  */
 import { useEffect, useState } from 'react';
 import { Calendar, ChevronDown, ChevronRight, Eye, LogIn, LogOut, Radio, RefreshCw, Search, X } from 'lucide-react';
 import { makeMoveCode, parseSquare, START_FEN } from '../../core/chess.ts';
 import { Board } from '../components/Board.tsx';
 import { useBoardSettings } from '../tactics/common.tsx';
-import { LT, language, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { newTabId, useApp } from '../store.ts';
+import { useAssistantStore } from '../assistant/store.ts';
 import type { LiveSource } from './useLive.ts';
 import { liveError } from './useLive.ts';
 import { usePoll } from './usePoll.ts';
@@ -38,16 +38,16 @@ interface RoundInfo extends TourInfo {
   games: Array<{ id: string; players: Player[]; status: string; fen: string | null; lastMove: string | null }>;
 }
 const shortName = (n: string) => n.split(',')[0];
-/** τίτλος + όνομα· στις κάρτες μόνο το επώνυμο («Firouzja, Alireza» → «GM Firouzja») */
+/** title + name; cards show only the surname ("Firouzja, Alireza" -> "GM Firouzja") */
 const playerName = (p: Player | undefined, short = false) => (p ? `${p.title ? `${p.title} ` : ''}${short ? shortName(p.name) : p.name}` : '?');
-/** η τελευταία κίνηση του Lichess (UCI, π.χ. e2e4) για τη μικρή σκακιέρα */
+/** the last Lichess move (UCI, e.g. e2e4) for the mini board */
 const uciMove = (u: string | null) => {
   const from = u ? parseSquare(u, 0) : -1;
   const to = u ? parseSquare(u, 2) : -1;
   return from >= 0 && to >= 0 ? makeMoveCode(from, to) : undefined;
 };
 
-/** Για αναζήτηση: χωρίς τόνους / διακριτικά, πεζά. */
+/** For search: stripped of accents / diacritics, lowercase. */
 const norm = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export function WatchWindow({ active }: { active: boolean }) {
@@ -65,10 +65,21 @@ export function WatchWindow({ active }: { active: boolean }) {
   const tours = usePoll<{ active: TourInfo[]; upcoming: TourInfo[] }>(enabled ? '/api/watch/broadcasts' : null, 120_000, active);
   const [open, setOpen] = useState<string | null>(null);
   const round = usePoll<RoundInfo>(enabled && open ? `/api/watch/round/${open}` : null, 30_000, active);
-  /** αναζήτηση παίκτη στο ανοιχτό τουρνουά */
+  /** player search within the open tournament */
   const [query, setQuery] = useState('');
   const [searchFocus, setSearchFocus] = useState(false);
   const q = norm(query.trim());
+
+  // Consume broadcast-round navigation dispatched by Ruru Assistant (`open_live_game` with browseRoundOnly)
+  const pendingWatch = useAssistantStore((s) => s.pendingWatch);
+  const setPendingWatch = useAssistantStore((s) => s.setPendingWatch);
+  useEffect(() => {
+    if (!pendingWatch) return;
+    setPendingWatch(null);
+    setOpen(pendingWatch.roundId);
+    setQuery(pendingWatch.query ?? '');
+    setSearchFocus(false);
+  }, [pendingWatch, setPendingWatch]);
 
   const social = useSocial((s) => s.status);
   const myAcc = useSocial((s) => s.myAcc);
@@ -311,7 +322,10 @@ export function WatchWindow({ active }: { active: boolean }) {
                     </div>
                     <p className="watch-note">
                       {acct.expires
-                        ? LT("Η σύνδεση μένει σε αυτόν τον υπολογιστή έως {date}: δεν χρειάζεται ξανά έγκριση μέχρι τότε.", "The connection stays on this computer until {date}: no need to authorize again until then.", { date: new Date(acct.expires).toLocaleDateString(language() === 'en' ? 'en-GB' : intlLocale(language())) })
+                        ? L(
+                            `Η σύνδεση μένει σε αυτόν τον υπολογιστή έως ${new Date(acct.expires).toLocaleDateString('el-GR')}: δεν χρειάζεται ξανά έγκριση μέχρι τότε.`,
+                            `The connection stays on this computer until ${new Date(acct.expires).toLocaleDateString('en-GB')}: no need to authorize again until then.`,
+                          )
                         : L('Η σύνδεση μένει σε αυτόν τον υπολογιστή μέχρι να πατήσεις «Αποσύνδεση».', 'The connection stays on this computer until you press “Disconnect”.')}
                     </p>
                   </>
@@ -355,7 +369,7 @@ export function WatchWindow({ active }: { active: boolean }) {
                       </button>
                       {acct.connected && acct.username && acct.username !== '?' && myAcc?.lichess?.toLowerCase() !== acct.username.toLowerCase() && (
                         <button type="button" className="kb-btn ghost sm" disabled={social !== 'open'} onClick={() => setAccounts({ ...myAcc, lichess: acct.username! })}>
-                          {LT("Lichess: {name}", "Lichess: {name}", { name: acct.username })}
+                          {L(`Lichess: ${acct.username}`, `Lichess: ${acct.username}`)}
                         </button>
                       )}
                     </div>

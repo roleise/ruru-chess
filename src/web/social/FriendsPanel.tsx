@@ -1,11 +1,11 @@
 /**
- * Η στήλη «Φίλοι» στις Βάσεις (όπως η λίστα φίλων του League of Legends): το δικό μου Όνομα#TAG, προσθήκη φίλου,
- * αιτήματα, οι ομάδες μου, ποιος είναι online και τι κάνει, και με δεξί κλικ μήνυμα, προσκλήσεις, αφαίρεση, μπλοκ.
+ * The "Friends" sidebar in Databases (like the League of Legends friends list): own Name#TAG, add friend,
+ * requests, my teams, who is online and what they are doing, and right-click for message, invites, remove, block.
  */
 import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Eye, KeyRound, MessageSquare, MoreVertical, Radio, Swords, UserPlus, Users, X } from 'lucide-react';
 import { cleanSiteUser, parseInvite, parseNameTag, recoveryCode, type Accounts, type Friend, type Presence, type TeamRole, type TeamRow } from '../../core/social.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { setUiLater } from '../tactics/store.ts';
 import { ContextMenu, Dialog, type MenuItem } from '../components/ui.tsx';
@@ -28,7 +28,7 @@ export function statusLabel(p: Presence): string {
     case 'away':
       return L('Λείπει', 'Away');
     case 'game':
-      // σε παρτίδα: απλώς «Online» (όπως ζήτησε ο χρήστης)
+      // in a game: simply "Online" (as requested by the user)
       return 'Online';
     case 'analysis':
       return 'Analysis';
@@ -37,7 +37,7 @@ export function statusLabel(p: Presence): string {
   }
 }
 
-/** Αρχικό με χρώμα από το αναγνωριστικό (ίδιο παντού). */
+/** Initial letter with color derived from the identifier (consistent everywhere). */
 export function Avatar({ id, name, p, size = 32 }: { id: string; name: string; p?: Presence; size?: number }) {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 360;
@@ -49,7 +49,7 @@ export function Avatar({ id, name, p, size = 32 }: { id: string; name: string; p
   );
 }
 
-/** Η «ασπίδα» μιας ομάδας: το αρχικό της σε τετράγωνο με στρογγυλές γωνίες. */
+/** Team "badge": its initial inside a rounded square. */
 export function TeamAvatar({ t, size = 32 }: { t: { id: string; name: string }; size?: number }) {
   let h = 0;
   for (const c of t.id) h = (h * 17 + c.charCodeAt(0)) % 360;
@@ -62,14 +62,14 @@ export function TeamAvatar({ t, size = 32 }: { t: { id: string; name: string }; 
 
 export const roleLabel = (r: TeamRole) => (r === 'owner' ? L('Ιδιοκτήτης', 'Owner') : r === 'admin' ? L('Διαχειριστής', 'Admin') : L('Μέλος', 'Member'));
 
-/** Αποχώρηση από ομάδα (με ερώτηση). */
+/** Leave team (with confirmation). */
 export function leaveTeam(t: TeamRow): void {
   const msg =
     t.role === 'owner' && t.count > 1
-      ? LT("Να φύγεις από την ομάδα «{name}»; Ιδιοκτήτης θα γίνει ένας διαχειριστής (ή το πιο παλιό μέλος).", "Leave “{name}”? An admin (or the longest-standing member) becomes the owner.", { name: t.name })
+      ? L(`Να φύγεις από την ομάδα «${t.name}»; Ιδιοκτήτης θα γίνει ένας διαχειριστής (ή το πιο παλιό μέλος).`, `Leave “${t.name}”? An admin (or the longest-standing member) becomes the owner.`)
       : t.count <= 1
-        ? LT("Να φύγεις από την ομάδα «{name}»; Είσαι το τελευταίο μέλος, οπότε η ομάδα και το chat της θα σβηστούν.", "Leave “{name}”? You are the last member, so the team and its chat will be deleted.", { name: t.name })
-        : LT("Να φύγεις από την ομάδα «{name}»;", "Leave “{name}”?", { name: t.name });
+        ? L(`Να φύγεις από την ομάδα «${t.name}»; Είσαι το τελευταίο μέλος, οπότε η ομάδα και το chat της θα σβηστούν.`, `Leave “${t.name}”? You are the last member, so the team and its chat will be deleted.`)
+        : L(`Να φύγεις από την ομάδα «${t.name}»;`, `Leave “${t.name}”?`);
   if (window.confirm(msg)) socialSend({ t: 'team_leave', team: t.id });
 }
 
@@ -86,7 +86,7 @@ export function FriendsPanel() {
 }
 
 // ---------------------------------------------------------------------------
-// πρώτη φορά
+// first time
 
 function SignUp() {
   const ui = (useApp((s) => s.settings?.ui) ?? {}) as Record<string, unknown>;
@@ -98,13 +98,13 @@ function SignUp() {
   const [error, setError] = useState<string | null>(null);
   const [age, setAge] = useState(false);
   const [terms, setTerms] = useState(false);
-  // με κωδικό ανάκτησης τα ζητά ο server, αν λείπουν (TermsGate)
+  // with recovery code the server asks for them if missing (TermsGate)
   const ready = mode === 'new' ? !!name.trim() && age && terms : !!code.trim();
 
   const go = async () => {
     const srv = server.trim().replace(/\/+$/, '');
     if (!/^https?:\/\/[^\s/]+/.test(srv)) return setError(L('Η διεύθυνση του server δεν είναι σωστή.', 'The server address is not valid.'));
-    // ο ίδιος server και για «Παίξε με φίλο» / «Κοινή ανάλυση», ώστε να δουλεύουν οι προσκλήσεις
+    // same server for "Play with a friend" / "Shared analysis" as well, so invites work
     if (srv !== playServer(ui)) setUiLater({ playServer: srv === DEFAULT_PLAY_SERVER ? '' : srv });
     setBusy(true);
     setError(null);
@@ -160,7 +160,7 @@ function SignUp() {
 }
 
 // ---------------------------------------------------------------------------
-// η λίστα
+// the list
 
 const ORDER: Record<Presence['s'], number> = { analysis: 0, game: 1, online: 1, away: 2, offline: 3 };
 const byName = (a: Friend, b: Friend) => a.name.localeCompare(b.name);
@@ -181,9 +181,9 @@ function FriendList({ acc }: { acc: SocialAccount }) {
   const liUsers = useLichessFriends((s) => s.users);
   const liGames = useLichessFriends((s) => s.games);
 
-  // φίλοι που παίζουν στο Lichess (polling κάθε 60″ όσο φαίνεται η στήλη: οι Βάσεις μένουν ανοιχτές και πίσω από άλλες καρτέλες)
+  // friends playing on Lichess (poll every 60" while the sidebar is visible: Databases stays mounted behind other tabs)
   const visible = useApp((s) => s.tabs.find((t) => t.id === s.active)?.kind === 'library');
-  // και η δική μου παρτίδα (από το Lichess μου)
+  // and my own game (from my Lichess account)
   const myLichess = useMyLichess();
   const myGame = myLichess ? liUsers[myLichess.toLowerCase()]?.playing : undefined;
   useLichessPoll(
@@ -191,7 +191,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
     visible,
   );
   const liGame = (f: Friend): LichessGame | undefined => (f.acc?.lichess ? liUsers[f.acc.lichess.toLowerCase()]?.playing : undefined);
-  /** εκτός Ruru αλλά σε παρτίδα στο Lichess: στους online, με την πράσινη τελεία */
+  /** outside Ruru but playing on Lichess: listed under online with the green dot */
   const shown = (f: Friend): Presence => (f.p.s === 'offline' && liGame(f) ? { s: 'game' } : f.p);
   const watchLichess = (f: Friend, g: LichessGame) => watchLichessGame(f.acc?.lichess ?? f.name, g);
 
@@ -201,7 +201,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
   const offline = accepted.filter((f) => shown(f).s === 'offline').sort(byName);
   const teamInvites = teams.filter((t) => t.state === 'invited');
   const myTeams = teams.filter((t) => t.state === 'member').sort((a, b) => a.name.localeCompare(b.name));
-  // ομάδες όπου μπορώ να καλέσω (ιδιοκτήτης ή διαχειριστής)
+  // teams where I can invite (owner or admin)
   const leadTeams = myTeams.filter((t) => t.role !== 'member');
   const ok = status === 'open';
 
@@ -274,7 +274,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
               {
                 label: L('Αφαίρεση από τους φίλους', 'Remove friend'),
                 danger: true,
-                onClick: () => window.confirm(LT("Να αφαιρεθεί ο/η {name} από τους φίλους σου;", "Remove {name} from your friends?", { name: fullName(f) })) && socialSend({ t: 'remove', id: f.id }),
+                onClick: () => window.confirm(L(`Να αφαιρεθεί ο/η ${fullName(f)} από τους φίλους σου;`, `Remove ${fullName(f)} from your friends?`)) && socialSend({ t: 'remove', id: f.id }),
               },
               reportItem(f),
               { label: L('Μπλοκ', 'Block'), danger: true, onClick: () => confirmBlock(f) },
@@ -283,7 +283,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
   };
 
   const confirmBlock = (f: Friend) => {
-    if (window.confirm(LT("Μπλοκ στον/στην {name}; Δεν θα είστε πια φίλοι και δεν θα μπορεί να σου στείλει αίτημα ή μήνυμα.", "Block {name}? You will no longer be friends and they cannot send you requests or messages.", { name: fullName(f) })))
+    if (window.confirm(L(`Μπλοκ στον/στην ${fullName(f)}; Δεν θα είστε πια φίλοι και δεν θα μπορεί να σου στείλει αίτημα ή μήνυμα.`, `Block ${fullName(f)}? You will no longer be friends and they cannot send you requests or messages.`)))
       socialSend({ t: 'block', id: f.id });
   };
 
@@ -331,7 +331,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
       <span className="fr-who">
         <span className="fr-name">{t.name}</span>
         <span className="fr-status">
-          {LT("{count} {memberUnit}", "{count} {memberUnit}", { count: t.count, memberUnit: t.count === 1 ? L('μέλος', 'member') : L('μέλη', 'members') })}
+          {L(`${t.count} ${t.count === 1 ? 'μέλος' : 'μέλη'}`, `${t.count} ${t.count === 1 ? 'member' : 'members'}`)}
           {t.role !== 'member' ? ` · ${roleLabel(t.role)}` : ''}
         </span>
       </span>
@@ -355,7 +355,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
       <TeamAvatar t={t} />
       <span className="fr-who">
         <span className="fr-name">{t.name}</span>
-        <span className="fr-status">{t.by ? LT("Πρόσκληση σε ομάδα από {name}", "Team invitation from {name}", { name: t.by }) : L('Πρόσκληση σε ομάδα', 'Team invitation')}</span>
+        <span className="fr-status">{t.by ? L(`Πρόσκληση σε ομάδα από ${t.by}`, `Team invitation from ${t.by}`) : L('Πρόσκληση σε ομάδα', 'Team invitation')}</span>
       </span>
       <button type="button" className="icon-btn fr-yes" title={L('Αποδοχή', 'Accept')} aria-label={L('Αποδοχή', 'Accept')} disabled={!ok} onClick={() => socialSend({ t: 'team_accept', team: t.id })}>
         <Check size={16} />
@@ -369,7 +369,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
   const row = (f: Friend) => {
     const g = liGame(f);
     const sp = shown(f);
-    // πρόσκληση του φίλου που περιμένει απάντηση: ✓/✗ πάνω στη γραμμή (ίδια με την ειδοποίηση πάνω δεξιά)
+    // friend's pending invite: ✓/✗ on the row (same as the top-right notification)
     const pend = invites.find((i) => !i.team && i.peer === f.id && Date.now() - i.m.at < 15 * 60_000);
     const inv = pend ? parseInvite(pend.m) : null;
     const detail = inv ? inviteDetail(inv) : '';
@@ -433,7 +433,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
           </span>
         )}
         {f.unread > 0 && <span className="fr-unread">{f.unread}</span>}
-        {/* γρήγορες ενέργειες (φαίνονται με το ποντίκι πάνω στη γραμμή) */}
+        {/* quick actions (shown on row hover) */}
         <span className="fr-quick" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
           {f.p.s !== 'offline' && (
             <>
@@ -581,7 +581,10 @@ function FriendList({ acc }: { acc: SocialAccount }) {
         {group('off', L('Εκτός σύνδεσης', 'Offline'), offline.map(row))}
         {ok && !friends.length && (
           <p className="faint small fr-empty">
-            {LT("Δεν έχεις φίλους ακόμη. Γράψε πάνω το Όνομα#TAG ενός φίλου σου, και στείλε του το δικό σου: {name}#{tag}.", "No friends yet. Type a friend’s Name#TAG above, and send them yours: {name}#{tag}.", { name: acc.name, tag: acc.tag })}
+            {L(
+              `Δεν έχεις φίλους ακόμη. Γράψε πάνω το Όνομα#TAG ενός φίλου σου, και στείλε του το δικό σου: ${acc.name}#${acc.tag}.`,
+              `No friends yet. Type a friend’s Name#TAG above, and send them yours: ${acc.name}#${acc.tag}.`,
+            )}
           </p>
         )}
       </div>
@@ -595,7 +598,7 @@ function FriendList({ acc }: { acc: SocialAccount }) {
   );
 }
 
-/** Τα usernames μου σε Lichess / Chess.com: τα βλέπουν οι φίλοι μου (και αν παίζω στο Lichess). */
+/** My Lichess / Chess.com usernames: visible to my friends (along with whether I am playing on Lichess). */
 export function AccountsDialog({ onClose }: { onClose: () => void }) {
   const myAcc = useSocial((s) => s.myAcc);
   const [li, setLi] = useState(myAcc?.lichess ?? '');
@@ -606,7 +609,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
     for (const [k, v, site] of [['lichess', li, 'Lichess'], ['chesscom', cc, 'Chess.com']] as const) {
       if (!v.trim()) continue;
       const u = cleanSiteUser(v);
-      if (!u) return setError(LT("Το username στο {site} θέλει λατινικά γράμματα, ψηφία, _ ή - (2–25).", "The {site} username needs Latin letters, digits, _ or - (2–25).", { site }));
+      if (!u) return setError(L(`Το username στο ${site} θέλει λατινικά γράμματα, ψηφία, _ ή - (2–25).`, `The ${site} username needs Latin letters, digits, _ or - (2–25).`));
       acc[k] = u;
     }
     if (!setAccounts(acc.lichess || acc.chesscom ? acc : null)) return setError(L('Δεν υπάρχει σύνδεση με τον server των Φίλων.', 'Not connected to the Friends server.'));
@@ -671,7 +674,7 @@ export function AccountsDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Προφίλ φίλου: Όνομα#TAG, τι κάνει και τα usernames του σε Lichess / Chess.com (με link). */
+/** Friend profile: Name#TAG, current activity, and their Lichess / Chess.com usernames (with links). */
 function ProfileDialog({ id, game, onWatch, onClose }: { id: string; game: (f: Friend) => LichessGame | undefined; onWatch: (f: Friend, g: LichessGame) => void; onClose: () => void }) {
   const f = useSocial((s) => s.friends.find((x) => x.id === id));
   const games = useLichessFriends((s) => s.games);
@@ -726,7 +729,10 @@ function CodeDialog({ acc, onClose }: { acc: SocialAccount; onClose: () => void 
       }
     >
       <p className="small">
-        {LT("Το όνομά σου είναι {name}#{tag}. Με αυτόν τον κωδικό μπαίνεις στον λογαριασμό σου από άλλον υπολογιστή (ή αν ξαναστήσεις τον δικό σου). Κράτησέ τον κάπου ασφαλή και μην τον δίνεις σε κανέναν.", "Your name is {name}#{tag}. With this code you can use your account on another computer (or after reinstalling this one). Keep it somewhere safe and do not give it to anyone.", { name: acc.name, tag: acc.tag })}
+        {L(
+          `Το όνομά σου είναι ${acc.name}#${acc.tag}. Με αυτόν τον κωδικό μπαίνεις στον λογαριασμό σου από άλλον υπολογιστή (ή αν ξαναστήσεις τον δικό σου). Κράτησέ τον κάπου ασφαλή και μην τον δίνεις σε κανέναν.`,
+          `Your name is ${acc.name}#${acc.tag}. With this code you can use your account on another computer (or after reinstalling this one). Keep it somewhere safe and do not give it to anyone.`,
+        )}
       </p>
       <div className="fr-code">
         <code className="tnum">{code}</code>

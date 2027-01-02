@@ -1,26 +1,30 @@
-/** Παράθυρο βάσης: λίστα παρτίδων, αναζήτηση, παίκτες, τουρνουά, ανοίγματα, στατιστικά. */
+/** Database window: game list, search, players, tournaments, openings, statistics. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Search, FilterX, FilePlus2, Copy, Trash2, RotateCcw, Download, Layers, ListTree, Users, Trophy, BarChart3, Rows3, DatabaseZap, Eraser, BookOpen, Tag, History, Square, X } from 'lucide-react';
+import { Search, FilterX, FilePlus2, Copy, Trash2, RotateCcw, Download, Layers, ListTree, Users, Trophy, BarChart3, Rows3, DatabaseZap, Eraser, BookOpen, History, Languages, Settings2, Square, Tag, X } from 'lucide-react';
 import { START_FEN } from '../../core/chess.ts';
 import { api, onServerEvent, pickFiles, type ApiError, type GameRow, type SearchCriteria, type ViewSpec } from '../api.ts';
-import { L, LT, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { newTabId, reportError, useApp, type Tab } from '../store.ts';
 import { GameList } from '../components/GameList.tsx';
 import { MergeDialog } from '../components/MergeDialog.tsx';
 import { MAX_MERGE } from '../../core/merge.ts';
 import { SearchDialog, describeFilter, type SearchSpec } from '../components/SearchDialog.tsx';
 import { ContextMenu, Dialog, Field, Progress, type MenuItem } from '../components/ui.tsx';
-import { GamePreview, OpeningsPane, PlayersPane, RepertoirePane, StatsPane, TournamentsPane, type OpeningLine } from './db/Panes.tsx';
+import { GamePreview, OpeningsPane, PlayersPane, RepertoirePane, StatsPane, TournamentsPane } from './db/Panes.tsx';
+import { EMPTY_OPENING_STATE, type OpeningState } from './db/openingNav.ts';
 import type { NotationStyle } from '../components/Notation.tsx';
 import { openSend } from '../social/social.ts';
 import { SOCIAL } from '../../core/features.ts';
 import { ReindexDialog } from '../components/DbTools.tsx';
 import { NameEditorDialog } from '../components/NameEditorDialog.tsx';
-import { MyGamesSyncButton } from '../components/MyGamesSyncButton.tsx';
-import { MyGamesAccountsDialog } from '../components/MyGamesAccountsDialog.tsx';
-import { MyGamesHistoryDialog } from '../components/MyGamesHistoryDialog.tsx';
-import { useMyGamesSync } from '../mygamesSync.ts';
 import type { DictName } from '../components/AutocompleteInput.tsx';
+import { MyGamesSyncButton } from '../components/MyGamesSyncButton.tsx';
+import { MyGamesDialog, MyGamesHistoryDialog } from '../components/MyGamesSetting.tsx';
+import { useMyGamesSync } from '../mygamesSync.ts';
+import { openAnalysisQueue } from '../assistant/analysisQueue.ts';
+import { openComparison } from '../assistant/comparison.ts';
+import { useAssistantStore } from '../assistant/store.ts';
+import { APP_LANGS, type AppLang } from '../../core/lang.ts';
 
 type DbTab = Extract<Tab, { kind: 'db' }>;
 type Pane = 'games' | 'players' | 'tournaments' | 'openings' | 'repertoire' | 'stats';
@@ -32,40 +36,64 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
   const openTab = useApp((s) => s.openTab);
   const toast = useApp((s) => s.toast);
   const info = library.find((d) => d.id === dbId);
-  const myGamesSync = useMyGamesSync(info?.kind === 'mygames');
   const style: NotationStyle = ((settings?.ui as Record<string, unknown> | undefined)?.notation as NotationStyle) ?? 'figurine';
 
   const [pane, setPane] = useState<Pane>('games');
-  const [myGamesBannerClosed, setMyGamesBannerClosed] = useState(false);
-  // «Ανοίγματα»: η γραμμή και το γύρισμα μένουν όταν πας στις «Παρτίδες» και γυρίσεις
-  const [opLine, setOpLine] = useState<OpeningLine>([]);
+  // "Openings": keep the selected line, cursor ply, and board flip when switching to "Games" and back
+  const [opState, setOpState] = useState<OpeningState>(EMPTY_OPENING_STATE);
   const [opFlip, setOpFlip] = useState(false);
   const visible = useApp((s) => s.active === tab.id);
   const [search, setSearch] = useState<SearchSpec & { ids?: number[]; label?: string; deep?: boolean }>({ filter: tab.filter ?? {}, fen: tab.fen ?? null });
+  // the Assistant can bring another search to a database that is open
+  const asked = useRef(tab.filter ?? tab.fen);
+  useEffect(() => {
+    if ((tab.filter ?? tab.fen) === asked.current) return;
+    asked.current = tab.filter ?? tab.fen;
+    setSearch({ filter: tab.filter ?? {}, fen: tab.fen ?? null });
+    setPane('games');
+  }, [tab.filter, tab.fen]);
   const [sort, setSort] = useState<{ col: string; desc: boolean }>({ col: 'id', desc: false });
   const [view, setView] = useState<{ key: string; count: number; posTotal?: number; limited?: boolean } | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  // ← / → στη λίστα: κίνηση-κίνηση στην προεπισκόπηση
+  // ← / → in list: step move-by-move in the preview
   const previewStep = useRef<((dir: -1 | 1) => void) | null>(null);
   const [focus, setFocus] = useState<GameRow | null>(null);
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [dialog, setDialog] = useState<null | 'search' | 'copy' | 'reindex' | 'mygames' | 'mygames-history'>(tab.openSearch ? 'search' : null);
-  const [nameEditor, setNameEditor] = useState<{ kind?: DictName; from?: string; onDone?: (nextName: string) => void } | null>(null);
+  const [dialog, setDialog] = useState<null | 'search' | 'copy' | 'reindex' | 'mygames' | 'mygames-history' | 'translate'>(tab.openSearch ? 'search' : null);
+  const configVersion = useAssistantStore((s) => s.configVersion);
+  const [aiReady, setAiReady] = useState(false);
+  const [trLang, setTrLang] = useState<AppLang>('el');
+  const [trBusy, setTrBusy] = useState(false);
+  useEffect(() => {
+    void api
+      .get<{ ready: boolean }>('/api/assistant/config')
+      .then((r) => setAiReady(Boolean(r.ready)))
+      .catch(() => setAiReady(false));
+  }, [configVersion]);
+  const [nameEditor, setNameEditor] = useState<{
+    kind?: DictName;
+    from?: string;
+    onDone?: (res: { kind: DictName; from: string; to: string; games: number; merged: boolean }) => void;
+  } | null>(null);
+  const isMyGames = info?.kind === 'mygames';
+  const myGames = settings?.myGames;
+  const mg = useMyGamesSync(isMyGames);
+  const [mgBannerClosed, setMgBannerClosed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [copyTarget, setCopyTarget] = useState('');
-  /** «Συγχώνευση παρτίδων»: οι επιλεγμένες, με τη σειρά της βάσης */
+  /** "Merge games": selected games in database order */
   const [merge, setMerge] = useState<number[] | null>(null);
   const busy = info?.busy;
-  // η βάση εισάγεται: λίστα και παρτίδες ανοίγουν ήδη· αλλαγές, αναζήτηση θέσης και δέντρο μετά το τέλος
+  // database import in progress: list and games can already open; edits, position search, and tree unlock once finished
   const importing = busy?.kind === 'import';
 
-  // μεγάλες σαρώσεις (θέση, υλικό, ελιγμός): πρόοδος από τον server και ακύρωση
+  // long scans (position, material, maneuver): server progress and cancellation
   const [scan, setScan] = useState<{ id: string; label: string; done: number; total: number; slow?: boolean } | null>(null);
   const scanRef = useRef<string | null>(null);
   const lastOk = useRef(search);
   useEffect(() => onServerEvent('scan', (d: { id: string; label: string; done: number; total: number }) => setScan((s) => (s && s.id === d.id ? { ...s, ...d } : s))), []);
-  // ακύρωση από τον χρήστη: πίσω στην τελευταία αναζήτηση που ολοκληρώθηκε
+  // cancelled by user: revert to the last completed search
   const cancelScan = () => {
     if (scanRef.current) void api.post(`/api/scan/${scanRef.current}/cancel`).catch(() => {});
     setSearch(lastOk.current);
@@ -73,13 +101,13 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
 
   const loadView = useCallback(async () => {
     if (busy?.kind === 'convert') return;
-    // νέα αναζήτηση: η προηγούμενη σάρωση δεν χρειάζεται πια
+    // new search: previous scan is no longer needed
     if (scanRef.current) void api.post(`/api/scan/${scanRef.current}/cancel`).catch(() => {});
     const scanId = Math.random().toString(36).slice(2);
     scanRef.current = scanId;
     setScan({ id: scanId, label: '', done: 0, total: 0 });
     setLoading(true);
-    // χωρίς γνωστή πρόοδο (φίλτρα / ταξινόμηση σε worker): «Ακύρωση» μετά από 1,5 δευτ.
+    // unknown progress (worker filtering / sorting): show "Cancel" after 1.5s
     const slow = setTimeout(() => setScan((s) => (s && s.id === scanId ? { ...s, slow: true } : s)), 1500);
     try {
       const spec: ViewSpec = { filter: search.ids ? { ...search.filter, ids: search.ids } : search.filter, fen: search.fen ?? undefined, sort, deep: search.deep };
@@ -91,8 +119,8 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     } catch (e) {
       const status = (e as ApiError).status;
       if (status !== 499) reportError(e);
-      // π.χ. αναζήτηση θέσης όσο η βάση εισάγεται: πίσω στην τελευταία λίστα, αλλιώς το μήνυμα
-      // θα ξαναβγαίνει σε κάθε ανανέωση της λίστας
+      // e.g. position search while database is importing: fall back to last list, otherwise show message
+      // will reappear on each list refresh
       if (status === 409 && (search.label ?? describeFilter(search))) setSearch(lastOk.current === search ? { filter: {}, fen: null } : lastOk.current);
     } finally {
       clearTimeout(slow);
@@ -104,16 +132,18 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     }
   }, [dbId, search, sort, busy]);
 
+  const hasInfo = Boolean(info);
   useEffect(() => {
-    if (info) void loadView();
-  }, [loadView, refresh, info?.games, Boolean(info)]);
+    if (!hasInfo) return;
+    void loadView();
+  }, [loadView, refresh, info?.games, hasInfo]);
 
-  // εισαγωγή σε ανοιχτή βάση: μόνο η λίστα παρτίδων ως το τέλος
+  // importing into an open database: only the game list until completion
   useEffect(() => {
     if (importing) setPane('games');
   }, [importing]);
 
-  // αναζήτηση θέσης από άλλο παράθυρο (δέντρο ανοιγμάτων)
+  // position search from another window (opening tree)
   useEffect(() => {
     const fn = (e: Event) => {
       const d = (e as CustomEvent<{ dbId: string; fen?: string | null; filter?: SearchCriteria; openSearch?: boolean }>).detail;
@@ -126,7 +156,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     return () => window.removeEventListener('knightbase:position-search', fn);
   }, [dbId]);
 
-  // αλλαγές στη βάση από άλλο παράθυρο (π.χ. αποθήκευση παρτίδας): νέα φόρτωση της λίστας
+  // database changes from another window (e.g. game saved): reload list
   useEffect(() => {
     const fn = (e: Event) => {
       if ((e as CustomEvent<string>).detail === dbId) setRefresh((r) => r + 1);
@@ -146,18 +176,18 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
 
   const ids = () => [...selected];
 
-  // `list`: οι παρτίδες του δεξιού κλικ (το μενού φτιάχνεται πριν ενημερωθεί το `selected`)
+  // `list`: right-clicked games (context menu is built before `selected` updates)
   const markDeleted = async (deleted: boolean, list = ids()) => {
     if (!list.length) return;
     await api.post(`/api/db/${dbId}/delete`, { ids: list, deleted }).catch(reportError);
     setRefresh((r) => r + 1);
   };
 
-  /** Delete / κάδος: οι επιλεγμένες σβήνονται για πάντα, μετά από ερώτηση. */
+  /** Delete / trash: permanently deletes selected games after confirmation. */
   const erase = async (list = ids()) => {
     const n = list.length;
     if (!n) return;
-    const q = n === 1 ? L('Να διαγραφεί αυτή η παρτίδα; Δεν αναιρείται.', 'Delete this game? This cannot be undone.') : LT('Να διαγραφούν {count} παρτίδες; Δεν αναιρείται.', 'Delete {count} games? This cannot be undone.', { count: n });
+    const q = n === 1 ? L('Να διαγραφεί αυτή η παρτίδα; Δεν αναιρείται.', 'Delete this game? This cannot be undone.') : L(`Να διαγραφούν ${n} παρτίδες; Δεν αναιρείται.`, `Delete ${n} games? This cannot be undone.`);
     if (!window.confirm(q)) return;
     try {
       await api.post(`/api/db/${dbId}/erase`, { ids: list });
@@ -174,7 +204,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     if (!window.confirm(L('Να σβηστούν για πάντα οι παρτίδες που σημάδεψες για διαγραφή; Δεν αναιρείται.', 'Erase every game you flagged for deletion? This cannot be undone.'))) return;
     try {
       const r = await api.post<{ removed: number }>(`/api/db/${dbId}/purge`);
-      toast(LT('Αφαιρέθηκαν {count} παρτίδες', 'Removed {count} games', { count: r.removed }), 'ok');
+      toast(L(`Αφαιρέθηκαν ${r.removed} παρτίδες`, `Removed ${r.removed} games`), 'ok');
       setSelected(new Set());
       setRefresh((x) => x + 1);
       void useApp.getState().refreshLibrary();
@@ -193,7 +223,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     try {
       const body = onlySelected && list.length ? { ids: list, path: paths[0] } : { key: view?.key, path: paths[0] };
       const r = await api.post<{ exported: number; path: string }>(`/api/db/${dbId}/export`, body);
-      toast(LT('Εξήχθησαν {count} παρτίδες στο {path}', 'Exported {count} games to {path}', { count: fmtNum(r.exported), path: r.path }), 'ok');
+      toast(L(`Εξήχθησαν ${fmtNum(r.exported)} παρτίδες στο ${r.path}`, `Exported ${fmtNum(r.exported)} games to ${r.path}`), 'ok');
     } catch (e) {
       reportError(e);
     }
@@ -204,7 +234,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
     try {
       const body = selected.size ? { ids: ids(), target: copyTarget } : { key: view?.key, target: copyTarget };
       const r = await api.post<{ copied: number }>(`/api/db/${dbId}/copy`, body);
-      toast(LT('Αντιγράφηκαν {count} παρτίδες', 'Copied {count} games', { count: fmtNum(r.copied) }), 'ok');
+      toast(L(`Αντιγράφηκαν ${fmtNum(r.copied)} παρτίδες`, `Copied ${fmtNum(r.copied)} games`), 'ok');
       setDialog(null);
       void useApp.getState().refreshLibrary();
     } catch (e) {
@@ -213,14 +243,14 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
   };
 
   const findDoubles = async () => {
-    // με «Ακύρωση» όπως οι σαρώσεις (στη Lumbras κρατά ~2 λεπτά)
+    // with "Cancel" like scans (takes ~2 min on Lumbras)
     if (scanRef.current) void api.post(`/api/scan/${scanRef.current}/cancel`).catch(() => {});
     const scanId = Math.random().toString(36).slice(2);
     scanRef.current = scanId;
     setScan({ id: scanId, label: L('Διπλές παρτίδες…', 'Duplicate games…'), done: 0, total: 0, slow: true });
     try {
       const r = await api.post<{ doubles: number }>(`/api/db/${dbId}/doubles`, { mark: true, scanId });
-      toast(r.doubles ? LT('Βρέθηκαν {count} διπλές παρτίδες — σημάνθηκαν για διαγραφή', 'Found {count} duplicates — flagged for deletion', { count: r.doubles }) : L('Δεν βρέθηκαν διπλές παρτίδες', 'No duplicates found'), 'ok');
+      toast(r.doubles ? L(`Βρέθηκαν ${r.doubles} διπλές παρτίδες — σημάνθηκαν για διαγραφή`, `Found ${r.doubles} duplicates — flagged for deletion`) : L('Δεν βρέθηκαν διπλές παρτίδες', 'No duplicates found'), 'ok');
       setRefresh((x) => x + 1);
     } catch (e) {
       if ((e as ApiError).status !== 499) reportError(e);
@@ -244,13 +274,14 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
   };
 
   const rowMenu = (row: GameRow, x: number, y: number) => {
-    // δεξί κλικ σε παρτίδα εκτός επιλογής: η επιλογή γίνεται μόνο αυτή
+    // right-click on an unselected game: select only that game
     const sel = selected.has(row.id) ? ids() : [row.id];
     setMenu({
       x,
       y,
       items: [
         { label: L('Άνοιγμα παρτίδας', 'Open game'), onClick: () => openGame(row) },
+        { label: L('Σύγκριση κινήσεων', 'Move comparison'), onClick: () => openComparison({ dbId, gameId: row.id }) },
         { separator: true, label: '' },
         { label: L('Αντιγραφή σε βάση…', 'Copy to database…'), onClick: () => setDialog('copy'), disabled: importing },
         { label: L('Αντιγραφή PGN', 'Copy PGN'), onClick: () => void copyPgnToClipboard(sel) },
@@ -259,7 +290,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
         ...(sel.length >= 2
           ? [
               {
-                label: sel.length > MAX_MERGE ? LT('Συγχώνευση παρτίδων… (ως {count})', 'Merge games… (up to {count})', { count: MAX_MERGE }) : L('Συγχώνευση παρτίδων…', 'Merge games…'),
+                label: sel.length > MAX_MERGE ? L(`Συγχώνευση παρτίδων… (ως ${MAX_MERGE})`, `Merge games… (up to ${MAX_MERGE})`) : L('Συγχώνευση παρτίδων…', 'Merge games…'),
                 onClick: () => setMerge([...sel].sort((a, b) => a - b)),
                 disabled: importing || sel.length > MAX_MERGE,
               },
@@ -343,21 +374,72 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
               >
                 <FilePlus2 size={16} /> {L('Νέα παρτίδα', 'New game')}
               </button>
-              {info?.kind === 'mygames' && (
+              <button type="button" disabled={importing || selected.size !== 1}
+                onClick={() => openComparison({ dbId, gameId: ids()[0] })}>
+                {L('Σύγκριση κινήσεων', 'Move comparison')}
+              </button>
+              {aiReady && <button type="button" disabled={importing || !selected.size || selected.size > 100}
+                onClick={() => openAnalysisQueue(ids().map(gameId => ({ dbId, gameId })))}>
+                {L('Ουρά ανάλυσης', 'Analysis queue')} {selected.size ? '· ' + selected.size : ''}
+              </button>}
+              {isMyGames && (
                 <>
                   <MyGamesSyncButton onConfigure={() => setDialog('mygames')} />
-                  {(settings?.myGames?.lichess || settings?.myGames?.chesscom) && (
+                  {myGames?.lichess || myGames?.chesscom ? (
                     <>
-                      <button type="button" className="mg-accounts" onClick={() => setDialog('mygames')} title={L('Ρύθμιση λογαριασμών Lichess / Chess.com', 'Configure Lichess / Chess.com accounts')}>
-                        {settings.myGames.lichess && <span>Lichess: {settings.myGames.lichess}</span>}
-                        {settings.myGames.chesscom && <span>Chess.com: {settings.myGames.chesscom}</span>}
+                      <button
+                        type="button"
+                        className="mg-acc-pill"
+                        onClick={() => setDialog('mygames')}
+                        title={L('Ρύθμιση λογαριασμών Lichess / Chess.com', 'Configure Lichess / Chess.com accounts')}
+                      >
+                        {myGames.lichess && (
+                          <span className="mg-acc-item">
+                            <b>Lichess:</b> {myGames.lichess}
+                          </span>
+                        )}
+                        {myGames.lichess && myGames.chesscom && (
+                          <span className="mg-acc-dot" aria-hidden>
+                            ·
+                          </span>
+                        )}
+                        {myGames.chesscom && (
+                          <span className="mg-acc-item">
+                            <b>Chess.com:</b> {myGames.chesscom}
+                          </span>
+                        )}
+                        <Settings2 size={13} className="mg-acc-ic" aria-hidden />
                       </button>
-                      <button type="button" className="small-btn mg-sync" onClick={() => setDialog('mygames-history')} title={L('Εισαγωγή παλιών παρτίδων', 'Import past games')}>
+                      <button
+                        type="button"
+                        className="small-btn mg-sync"
+                        onClick={() => setDialog('mygames-history')}
+                        title={L('Εισαγωγή παλιών παρτίδων', 'Import past games')}
+                      >
                         <History size={14} aria-hidden />
-                        <span>{myGamesSync.status?.importingHistory ? `${L('Εισαγωγή…', 'Importing…')} ${myGamesSync.status.added}` : L('Εισαγωγή ιστορικού…', 'Import history…')}</span>
+                        <span>
+                          {mg.status?.importingHistory
+                            ? `${L('Εισαγωγή…', 'Importing…')} ${mg.status.added}`
+                            : L('Εισαγωγή ιστορικού…', 'Import history…')}
+                        </span>
                       </button>
-                      {myGamesSync.status?.importingHistory && <button type="button" className="small-btn mg-sync" onClick={myGamesSync.stopHistory}><Square size={12} aria-hidden /> {L('Διακοπή', 'Stop')}</button>}
+                      {mg.status?.importingHistory && (
+                        <button type="button" className="small-btn mg-sync" onClick={mg.stopHistory}>
+                          <Square size={12} aria-hidden />
+                          <span>{L('Διακοπή', 'Stop')}</span>
+                        </button>
+                      )}
                     </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mg-cfg-btn"
+                      onClick={() => setDialog('mygames')}
+                      title={L('Ρύθμιση λογαριασμών Lichess / Chess.com', 'Configure Lichess / Chess.com accounts')}
+                      aria-label={L('Ρύθμιση λογαριασμών Lichess / Chess.com', 'Configure Lichess / Chess.com accounts')}
+                    >
+                      <Settings2 size={15} />
+                    </button>
                   )}
                 </>
               )}
@@ -365,11 +447,11 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
               <button onClick={() => setDialog('search')} title={L('Αναζήτηση / φίλτρο', 'Search / filter')}>
                 <Search size={16} /> {L('Αναζήτηση', 'Search')}
               </button>
-              <button disabled={importing} onClick={()=>void applyMcpFilter()} title={L('Εφαρμογή ενεργού φίλτρου MCP','Apply active MCP filter')}>MCP filter</button>
               <button disabled={!filtered} onClick={() => setSearch({ filter: {}, fen: null })} title={L('Καθαρισμός φίλτρου', 'Clear filter')}>
                 <FilterX size={16} />
               </button>
               <span className="sep" />
+              <button disabled={importing} onClick={()=>void applyMcpFilter()} title={L('Εφαρμογή ενεργού φίλτρου MCP','Apply active MCP filter')}>MCP filter</button>
               <button disabled={importing} onClick={() => setDialog('copy')} title={L('Αντιγραφή σε άλλη βάση', 'Copy to another database')}>
                 <Copy size={16} />
               </button>
@@ -396,10 +478,22 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
               >
                 <DatabaseZap size={16} /> {L('Ευρετήριο', 'Index')}
               </button>
-              <button disabled={importing || Boolean(busy)} onClick={() => setNameEditor({})}
-                title={L('Επεξεργασία ονομάτων: μαζική μετονομασία ή συγχώνευση', 'Name editor: bulk rename or merge')}>
+              <button
+                disabled={importing || Boolean(busy)}
+                onClick={() => setNameEditor({})}
+                title={L('Επεξεργασία ονομάτων: μαζική μετονομασία ή συγχώνευση παικτών, τουρνουά και τόπων', 'Name editor: bulk rename or merge players, tournaments and sites')}
+              >
                 <Tag size={16} /> {L('Ονόματα', 'Names')}
               </button>
+              {aiReady && (
+                <button
+                  disabled={importing || Boolean(busy) || trBusy}
+                  onClick={() => setDialog('translate')}
+                  title={L('Μετάφραση σχολίων και τίτλων με AI (οι κινήσεις μένουν 100% άθικτες)', 'Translate comments and titles with AI (all moves stay 100% untouched)')}
+                >
+                  <Languages size={16} /> {L('Μετάφραση AI', 'AI Translate')}
+                </button>
+              )}
               <span className="spacer" />
               {loading && <span className="spinner" />}
               {scan && (scan.total > 1 || scan.slow) && (
@@ -428,13 +522,13 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
                 </span>
               )}
             </div>
-            {info?.kind === 'mygames' && myGamesSync.status && !myGamesSync.status.on && !myGamesBannerClosed && (
+            {isMyGames && mg.status && !mg.status.on && !mgBannerClosed && (
               <div className="import-strip mg-connect-strip">
                 <span>{L('Σύνδεσε τον λογαριασμό σου στο Lichess ή Chess.com για να έρχονται οι παρτίδες σου εδώ με 1 κλικ.', 'Connect your Lichess or Chess.com account to bring your games here in 1 click.')}</span>
                 <button type="button" className="small-btn primary" onClick={() => setDialog('mygames')}>
                   {L('Σύνδεση λογαριασμών', 'Connect accounts')}
                 </button>
-                <button type="button" className="icon-btn" onClick={() => setMyGamesBannerClosed(true)} aria-label={L('Κλείσιμο', 'Close')} title={L('Κλείσιμο', 'Close')}>
+                <button type="button" className="icon-btn" onClick={() => setMgBannerClosed(true)} aria-label={L('Κλείσιμο', 'Close')} title={L('Κλείσιμο', 'Close')}>
                   <X size={14} />
                 </button>
               </div>
@@ -455,7 +549,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
                 onContext={rowMenu}
                 onDeleteKey={importing ? undefined : () => void erase()}
                 onStep={(d) => previewStep.current?.(d)}
-                // κατά την εισαγωγή: νέες παρτίδες = οι σελίδες της λίστας ξαναφορτώνονται
+                // during import: new games = reload list pages
                 refreshToken={importing ? `${refresh}:${view?.count ?? 0}` : refresh}
               />
               <GamePreview dbId={dbId} row={focus} stepRef={previewStep} />
@@ -466,7 +560,15 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
           <PlayersPane
             dbId={dbId}
             refreshToken={refresh}
-            onRename={busy ? undefined : (name, onDone) => setNameEditor({ kind: 'players', from: name, onDone })}
+            onRename={(name, onDone) =>
+              setNameEditor({
+                kind: 'players',
+                from: name,
+                onDone: (res) => {
+                  if (res.kind === 'players') onDone(res.to);
+                },
+              })
+            }
             onFilter={(f) => {
               setSearch({ filter: f, fen: null });
               setPane('games');
@@ -477,7 +579,15 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
           <TournamentsPane
             dbId={dbId}
             refreshToken={refresh}
-            onRename={busy ? undefined : (kind, name, onDone) => setNameEditor({ kind, from: name, onDone })}
+            onRename={(kind, name, onDone) =>
+              setNameEditor({
+                kind,
+                from: name,
+                onDone: (res) => {
+                  if (res.kind === kind) onDone(res.to);
+                },
+              })
+            }
             onShowIds={(list, label) => {
               setSearch({ filter: {}, fen: null, ids: list, label });
               setPane('games');
@@ -488,8 +598,8 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
           <OpeningsPane
             dbId={dbId}
             style={style}
-            line={opLine}
-            setLine={setOpLine}
+            state={opState}
+            setState={setOpState}
             flipped={opFlip}
             setFlipped={setOpFlip}
             visible={visible}
@@ -505,6 +615,7 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
           <RepertoirePane
             dbId={dbId}
             onOpenLine={(pgn) => openTab({ id: newTabId('game'), kind: 'game', title: L('Γραμμή ρεπερτορίου', 'Repertoire line'), pgn })}
+            onOpenGame={(targetDbId, gameId, ply) => openTab({ id: newTabId('game'), kind: 'game', title: '…', source: { dbId: targetDbId, gameId }, ply })}
             onShowGames={(refId, fen) => {
               const ref = library.find((d) => d.id === refId);
               openTab({ id: `db-${refId}`, kind: 'db', dbId: refId, title: ref?.name ?? 'DB', fen });
@@ -535,18 +646,82 @@ export function DatabaseWindow({ tab }: { tab: DbTab }) {
         />
       )}
       {dialog === 'reindex' && info && <ReindexDialog db={info} onClose={() => setDialog(null)} />}
-      {dialog === 'mygames' && info?.kind === 'mygames' && <MyGamesAccountsDialog onClose={() => setDialog(null)} />}
-      {dialog === 'mygames-history' && info?.kind === 'mygames' && <MyGamesHistoryDialog status={myGamesSync.status} onStart={myGamesSync.history} onStop={myGamesSync.stopHistory} onClose={() => setDialog(null)} />}
-      {nameEditor && info && <NameEditorDialog db={info} initialKind={nameEditor.kind} initialFrom={nameEditor.from} onClose={() => setNameEditor(null)} onRenamed={(res) => {
-        if (res.kind === nameEditor.kind && res.from === nameEditor.from) {
-          nameEditor.onDone?.(res.to);
-          setNameEditor((current) => current ? { ...current, from: res.to } : current);
-        }
-        setRefresh((x) => x + 1);
-      }} />}
+      {nameEditor && info && (
+        <NameEditorDialog
+          db={info}
+          initialKind={nameEditor.kind}
+          initialFrom={nameEditor.from}
+          onClose={() => setNameEditor(null)}
+          onRenamed={(res) => {
+            setRefresh((x) => x + 1);
+            nameEditor.onDone?.(res);
+          }}
+        />
+      )}
+      {dialog === 'mygames' && isMyGames && (
+        <MyGamesDialog status={mg.status} onClose={() => setDialog(null)} onSyncNow={mg.syncNow} onHistory={mg.history} onStopHistory={mg.stopHistory} />
+      )}
+      {dialog === 'mygames-history' && isMyGames && (
+        <MyGamesHistoryDialog status={mg.status} onStart={mg.history} onStop={mg.stopHistory} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'translate' && (
+        <Dialog
+          title={L('Μετάφραση σχολίων βάσης με AI', 'Translate database comments with AI')}
+          onClose={() => !trBusy && setDialog(null)}
+          footer={
+            <>
+              <button disabled={trBusy} onClick={() => setDialog(null)}>
+                {L('Άκυρο', 'Cancel')}
+              </button>
+              <button
+                className="primary"
+                disabled={trBusy}
+                onClick={async () => {
+                  setTrBusy(true);
+                  try {
+                    const r = await api.post<{ translatedGames: number; translatedComments: number }>('/api/assistant/translate-db', {
+                      dbId,
+                      targetLang: trLang,
+                    });
+                    toast(
+                      `${L('Μεταφράστηκαν', 'Translated')} ${fmtNum(r.translatedComments)} ${L('σχόλια σε', 'comments across')} ${fmtNum(r.translatedGames)} ${L('ενότητες', 'entries')}`,
+                      'ok',
+                    );
+                    setDialog(null);
+                    setRefresh((x) => x + 1);
+                    void useApp.getState().refreshLibrary();
+                  } catch (e) {
+                    reportError(e);
+                  } finally {
+                    setTrBusy(false);
+                  }
+                }}
+              >
+                {trBusy ? L('Μετάφραση…', 'Translating…') : L('Μετάφραση', 'Translate')}
+              </button>
+            </>
+          }
+        >
+          <p className="muted small">
+            {L(
+              'Μεταφράζει μόνο τα σχόλια και τους τίτλους κεφαλαίων. Όλες οι σκακιστικές κινήσεις, βαριάντες, σύμβολα και βέλη ελέγχονται αυτόματα και μένουν 100% άθικτα.',
+              'Translates only comments and chapter titles. All chess moves, variations, symbols, and arrows are verified automatically and stay 100% untouched.',
+            )}
+          </p>
+          <Field label={L('Γλώσσα στόχος', 'Target language')} wide>
+            <select value={trLang} disabled={trBusy} onChange={(e) => setTrLang(e.target.value as AppLang)}>
+              {APP_LANGS.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </Dialog>
+      )}
       {dialog === 'copy' && (
         <Dialog
-          title={selected.size ? LT('Αντιγραφή {count} παρτίδων', 'Copy {count} games', { count: selected.size }) : LT('Αντιγραφή όλης της λίστας ({count})', 'Copy the whole list ({count})', { count: fmtNum(view?.count ?? 0) })}
+          title={selected.size ? L(`Αντιγραφή ${selected.size} παρτίδων`, `Copy ${selected.size} games`) : L(`Αντιγραφή όλης της λίστας (${fmtNum(view?.count ?? 0)})`, `Copy the whole list (${fmtNum(view?.count ?? 0)})`)}
           onClose={() => setDialog(null)}
           footer={
             <>

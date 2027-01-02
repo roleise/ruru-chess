@@ -1,11 +1,12 @@
 /**
- * Μικρό παράθυρο «Αποθήκευση; Ναι / Όχι / Άκυρο» για παρτίδα που έκλεισε με το × του δικού της
- * παραθύρου (#closeprompt=<κλειδί>). Έτσι εμφανίζεται μία μόνο ερώτηση, χωρίς το μήνυμα του
- * browser. «Άκυρο» ξανανοίγει την παρτίδα με τις αλλαγές της.
+ * Small "Save? Yes / No / Cancel" dialog for a game closed via its own window's × button
+ * (#closeprompt=<key>). Shows a single prompt without the native browser dialog.
+ * "Cancel" reopens the game with its unsaved changes.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { productName } from '../../../package.json';
 import { api } from '../api.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { newTabId, reportError, useApp, type Tab } from '../store.ts';
 import { GameController, controllerFor } from '../gameModel.ts';
 import { SaveDialog } from '../components/GameDialogs.tsx';
@@ -33,7 +34,7 @@ export function ClosePrompt({ pk }: { pk: string }) {
   useEffect(() => {
     if (theme === 'system') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', theme);
-    document.title = `${L('Αποθήκευση;', 'Save?')} — Ruru`;
+    document.title = `${L('Αποθήκευση;', 'Save?')} — ${productName}`;
   }, [theme]);
 
   const ctrl = useMemo(() => (tab?.pgn ? controllerFor(`closeprompt-${pk}`, () => GameController.fromPgn(tab.pgn!).ctrl) : null), [tab, pk]);
@@ -60,7 +61,7 @@ export function ClosePrompt({ pk }: { pk: string }) {
       setBusy(false);
     }
   };
-  // «Άκυρο»: η παρτίδα ξανανοίγει όπως ήταν, με τις αλλαγές της
+  // "Cancel": reopen the game as it was, preserving its unsaved changes
   const cancel = async () => {
     setBusy(true);
     try {
@@ -75,8 +76,8 @@ export function ClosePrompt({ pk }: { pk: string }) {
   return (
     <div className="close-prompt">
       <h2>{L('Αποθήκευση;', 'Save?')}</h2>
-      <p>{LT("Θέλεις να αποθηκεύσεις τις αλλαγές στην παρτίδα «{title}»;", "Do you want to save the changes to “{title}”?", { title: tab.title })}</p>
-      <p className="muted small">{db ? LT("Θα αποθηκευτεί στη βάση «{database}».", "It will be saved to “{database}”.", { database: dbName }) : L('Στη συνέχεια διαλέγεις σε ποια βάση.', 'Next you choose the database.')}</p>
+      <p>{L(`Θέλεις να αποθηκεύσεις τις αλλαγές στην παρτίδα «${tab.title}»;`, `Do you want to save the changes to “${tab.title}”?`)}</p>
+      <p className="muted small">{db ? L(`Θα αποθηκευτεί στη βάση «${dbName}».`, `It will be saved to “${dbName}”.`) : L('Στη συνέχεια διαλέγεις σε ποια βάση.', 'Next you choose the database.')}</p>
       <div className="close-prompt-buttons">
         <button disabled={busy} onClick={() => void cancel()}>
           {L('Άκυρο', 'Cancel')}

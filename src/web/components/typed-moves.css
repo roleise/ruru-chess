@@ -1,0 +1,116 @@
+/* A move written with the keyboard: the box itself, and the line under a board that holds it. */
+.tx-type {
+  display: grid;
+  gap: 4px;
+}
+.tx-type-box {
+  position: relative;
+  display: block;
+}
+.tx-type .input {
+  width: 100%;
+}
+.tx-type .input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.tx-type .tx-type-err {
+  color: var(--danger-text);
+  font-size: 13px;
+}
+/* the commands after a "/", above the box */
+.tx-cmds {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px);
+  z-index: 25;
+  display: grid;
+  gap: 1px;
+  min-width: min(340px, 100%);
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.tx-cmds button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.tx-cmds button.on {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+}
+.tx-cmds kbd {
+  min-width: 26px;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+/* what Enter will play */
+.tx-type-now {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.tx-type-now kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+}
+.tx-type-now.is-waiting {
+  right: auto;
+  left: 10px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.typed-moves {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--muted);
+}
+.typed-moves > svg {
+  flex: none;
+  height: 30px;
+}
+.typed-moves .tx-type {
+  flex: 1;
+  min-width: 0;
+}
+.typed-moves .input.input {
+  height: 30px;
+  padding: 0 9px;
+  color: var(--text);
+  font-size: 14px;
+}
+.typed-moves > .icon-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}

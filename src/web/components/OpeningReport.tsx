@@ -1,10 +1,12 @@
-/** Αναφορά ανοίγματος για την τρέχουσα θέση. */
+/** Opening report for the current position. */
 import { useEffect, useState } from 'react';
 import { Position } from '../../core/chess.ts';
 import { api } from '../api.ts';
 import { L, fmtNum } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { Dialog } from './ui.tsx';
+import { useOpeningAnalysis } from './OpeningAnalysis.tsx';
+import { tobyPercent } from '../assistant/TobyReplies.tsx';
 
 interface ReportTree {
   indexed: boolean;
@@ -56,7 +58,7 @@ export function OpeningReportDialog({ fen, opening, defaultDb, onOpenGame, onClo
         const t = await api.post<ReportTree>(`/api/db/${dbId}/tree`, { fen });
         if (!alive) return;
         setTree(t);
-        const [b, r] = await Promise.all([list({ col: 'welo', desc: true }), list({ col: 'date', desc: true })]);
+        const [b, r] = await Promise.all([list({ col: 'elo', desc: true }), list({ col: 'date', desc: true })]);
         if (!alive) return;
         setBest(b);
         setRecent(r);
@@ -70,10 +72,13 @@ export function OpeningReportDialog({ fen, opening, defaultDb, onOpenGame, onClo
   }, [dbId, fen]);
 
   const pos = Position.fromFen(fen);
+  const shown = tree?.moves.slice(0, 12) ?? [];
+  const analysis = useOpeningAnalysis(fen, shown.map(move => move.uci));
+  const totalMoves = tree?.moves.reduce((sum, move) => sum + move.games, 0) ?? 0;
   const tw = tree?.moves.reduce((a, m) => a + m.w, 0) ?? 0;
   const td = tree?.moves.reduce((a, m) => a + m.d, 0) ?? 0;
   const tl = tree?.moves.reduce((a, m) => a + m.l, 0) ?? 0;
-  const bestScore = tree ? [...tree.moves].filter((m) => m.games >= 5).sort((a, b) => b.score - a.score)[0] : undefined;
+  const bestScore = tree ? [...tree.moves].filter((m) => m.w + m.d + m.l >= 5).sort((a, b) => b.score - a.score)[0] : undefined;
 
   const gamesTable = (title: string, data: { key: string; rows: GameRowLite[] } | null) => (
     <div>
@@ -115,11 +120,15 @@ export function OpeningReportDialog({ fen, opening, defaultDb, onOpenGame, onClo
             {pos.turn === 0 ? L('παίζουν τα λευκά', 'White to move') : L('παίζουν τα μαύρα', 'Black to move')}
           </p>
           <h3 className="sub">{L('Συνέχειες', 'Continuations')}</h3>
+          {analysis.controls}
+          <div className="opening-table">
           <table className="data-table compact">
             <thead>
               <tr>
                 <th>{L('Κίνηση', 'Move')}</th>
                 <th className="num">{L('Παρτίδες', 'Games')}</th>
+                {analysis.show && <th className="num">{L('Συχνότητα', 'Frequency')}</th>}
+                {analysis.headers}
                 <th className="num">{L('Βαθμ.', 'Score')}</th>
                 <th className="num">Elo</th>
                 <th className="num">Perf</th>
@@ -127,13 +136,15 @@ export function OpeningReportDialog({ fen, opening, defaultDb, onOpenGame, onClo
               </tr>
             </thead>
             <tbody>
-              {tree.moves.slice(0, 12).map((m) => (
+              {shown.map((m) => (
                 <tr key={m.uci}>
                   <td>
                     <b>{m.san}</b>
                   </td>
                   <td className="num">{fmtNum(m.games)}</td>
-                  <td className="num">{Math.round(m.score * 100)}%</td>
+                  {analysis.show && <td className="num">{tobyPercent(m.games / totalMoves)}</td>}
+                  {analysis.cells(m.uci)}
+                  <td className="num">{m.w + m.d + m.l ? `${Math.round(m.score * 100)}%` : ''}</td>
                   <td className="num">{m.elo || ''}</td>
                   <td className="num">{m.perf || ''}</td>
                   <td className="num">{m.year || ''}</td>
@@ -141,6 +152,7 @@ export function OpeningReportDialog({ fen, opening, defaultDb, onOpenGame, onClo
               ))}
             </tbody>
           </table>
+          </div>
           {tree.moves.length > 1 && (
             <p className="small muted">
               {L('Καλύτερο σκορ', 'Best score')}: <b>{bestScore?.san ?? '–'}</b> · {L('Πιο δημοφιλής', 'Most popular')}: <b>{tree.moves[0]?.san}</b>

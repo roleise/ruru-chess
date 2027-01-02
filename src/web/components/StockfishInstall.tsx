@@ -1,8 +1,8 @@
-/** Λήψη / ενημέρωση της τελευταίας έκδοσης του Stockfish (επίσημες εκδόσεις στο GitHub, GPLv3). */
+/** Download / update the latest Stockfish release (official GitHub releases, GPLv3). */
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { api, onServerEvent } from '../api.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { reportError } from '../store.ts';
 
 interface EngineDownload {
@@ -43,8 +43,8 @@ export function StockfishInstall() {
   let status = '';
   if (state?.status === 'downloading') status = `${L('Λήψη', 'Downloading')}… ${state.total ? Math.round((state.got / state.total) * 100) : 0}%`;
   else if (state?.status === 'installing') status = L('Εγκατάσταση…', 'Installing…');
-  else if (state?.status === 'done') status = state.upToDate ? LT("Έχεις ήδη την τελευταία έκδοση ({name})", "Already the latest version ({name})", { name: state.name ?? 'Stockfish' }) : LT("Εγκαταστάθηκε: {name}", "Installed: {name}", { name: state.name ?? 'Stockfish' });
-  else if (installed) status = LT("Εγκατεστημένο: {name}", "Installed: {name}", { name: installed });
+  else if (state?.status === 'done') status = state.upToDate ? L(`Έχεις ήδη την τελευταία έκδοση (${state.name})`, `Already the latest version (${state.name})`) : L(`Εγκαταστάθηκε: ${state.name}`, `Installed: ${state.name}`);
+  else if (installed) status = L(`Εγκατεστημένο: ${installed}`, `Installed: ${installed}`);
 
   return (
     <div className="stockfish-install">

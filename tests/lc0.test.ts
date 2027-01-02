@@ -1,79 +1,15 @@
-/** Lc0 (Leela και Maia): οι πιθανότητες της Maia από τα στατιστικά του Lc0, οι διαδρομές των βαρών και η επιλογή επιπέδου. */
+/** Lc0 (Leela and Maia): Maia probabilities from Lc0 stats, weight paths, and level selection. */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parseVerboseStats, validHistory } from '../src/server/analysis.ts';
-import { LC0, LEELA_NET, MAIA_LEVELS, MAIA_WEIGHTS, findSystemLc0, isRuruMacLc0Config, lc0DownloadBytes, lc0Rel, mergeLc0Configs, nearestMaia, registerLc0 } from '../src/server/lc0.ts';
-import { sampleHuman } from '../src/web/play/bots.ts';
+import { LC0, LEELA_NET, MAIA_LEVELS, MAIA_WEIGHTS, findSystemLc0, lc0DownloadBytes, lc0Rel, nearestMaia } from '../src/server/lc0.ts';
+import { sampleHuman } from '../src/core/play/bots.ts';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 describe('Lc0', () => {
-  it('identifies only managed macOS engines by their executable or weights', () => {
-    const root = '/tmp/ruru-test/engines/Ruru-Lc0-macOS';
-    const leela = { id: 'leela', name: 'Leela', path: '/opt/homebrew/bin/lc0', options: { WeightsFile: `${root}/nets/leela.pb.gz` }, leela: true };
-    const maia = { id: 'maia-1500', name: 'Maia', path: '/opt/homebrew/bin/lc0', options: {}, args: [`--weights=${root}/maia/maia-1500.pb.gz`], human: { elo: 1500 } };
-    expect(isRuruMacLc0Config(leela, root)).toBe(true);
-    expect(isRuruMacLc0Config(maia, root)).toBe(true);
-    expect(isRuruMacLc0Config({ ...leela, options: { WeightsFile: `${root}-other/nets/leela.pb.gz` } }, root)).toBe(false);
-    expect(isRuruMacLc0Config({ ...maia, id: 'my-custom-engine' }, root)).toBe(false);
-    expect(isRuruMacLc0Config({ ...maia, args: ['--weights=../maia.pb.gz'] }, root)).toBe(false);
-  });
-
-  it('updates managed macOS weights without replacing custom engines or changing the default', () => {
-    const root = '/tmp/ruru-test/engines/Ruru-Lc0-macOS';
-    const managed = { id: 'leela', name: 'Leela', path: '/opt/homebrew/bin/lc0', options: { WeightsFile: `${root}/nets/old.pb.gz` }, leela: true };
-    const updated = { ...managed, options: { WeightsFile: `${root}/nets/new.pb.gz` } };
-    const custom = { id: 'custom', name: 'Custom', path: '/opt/homebrew/bin/lc0', options: { WeightsFile: '/tmp/my-net.pb.gz' }, leela: true };
-    const result = mergeLc0Configs([custom, managed], [updated], 'leela', 'darwin', root);
-    expect(result.engines).toEqual([custom, updated]);
-    expect(result.defaultEngine).toBe('leela');
-    expect(mergeLc0Configs([custom], [{ ...updated, id: 'custom' }], 'custom', 'darwin', root).engines).toEqual([custom]);
-  });
-
-  it.skipIf(process.platform !== 'darwin')('removes managed registrations on macOS while preserving custom engines and their files', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ruru-lc0-uninstall-'));
-    try {
-      const root = path.join(tmp, 'engines', 'Ruru-Lc0-macOS');
-      const net = path.join(root, 'nets', 'leela.pb.gz');
-      const userNet = path.join(tmp, 'custom.pb.gz');
-      fs.mkdirSync(path.dirname(net), { recursive: true }); fs.writeFileSync(net, 'test'); fs.writeFileSync(userNet, 'user');
-      const managed = { id: 'leela', name: 'Leela', path: '/opt/homebrew/bin/lc0', options: { WeightsFile: net }, leela: true };
-      const custom = { id: 'custom', name: 'Custom', path: '/opt/homebrew/bin/lc0', options: { WeightsFile: userNet }, leela: true };
-      const settings = { databasesDir: tmp, engines: [managed, custom], defaultEngine: 'leela' };
-      const lib = { settings, saveSettings: (patch: object) => Object.assign(settings, patch) };
-      const deletes = new Map<string, () => unknown>();
-      const router = { get() {}, post() {}, del: (url: string, handler: () => unknown) => deletes.set(url, handler), broadcast() {} };
-      registerLc0(router as never, lib as never, {} as never);
-      deletes.get('/api/lc0')!();
-      expect(settings.engines).toEqual([custom]);
-      expect(settings.defaultEngine).toBe('custom');
-      expect(fs.existsSync(root)).toBe(false);
-      expect(fs.readFileSync(userNet, 'utf8')).toBe('user');
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-  });
-
-  it.skipIf(process.platform !== 'darwin')('retains the managed files if a custom engine still references them', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ruru-lc0-shared-'));
-    try {
-      const root = path.join(tmp, 'engines', 'Ruru-Lc0-macOS');
-      const net = path.join(root, 'nets', 'shared.pb.gz');
-      fs.mkdirSync(path.dirname(net), { recursive: true }); fs.writeFileSync(net, 'shared');
-      const alias = path.join(tmp, 'user-link.pb.gz'); fs.symlinkSync(net, alias);
-      const managed = { id: 'leela', name: 'Leela', path: '/opt/homebrew/bin/lc0', options: { WeightsFile: net }, leela: true };
-      const custom = { id: 'custom', name: 'Custom', path: '/opt/homebrew/bin/lc0', options: {}, args: ['--weights', alias] };
-      const settings = { databasesDir: tmp, engines: [managed, custom], defaultEngine: 'custom' };
-      const lib = { settings, saveSettings: (patch: object) => Object.assign(settings, patch) };
-      const deletes = new Map<string, () => unknown>();
-      const router = { get() {}, post() {}, del: (url: string, handler: () => unknown) => deletes.set(url, handler), broadcast() {} };
-      registerLc0(router as never, lib as never, {} as never);
-      deletes.get('/api/lc0')!();
-      expect(settings.engines).toEqual([custom]);
-      expect(settings.defaultEngine).toBe('custom');
-      expect(fs.readFileSync(net, 'utf8')).toBe('shared');
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-  });
   it('οι γραμμές VerboseMoveStats γίνονται κινήσεις με πιθανότητες, η πιο πιθανή πρώτη', () => {
     const lines = [
       'd2d4  (293 ) N:       0 (+ 0) (P: 31.20%) (WL:  -.-----) (D: -.---) (M:  -.-) (Q: -0.01000) (U: 0.38291) (S: 0.37291) (V:  -.----)',

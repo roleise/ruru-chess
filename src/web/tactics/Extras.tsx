@@ -1,9 +1,9 @@
-/** Μετά από κάθε άσκηση: «Από την πηγή» (ό,τι λένε τα δεδομένα, στα μαθήματα η λύση με τα σχόλια) και «Βαριάντες της μηχανής» (MultiPV), με κάθε κίνηση στη σκακιέρα. */
+/** Shown after each exercise: "From the source" (source metadata, or annotated solution for lessons) and "Engine lines" (MultiPV), with every move playable on the board. */
 import { useState, type ReactNode } from 'react';
 import { BookOpen, GitBranch } from 'lucide-react';
 import type { GameNode } from '../../core/game.ts';
 import { PgnLine } from '../components/PgnLine.tsx';
-import { L, LT } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { reportError } from '../store.ts';
 import { Spinner } from '../components/ui/Progress.tsx';
 import { openLink } from '../components/About.tsx';
@@ -14,7 +14,7 @@ import { evalLabel, sanOf, solverEval, stsTheme } from './practice.ts';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
-/** Ό,τι δίνει η πηγή για τη θέση: καλύτερη κίνηση και βαθμοί (τεστ), θέμα και πλάνο (STS), παρτίδα, σχόλια, η λύση με τις υποβαριάντες της. */
+/** Source details for the position: best move and points (tests), theme and plan (STS), game info, comments, and solution with subvariations. */
 export function SourceInfo({
   p,
   tree,
@@ -26,13 +26,13 @@ export function SourceInfo({
   p: Puzzle;
   tree?: GameNode | null;
   current?: GameNode | null;
-  /** η σκακιέρα δείχνει βαριάντα έξω από τη γραμμή που παίχτηκε */
+  /** board is showing a variation outside the played line */
   away?: boolean;
   onPick?: (n: GameNode) => void;
   onBack?: () => void;
 }) {
   const lesson = lessonOf(p);
-  // η λύση με τις βαριάντες της: κάθε κίνηση με κλικ στη σκακιέρα, ή με τα βελάκια
+  // solution with its variations: click any move to show it on the board, or use arrow keys
   const playable = tree && onPick ? <PlayableSolution tree={tree} current={current ?? null} away={Boolean(away)} onPick={onPick} onBack={onBack} /> : null;
   if (lesson) return <LessonSource lesson={lesson} playable={playable} />;
   const m = (p.meta ?? {}) as Record<string, unknown>;
@@ -81,8 +81,8 @@ export function SourceInfo({
 
 const LICENSE_URL = 'https://creativecommons.org/licenses/by-sa/4.0/';
 
-/** Μάθημα: η λύση με τα σχόλια και τις υποβαριάντες της, και από πού είναι το κείμενο. */
-/** Η λύση ως δέντρο: κάθε κίνηση πατιέται και φαίνεται στη σκακιέρα· οδηγίες για τα βελάκια. */
+/** Lesson: annotated solution with subvariations, plus source attribution. */
+/** Solution tree: each move is clickable to preview on the board; includes arrow-key hints. */
 function PlayableSolution({ tree, current, away, onPick, onBack }: { tree: GameNode; current: GameNode | null; away: boolean; onPick: (n: GameNode) => void; onBack?: () => void }) {
   return (
     <div className="tx-psol">
@@ -131,14 +131,9 @@ function LessonSource({ lesson, playable }: { lesson: LessonInfo; playable: Reac
       )}
       {lesson.book && (
         <div className="faint tx-src-credit">
-          {lesson.originalAnnotations ? LT(
-            'Θέση: {author}, «{book}» ({year}), σελ. {page}, διάγραμμα {diagram}. Εξηγήσεις: Ruru.',
-            'Position: {author}, “{book}” ({year}), p. {page}, diagram {diagram}. Explanations: Ruru.',
-            { author: lesson.author, book: lesson.book, year: lesson.year, page: lesson.page, diagram: lesson.diagram },
-          ) : LT(
-            'Με βάση το «{book}» του {author} ({year}, κοινό κτήμα), σε δική μας μετάφραση και προσαρμογή.',
-            'Based on “{book}” by {author} ({year}, public domain), adapted.',
-            { book: lesson.book, author: lesson.author, year: lesson.year },
+          {L(
+            `Με βάση το «${lesson.book}» του ${lesson.author} (${lesson.year}, κοινό κτήμα), σε δική μας μετάφραση και προσαρμογή.`,
+            `Based on “${lesson.book}” by ${lesson.author} (${lesson.year}, public domain), adapted.`,
           )}
         </div>
       )}
@@ -147,7 +142,7 @@ function LessonSource({ lesson, playable }: { lesson: LessonInfo; playable: Reac
   );
 }
 
-/** Λύση σε PGN για ανάγνωση: κινήσεις, {σχόλια} σε πλάγια, (υποβαριάντες) σε δική τους γραμμή. */
+/** Readable PGN solution: moves, {comments} in italics, (subvariations) on their own line. */
 export function SolutionText({ text }: { text: string }) {
   const stack: ReactNode[][] = [[]];
   let key = 0;
@@ -182,7 +177,7 @@ export function SolutionText({ text }: { text: string }) {
   return <div className="tx-sol">{stack[0]}</div>;
 }
 
-/** Οι τρεις καλύτερες γραμμές της μηχανής από τη θέση του λύτη· κλικ σε μια κίνηση τη δείχνει στη σκακιέρα. */
+/** Top three engine lines from the solver's position; click any move to preview it on the board. */
 export function Variations({ fen, solverWhite, onPreview }: { fen: string; solverWhite: boolean; onPreview: (v: { fen: string; last?: number } | null) => void }) {
   const [st, setSt] = useState<{ loading: boolean; lines: EngineLine[] | null; engine: boolean }>({ loading: false, lines: null, engine: true });
   const [cur, setCur] = useState<string | null>(null);
@@ -251,7 +246,7 @@ export function Variations({ fen, solverWhite, onPreview }: { fen: string; solve
           )}
           {st.engine && st.lines.length > 0 && (
             <div className="faint tx-nav-hint">
-              {LT('Βάθος {depth}, αξιολόγηση από τη δική σου σκοπιά. Κλικ σε μια κίνηση για να τη δεις στη σκακιέρα.', 'Depth {depth}, evaluation from your side. Click a move to see it on the board.', { depth: st.lines[0].depth })}
+              {L(`Βάθος ${st.lines[0].depth}, αξιολόγηση από τη δική σου σκοπιά. Κλικ σε μια κίνηση για να τη δεις στη σκακιέρα.`, `Depth ${st.lines[0].depth}, evaluation from your side. Click a move to see it on the board.`)}
             </div>
           )}
         </>

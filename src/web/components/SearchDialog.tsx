@@ -1,8 +1,8 @@
-/** Αναζήτηση παρτίδων (κεφαλίδα και θέση). */
+/** Game search (header and position). */
 import { useState } from 'react';
 import { START_FEN } from '../../core/chess.ts';
 import type { SearchCriteria } from '../api.ts';
-import { L } from '../i18n.ts';
+import { L, RESULTS } from '../i18n.ts';
 import { MEDALS } from '../../core/medals.ts';
 import { describePawns, parsePawns } from '../../core/pawns.ts';
 import { Dialog, Field } from './ui.tsx';
@@ -13,7 +13,7 @@ export interface SearchSpec {
   fen: string | null;
 }
 
-/** Ρυθμοί παιχνιδιού (μάσκα, όπως στο server/db/speed.ts). */
+/** Time-control speeds (bitmask, matching server/db/speed.ts). */
 const SPEEDS: ReadonlyArray<[bit: number, el: string, en: string, elTitle: string, enTitle: string]> = [
   [1, 'Κλασικό', 'Classical', 'Τουρνουά χωρίς rapid/blitz στο όνομα ή με χρόνο από 60′ (για 60 κινήσεις)', 'Events without rapid/blitz in the name, or 60′ or more for 60 moves'],
   [2, 'Rapid', 'Rapid', 'Rapid, active, quickplay, Schnellschach… ή χρόνος 10′–60′', 'Rapid, active, quickplay… or 10′–60′'],
@@ -22,7 +22,7 @@ const SPEEDS: ReadonlyArray<[bit: number, el: string, en: string, elTitle: strin
 ];
 const SPEED_ALL = 15;
 
-/** Τρόποι της δομής πιονιών (όπως στο core/pawns.ts). */
+/** Pawn-structure match modes (matching core/pawns.ts). */
 export const PAWN_MODE_LABELS: ReadonlyArray<[mode: NonNullable<SearchCriteria['pawnsMode']>, el: string, en: string]> = [
   ['exact', 'ακριβώς, και τα δύο χρώματα', 'exact, both colours'],
   ['white', 'μόνο τα λευκά πιόνια', 'White pawns only'],
@@ -35,11 +35,17 @@ export function SearchDialog({ initial, onClose, onSearch }: { initial: SearchSp
   const [fen, setFen] = useState<string | null>(initial.fen);
   const [usePos, setUsePos] = useState(Boolean(initial.fen));
   const [setup, setSetup] = useState<null | 'pos' | 'pawns'>(null);
-  const set = <K extends keyof SearchCriteria>(k: K, v: SearchCriteria[K]) => setF((x) => ({ ...x, [k]: v }));
+  const set = <K extends keyof SearchCriteria>(k: K, v: SearchCriteria[K]) =>
+    // a name typed here is the beginning of a name, also when the one before it was picked from a list
+    setF((x) => ({ ...x, [k]: v, ...(k === 'white' || k === 'black' ? { exact: undefined } : {}) }));
   const numOrUndef = (v: string) => (v.trim() === '' ? undefined : Number(v));
-  const results = f.results ?? [];
-  const toggleResult = (r: number) => set('results', results.includes(r) ? results.filter((x) => x !== r) : [...results, r]);
-  // χωρίς τιμή = όλοι οι ρυθμοί· όλοι ή κανένας επιλεγμένος = χωρίς φίλτρο
+  // no list = every result; all or none selected = no filter
+  const results = f.results?.length ? f.results : [0, 1, 2, 3];
+  const toggleResult = (r: number) => {
+    const next = results.includes(r) ? results.filter((x) => x !== r) : [...results, r];
+    set('results', next.length === 0 || next.length === 4 ? undefined : next);
+  };
+  // empty value = all speeds; all or none selected = no filter
   const speeds = f.speeds ?? SPEED_ALL;
   const toggleSpeed = (bit: number) => {
     const next = speeds ^ bit;
@@ -159,7 +165,7 @@ export function SearchDialog({ initial, onClose, onSearch }: { initial: SearchSp
           [0, '*'],
         ].map(([r, label]) => (
           <label key={r} className="check">
-            <input type="checkbox" checked={!results.length || results.includes(r as number)} onChange={() => toggleResult(r as number)} /> {label}
+            <input type="checkbox" checked={results.includes(r as number)} onChange={() => toggleResult(r as number)} /> {label}
           </label>
         ))}
         <label className="check">
@@ -226,13 +232,13 @@ export function SearchDialog({ initial, onClose, onSearch }: { initial: SearchSp
   );
 }
 
-/** Τα τετράγωνα των πιονιών (λευκά – μαύρα). */
+/** Pawn squares (White - Black). */
 function pawnsText(fen: string): string {
   const p = parsePawns(fen);
   return p ? describePawns(p) : '?';
 }
 
-/** Σύντομη περιγραφή φίλτρου για τη γραμμή κατάστασης. */
+/** Short filter summary for the status bar. */
 export function describeFilter(s: SearchSpec): string {
   const f = s.filter;
   const parts: string[] = [];
@@ -245,6 +251,8 @@ export function describeFilter(s: SearchSpec): string {
   if (f.yearFrom || f.yearTo) parts.push(`${f.yearFrom ?? ''}–${f.yearTo ?? ''}`);
   if (f.eloFrom || f.eloTo) parts.push(`Elo ${f.eloFrom ?? ''}–${f.eloTo ?? ''}`);
   if (f.ecoFrom || f.ecoTo) parts.push(`ECO ${f.ecoFrom ?? ''}–${f.ecoTo ?? ''}`);
+  if (f.results?.length) parts.push(f.results.map((r) => RESULTS[r]).join(', '));
+  if (f.ids) parts.push(`${f.ids.length} ${L('παρτίδες', 'games')}`);
   if (f.minPlies || f.maxPlies) {
     parts.push(`${L('Κινήσεις', 'Moves')} ${f.minPlies ? Math.ceil(f.minPlies / 2) : ''}–${f.maxPlies ? Math.ceil(f.maxPlies / 2) : ''}`);
   }

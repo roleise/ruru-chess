@@ -1,55 +1,33 @@
-// Ο προσανατολισμός και η επιλογή θέσης του πακέτου διαγραμμάτων (`diagramnet-worker.ts`). Χωρίς συντεταγμένες το
-// πακέτο κρίνει από τα πιόνια αν το διάγραμμα είναι από την πλευρά των Μαύρων· σε φινάλε (π.χ. ένα μαύρο πιόνι στη 2η
-// γραμμή κι ένα λευκό στην 4η) γυρίζει έτσι λάθος όλη τη θέση 180°. Το γύρισμα από τα πιόνια μένει μόνο σε καθαρό
-// άνοιγμα/μέσο παιχνίδι.
+// Orientation and position selection for the diagram package (`diagramnet-worker.ts`). Without coordinates, the
+// package infers from pawns whether the diagram is from Black's side; in endgames (e.g. a black pawn on the 2nd
+// rank and a white one on the 4th) this wrongly flips the entire position 180°. Pawn-based flipping is kept only in a clear
+// opening/middlegame.
 import { validPlacement } from './diagrams.ts';
 
-/** Ό,τι χρειάζεται από την απάντηση του `recognize()` του πακέτου. */
+/** Subset needed from the package's `recognize()` response. */
 export interface NetResult {
-  /** πρώτο πεδίο του FEN, από την πλευρά των λευκών (με τον προσανατολισμό που αποφάσισε το πακέτο) */
+  /** first FEN field, from White's side (with the orientation chosen by the package) */
   placement?: string;
-  /** οι 8 γραμμές της εικόνας από πάνω προς τα κάτω ('.' = κενό τετράγωνο) */
+  /** the 8 image ranks from top to bottom ('.' = empty square) */
   grid?: string[];
   orientation?: string;
   orientationSource?: string;
-  state?: { entries?: Array<{ r: number; c: number; net: number[] | null }> };
 }
 
-export interface SquareCandidate { piece: string; probability: number }
-/** Rows a8–h8 through a1–h1; exactly three classes per square. */
-export type SquareCandidates = SquareCandidate[][][];
-
-export function netCandidates(r: NetResult): SquareCandidates | undefined {
-  const entries = r.state?.entries;
-  if (!entries || entries.length !== 64) return undefined;
-  const classes = '.PNBRQKpnbrqk';
-  const flip = r.orientation === 'black' && !(r.orientationSource === 'pawns' && r.grid && !blackSide(r.grid));
-  const out: SquareCandidates = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => []));
-  for (const e of entries) {
-    if (!e.net || e.net.length !== 13 || !e.net.every(Number.isFinite) || !Number.isInteger(e.r) || !Number.isInteger(e.c) || e.r < 0 || e.r > 7 || e.c < 0 || e.c > 7) return undefined;
-    const max = Math.max(...e.net);
-    const weights = e.net.map((v) => Math.exp(v - max));
-    const sum = weights.reduce((s, v) => s + v, 0);
-    out[flip ? 7 - e.r : e.r][flip ? 7 - e.c : e.c] = weights.map((p, i) => ({ piece: classes[i], probability: p / sum })).sort((a, b) => b.probability - a.probability).slice(0, 3);
-  }
-  return out.every((row) => row.every((cell) => cell.length === 3)) ? out : undefined;
-}
-
-/** Υποψήφια αναγνώριση θέσης (αυτόματο πλέγμα ή δοσμένο πλέγμα) για επιλογή βάσει πληρότητας τετραγώνων. */
+/** Candidate position recognition (auto grid or provided grid) for selection by square occupancy. */
 export interface NetPickCandidate {
-  candidates?: SquareCandidates;
   placement: string;
   confidence: number;
-  /** οι 8 γραμμές στη σειρά της εικόνας (αν δόθηκαν από το πακέτο) */
+  /** the 8 ranks in image order (if provided by the package) */
   grid?: string[];
   orientation?: string;
 }
 
 /**
- * Επιλογή ανάμεσα στην αυτόματη αναγνώριση (`auto`) και τη δεύτερη προσπάθεια με το δικό μας πλέγμα (`grid`), με βάση
- * την ανεξάρτητη πληρότητα των 64 τετραγώνων (`occ`, στη σειρά της εικόνας): προηγείται η έγκυρη θέση (`validPlacement`),
- * έπειτα το μικρότερο άθροισμα αποκλίσεων (`miss` χαμένα κατειλημμένα + `extra` ψευδή κομμάτια σε άδεια τετράγωνα),
- * και σε ισοπαλία η μεγαλύτερη βεβαιότητα (με προεπιλογή το `auto`).
+ * Choose between automatic recognition (`auto`) and the second attempt with our own grid (`grid`) based on
+ * independent 64-square occupancy (`occ`, in image order): a valid placement (`validPlacement`) wins first,
+ * then the lowest mismatch total (`miss` missed occupied + `extra` false pieces on empty squares),
+ * and on a tie the higher confidence (defaulting to `auto`).
  */
 export function pickNetBoard(auto: NetPickCandidate | null, grid: NetPickCandidate | null, occ: readonly boolean[]): NetPickCandidate | null {
   if (!auto) return grid;
@@ -83,9 +61,9 @@ function occError(c: NetPickCandidate, occ: readonly boolean[]): number {
 }
 
 /**
- * Η θέση του πακέτου, εκτός αν τη γύρισε μόνο από τα πιόνια (`orientationSource: 'pawns'`) χωρίς το διάγραμμα να είναι
- * καθαρά από την πλευρά των Μαύρων: τότε η θέση όπως φαίνεται η εικόνα (Λευκά κάτω). Με συντεταγμένες ή κείμενο
- * (`'coordinates'`, `'text'`) η θέση του πακέτου μένει πάντα.
+ * Return the package position unless it flipped solely from pawns (`orientationSource: 'pawns'`) when the diagram is
+ * not clearly from Black's side: in that case use the position as shown in the image (White at bottom). With
+ * coordinates or text (`'coordinates'`, `'text'`), the package position is always kept.
  */
 export function netPlacement(r: NetResult): string | undefined {
   const g = r.grid;
@@ -95,7 +73,7 @@ export function netPlacement(r: NetResult): string | undefined {
   return g.map((row) => row.replace(/\.+/g, (m) => String(m.length))).join('/');
 }
 
-/** Άνοιγμα/μέσο παιχνίδι από την πλευρά των Μαύρων: ≥ 4 πιόνια ανά πλευρά, τα μαύρα κατά μέσο όρο ≥ 1,5 γραμμές πιο κάτω. */
+/** Opening/middlegame from Black's side: ≥ 4 pawns per side, black pawns on average ≥ 1.5 ranks lower. */
 function blackSide(grid: string[]): boolean {
   const white: number[] = [];
   const black: number[] = [];

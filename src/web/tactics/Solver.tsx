@@ -1,25 +1,24 @@
-/** Οθόνη λύσης για τους τρόπους με ένα puzzle τη φορά (βαθμολογημένα, επανάληψη, Woodpecker, της ημέρας, χαμένα): σκακιέρα, «Βρες την καλύτερη συνέχεια», υπόδειξη σε τρία βήματα, «γιατί ήταν λάθος», αποτέλεσμα με τη σωστή γραμμή και «Επόμενο». */
+/** Solver screen for single-puzzle modes (rated, review, Woodpecker, daily, missed): board, "Find the best continuation", three-step hint, "why was it wrong", result with the correct line, and "Next". */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Cpu, Eye, EyeOff, Flag, FlipVertical2, Lightbulb, Lock, SkipForward, Undo2 } from 'lucide-react';
 import { parseSquare } from '../../core/chess.ts';
 import type { GameNode, Shape } from '../../core/game.ts';
 import { parseGames } from '../../core/pgn.ts';
-import { L, LT, fmtNum, language } from '../i18n.ts';
+import { L, Lo, fmtNum } from '../i18n.ts';
 import { newTabId, reportError, useApp } from '../store.ts';
 import { writeGame } from '../../core/pgn.ts';
 import { Board } from '../components/Board.tsx';
+import { useTypedArrow } from '../components/TypedMoves.tsx';
 import { useDrawnShapes } from '../components/drawnShapes.ts';
 import { VariationChooser, pgnStep } from '../components/PgnLine.tsx';
 import { Spinner } from '../components/ui/Progress.tsx';
 import { Keys } from '../components/ui/Kbd.tsx';
-import type { Command } from '../commands.ts';
+import { shortcutKey, type Command } from '../commands.ts';
 import { tacticsApi, type AttemptResult, type Puzzle } from './api.ts';
 import { boardUci, fenAt, moveLabels, moveText, playUci } from './logic.ts';
 import { SourceInfo, Variations } from './Extras.tsx';
 import { lessonGoal, lessonOf } from './lesson.ts';
-import { hintDestinationText, hintPieceText } from './hintText.ts';
-import { turnPrompt, variationCompletion, variationPrompt, variationTitle } from './solutionText.ts';
-import { practicePrompt } from './practice.ts';
+import { evalLabel, goalText } from './practice.ts';
 import { usePuzzleSession, viewAt, type SessionState } from './session.ts';
 import { puzzleGame, type AnalysisInput } from './analysis.ts';
 import { BlindPosition } from './blind.tsx';
@@ -31,44 +30,57 @@ export interface FeedItem {
   cycle?: number;
 }
 
-/** Από πού έρχονται τα puzzles (αλλάζει το `key` → νέο puzzle). */
+/** Where puzzles come from (changing `key` → new puzzle). */
 export interface Feed {
   key: string;
   next: () => Promise<FeedItem | null>;
-  /** ένα μόνο puzzle (π.χ. της ημέρας): μετά τη λύση, κενή κατάσταση */
+  /** single puzzle (e.g. daily): empty state after solving */
   once?: boolean;
+}
+
+/** Given puzzles, one after the other. */
+export function idsFeed(key: string, ids: string[]): Feed {
+  const queue = [...ids];
+  return {
+    key,
+    next: async () => {
+      const id = queue.shift();
+      return id ? { puzzle: (await tacticsApi.puzzle(id)).puzzle } : null;
+    },
+  };
 }
 
 export interface SolverProps {
   feed: Feed;
-  /** τρόπος της προσπάθειας για τον server */
+  /** attempt mode sent to the server */
   mode: string;
   angle?: string[];
   active: boolean;
   commandsRef: CommandsRef;
-  /** κάτω από το πάνελ λύσης (βαθμός, τράπουλα, κύκλος…) */
+  /** below the solver panel (rating, deck, cycle…) */
   side?: (ctx: { s: SessionState | null; result: AttemptResult | null }) => ReactNode;
-  /** τίποτα να λυθεί (π.χ. καμία επανάληψη τώρα) */
+  /** nothing to solve (e.g. no reviews due right now) */
   empty: ReactNode;
-  /** κείμενο για τον τρόπο κάτω από την οδηγία (π.χ. «το ρολόι δεν μετρά») */
+  /** mode label below the prompt (e.g. "clock is not running") */
   tip?: string;
-  /** τίτλος αντί για «Βρες την καλύτερη συνέχεια» (π.χ. «Puzzle της ημέρας») */
+  /** title instead of "Find the best continuation" (e.g. "Daily puzzle") */
   title?: string;
   onResult?: (r: AttemptResult, win: boolean) => void;
-  /** τυφλή λύση: χωρίς κομμάτια στη σκακιέρα ως τη λύση, η θέση σε λέξεις και η κίνηση με το πληκτρολόγιο */
+  /** blindfold solving: no pieces on the board until solved, position described in words and moves entered via keyboard */
   blind?: boolean;
-  /** στην κορυφή της κάρτας λύσης (π.χ. επίπεδο και «Διακοπή») και στο κάτω μέρος της (σερί, σημερινά) */
+  /** at the top of the solver card (e.g. level and "Stop") and at the bottom (streak, today's count) */
   head?: ReactNode;
   foot?: ReactNode;
 }
 
+const COLOR_NAME = (c: 'white' | 'black', nom = true) => (c === 'white' ? (nom ? L('Τα λευκά', 'White') : L('λευκά', 'White')) : nom ? L('Τα μαύρα', 'Black') : L('μαύρα', 'Black'));
 
-/** Βήματα της υπόδειξης: κομμάτι, τετράγωνο, κίνηση. */
+/** Hint steps: piece, square, move. */
 function HintLadder({ s, onHint, rated }: { s: SessionState; onHint: () => void; rated: boolean }) {
   const h = s.hintInfo;
   const steps = [
-    { t: L('Ποιο κομμάτι;', 'Which piece?'), a: h ? hintPieceText(h) : L('Δείχνει ποιο κομμάτι κινείται', 'Shows which piece moves') },
-    { t: L('Ποιο τετράγωνο;', 'Which square?'), a: h?.to ? hintDestinationText(h.to) : L('Δείχνει πού πηγαίνει', 'Shows where it goes') },
+    { t: L('Ποιο κομμάτι;', 'Which piece?'), a: h ? L(`${pieceArticle(h.piece.letter)} ${h.piece.el.toLowerCase()} στο ${h.from}`, `The ${h.piece.en.toLowerCase()} on ${h.from}`) : L('Δείχνει ποιο κομμάτι κινείται', 'Shows which piece moves') },
+    { t: L('Ποιο τετράγωνο;', 'Which square?'), a: h?.to ? L(`Πηγαίνει στο ${h.to}`, `It goes to ${h.to}`) : L('Δείχνει πού πηγαίνει', 'Shows where it goes') },
     { t: L('Ποια κίνηση;', 'Which move?'), a: h?.san ? h.san : L('Παίζεται στη σκακιέρα', 'Played on the board') },
   ];
   const can = s.phase === 'play';
@@ -105,9 +117,10 @@ function HintLadder({ s, onHint, rated }: { s: SessionState; onHint: () => void;
   );
 }
 
-/** Άρθρο για το κομμάτι της υπόδειξης: «Το πιόνι», «Η βασίλισσα», «Ο ίππος». */
+/** Greek article for hint piece name: "Το πιόνι", "Η βασίλισσα", "Ο ίππος". */
+const pieceArticle = (letter: string) => (letter === 'P' ? 'Το' : letter === 'Q' ? 'Η' : 'Ο');
 
-/** Η γραμμή που παίχτηκε, με τις λάθος κινήσεις του χρήστη, κάθε κίνηση με κλικ. */
+/** The line played, including the user's wrong moves, with each move clickable. */
 function LineView({ s, view, onView }: { s: SessionState; view: number; onView: (ply: number) => void }) {
   const labels = moveLabels(s.p.fen, s.sans);
   return (
@@ -141,11 +154,11 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   const [none, setNone] = useState(false);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [view, setView] = useState<number | null>(null);
-  // κίνηση μιας βαριάντας της μηχανής στη σκακιέρα (μετά τη λύση)
+  // move from an engine variation on the board (after solving)
   const [preview, setPreview] = useState<{ fen: string; last?: number } | null>(null);
-  // κίνηση από τη λύση της πηγής, με τις βαριάντες της (μετά τη λύση· με κλικ ή με τα βελάκια)
+  // move from the source solution, with its variations (after solving; via click or arrow keys)
   const [solNode, setSolNode] = useState<GameNode | null>(null);
-  // → σε διακλάδωση της λύσης: οι υποψήφιες κινήσεις
+  // → at a branch in the solution: candidate moves
   const [pick, setPick] = useState<GameNode | null>(null);
   const [flagged, setFlagged] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -153,7 +166,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   const session = usePuzzleSession({ mode, angle, deck: item?.deck, cycle: item?.cycle, sounds: bs.sounds, onResult });
   const { s } = session;
 
-  // μόνο το τελευταίο αίτημα μετρά (π.χ. διπλή κλήση των effects στο StrictMode)
+  // only the latest request counts (e.g. double effect invocation in StrictMode)
   const loadSeq = useRef(0);
   const loadNext = async () => {
     const my = ++loadSeq.current;
@@ -184,7 +197,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   }, [feed.key]);
 
   const done = s?.phase === 'done';
-  // μετά τη λύση: η εστίαση στο «Επόμενο» (Enter)
+  // after solving: focus on "Next" (Enter)
   useEffect(() => {
     if (done && active) nextRef.current?.focus({ preventScroll: true });
   }, [done, active]);
@@ -205,7 +218,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
       id: s.p.id,
       fen: s.p.fen,
       moves: s.p.moves,
-      sourceName: s.p.source === 'lichess' ? undefined : language() === 'el' ? s.p.sourceName.el : s.p.sourceName.en,
+      sourceName: s.p.source === 'lichess' ? undefined : L(s.p.sourceName.el, s.p.sourceName.en),
       gameUrl: s.p.gameUrl,
       played: s.played,
       wrong: s.wrong ? { ply: s.wrong.ply, uci: s.wrong.uci, reply: session.refute.data?.lineUci } : null,
@@ -227,9 +240,9 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
       .catch(reportError);
   };
 
-  // ←/→ μετά τη λύση: οι θέσεις της γραμμής
+  // ←/→ after solving: navigate positions in the line
   const viewPly = done && s ? (view ?? s.played.length) : null;
-  // η λύση της πηγής ως δέντρο (μάθημα ή συλλογή με λύση): οι βαριάντες της παίζονται στη σκακιέρα
+  // source solution as a tree (lesson or collection with solution): its variations can be played on the board
   const solText = s ? (lessonOf(s.p)?.solution ?? (typeof s.p.meta?.solution === 'string' ? s.p.meta.solution : '')) : '';
   const solTree = useMemo(() => {
     if (!done || !s || !solText.trim()) return null;
@@ -240,7 +253,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
       return null;
     }
   }, [done, s?.p.id, s?.p.fen, solText]);
-  // πόσες ημικινήσεις της γραμμής που παίχτηκε είναι ένας κόμβος της λύσης (−1: εκτός της γραμμής)
+  // how many plies along the played line a solution node is (-1: off the line)
   const playedDepth = (n: GameNode): number => {
     if (!s) return -1;
     let d = 0;
@@ -249,7 +262,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
     for (let x: GameNode | null = n, i = d - 1; x && !x.isRoot; x = x.parent, i--) if (x.san !== s.sans[i]) return -1;
     return d;
   };
-  // ο κόμβος της λύσης που δείχνει η σκακιέρα: η βαριάντα που διάλεξε ο χρήστης ή η θέση της γραμμής που παίχτηκε
+  // solution node shown on the board: the variation chosen by the user or the position along the played line
   const curNode = (() => {
     if (!solTree || !s) return null;
     if (solNode) return solNode;
@@ -264,14 +277,14 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   useEffect(() => {
     if (pick && pick !== curNode) setPick(null);
   }, [pick, curNode]);
-  /** Δείχνει έναν κόμβο της λύσης· όσοι είναι στη γραμμή που παίχτηκε δείχνονται ως θέσεις της γραμμής. */
+  /** Shows a solution node; nodes on the played line are shown as line positions. */
   const showNode = (n: GameNode) => {
     setPreview(null);
     const d = playedDepth(n);
     setSolNode(d < 0 ? n : null);
     if (d >= 0) setView(d);
   };
-  /** Έξω από τη βαριάντα: πίσω στη γραμμή που παίχτηκε, στην κίνηση που παίχτηκε αντί για τη βαριάντα. */
+  /** Exit the variation: return to the played line at the move played instead of the variation. */
   const leaveVar = () => {
     if (!s) return;
     let x: GameNode | null = solNode;
@@ -281,8 +294,8 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
     if (x) setView(Math.min(playedDepth(x) + 1, s.played.length));
   };
   /**
-   * Τα βελάκια στη λύση της πηγής: → σε διακλάδωση δείχνει τις υποψήφιες κινήσεις, ← πίσω,
-   * ↓ άλλη βαριάντα της ίδιας κίνησης, ↑ πίσω στη γραμμή της βαριάντας, Esc πίσω στη γραμμή που παίχτηκε.
+   * Arrow keys in the source solution: → at a branch shows candidate moves, ← goes back,
+   * ↓ switches to another variation of the same move, ↑ returns to the variation line, Esc returns to the played line.
    */
   const treeKey = (k: string): boolean => {
     if (!curNode) return false;
@@ -297,7 +310,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
     }
     if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'ArrowDown' && k !== 'ArrowUp') return false;
     const t = pgnStep(curNode, k);
-    // στο τέλος μιας βαριάντας μένει εκεί· στη γραμμή που παίχτηκε ισχύουν τα ← → της γραμμής
+    // at the end of a variation, stay there; on the played line, the line's ← → navigation applies
     if (t === curNode) return Boolean(solNode) && (k === 'ArrowRight' || k === 'ArrowLeft');
     showNode(t);
     return true;
@@ -331,12 +344,13 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   }, [s, session.refute]);
 
   const canMove = s?.phase === 'play' && !session.refute.open;
-  // βέλη και κύκλοι του χρήστη: μένουν ώσπου να αλλάξει η θέση
+  // user arrows and circles: persist until the position changes
   const drawn = useDrawnShapes(blind && s && !done ? undefined : shown?.fen);
+  const typed = useTypedArrow();
 
   useScreenKeys(active, (e) => {
     if (!s || pick) return;
-    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const k = shortcutKey(e);
     if (k === 'h' && s.phase === 'play') session.hint();
     else if ((k === 'n' || k === 'Enter') && done) void next();
     else if (k === 'Enter' && s.phase === 'play') inputRef.current?.focus();
@@ -354,7 +368,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
     return true;
   });
 
-  // όταν φεύγει η οθόνη, οι εντολές της δεν μένουν στην παλέτα (εκτός αν τις άλλαξε ήδη η επόμενη οθόνη)
+  // when the screen unmounts, its commands do not stay in the palette (unless the next screen already changed them)
   const ownCommands = useRef<(() => Command[]) | null>(null);
   useEffect(() => {
     if (ownCommands.current) commandsRef.current = ownCommands.current;
@@ -397,12 +411,12 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   }
 
   const p = s?.p;
-  // τυφλά: η σκακιέρα χωρίς κομμάτια μέχρι να τελειώσει η λύση
+  // blindfold: board without pieces until solving finishes
   const hidden = Boolean(blind && s && !done);
   const opp = p ? (p.color === 'white' ? 'black' : 'white') : 'black';
   const intro = s?.phase === 'intro';
   const firstSan = p && s && p.pre && s.sans[0] ? moveText(p.fen, s.sans[0]) : '';
-  // μάθημα: στόχος και εισαγωγή, και τα σχόλια των κινήσεων που μόλις παίχτηκαν
+  // lesson: goal and introduction, plus comments for the moves just played
   const lesson = p ? lessonOf(p) : null;
   const notes = (() => {
     if (!lesson || !s || s.practice) return [];
@@ -423,7 +437,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
           movable={canMove && p && !hidden ? p.color : 'none'}
           lastMove={shown?.last}
           shapes={drawn.shapes.length ? [...shapes.squares, ...drawn.shapes] : shapes.squares}
-          hintArrows={shapes.arrows}
+          hintArrows={typed.arrows.length ? typed.arrows : shapes.arrows}
           onShape={drawn.onShape}
           theme={bs.theme}
           pieceSet={bs.pieceSet}
@@ -464,7 +478,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
               <>
                 <div className="tx-turn">
                   <span className={`side ${p.color === 'white' ? 'w' : 'b'}`} aria-hidden />
-                  <span>{p.color === 'white' ? L('Παίζεις με τα λευκά', 'You play White') : L('Παίζεις με τα μαύρα', 'You play Black')}</span>
+                  <span>{L(`Παίζεις με τα ${p.color === 'white' ? 'λευκά' : 'μαύρα'}`, `You play ${p.color === 'white' ? 'White' : 'Black'}`)}</span>
                   <span className="faint tx-id">
                     {p.source === 'lichess' ? '' : `${L(p.sourceName.el, p.sourceName.en)} · `}#{/^\d{10}$/.test(p.id) ? Number(p.id) % 10_000_000 : p.id}
                   </span>
@@ -472,7 +486,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
 
                 {!done ? (
                   <>
-                    <h1>{title ?? (s.practice ? L('Παίξε τη θέση απέναντι στη μηχανή', 'Play the position against the engine') : s.sub ? variationTitle(s.sub.n, s.sub.total) : (lesson?.title ?? L('Βρες την καλύτερη συνέχεια', 'Find the best move')))}</h1>
+                    <h1>{title ?? (s.practice ? L('Παίξε τη θέση απέναντι στη μηχανή', 'Play the position against the engine') : s.sub ? L(`Υποβαριάντα ${s.sub.n} από ${s.sub.total} της λύσης`, `Sub-variation ${s.sub.n} of ${s.sub.total} of the solution`) : (lesson?.title ?? L('Βρες την καλύτερη συνέχεια', 'Find the best move')))}</h1>
                     {lesson && !s.sub && (
                       <p className="tx-lesson-goal">
                         <b>{lessonGoal(p.color, lesson.goal)}</b>
@@ -485,10 +499,19 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                           ? L('Η μηχανή εκτιμά τη θέση…', 'The engine is assessing the position…')
                           : !s.practice.engine
                             ? L('Δεν υπάρχει μηχανή: πρόσθεσέ τη στις Ρυθμίσεις → Μηχανές, για να κρίνονται οι κινήσεις.', 'No engine: add one in Settings → Engines so that the moves are judged.')
-                            : practicePrompt(p.color, s.practice.goal, s.practice.base, s.practice.done, s.practice.target)
+                            : L(
+                                `Η πηγή δεν δίνει λύση για αυτή τη θέση, οπότε την παίζεις με τη μηχανή. Παίζουν ${COLOR_NAME(p.color, false)}. Στόχος: ${goalText(s.practice.goal)} (εκτίμηση ${evalLabel(s.practice.base)}). Κίνηση ${Math.min(s.practice.done + 1, s.practice.target)} από ${s.practice.target}.`,
+                                `The source gives no solution for this position, so you play it against the engine. ${COLOR_NAME(p.color)} to move. Goal: ${goalText(s.practice.goal)} (assessment ${evalLabel(s.practice.base)}). Move ${Math.min(s.practice.done + 1, s.practice.target)} of ${s.practice.target}.`,
+                              )
                         : s.sub
-                          ? variationPrompt(opp, s.sub.label, intro)
-                          : turnPrompt(opp, p.color, intro, firstSan)}
+                          ? intro
+                            ? L(`Σωστά! Πίσω στη λύση: τι γίνεται αν ${opp === 'white' ? 'τα λευκά' : 'τα μαύρα'} παίξουν ${s.sub.label};`, `Correct! Back to the solution: what if ${COLOR_NAME(opp)} plays ${s.sub.label}?`)
+                            : L(`${COLOR_NAME(opp)} έπαιξαν ${s.sub.label} αντί για την κύρια γραμμή. Βρες τη συνέχεια.`, `${COLOR_NAME(opp)} played ${s.sub.label} instead of the main line. Find the continuation.`)
+                        : intro
+                        ? L(`${COLOR_NAME(opp)} παίζουν…`, `${COLOR_NAME(opp)} is moving…`)
+                        : firstSan
+                          ? L(`${COLOR_NAME(opp)} μόλις έπαιξαν ${firstSan}.`, `${COLOR_NAME(opp)} just played ${firstSan}.`)
+                          : L(`Παίζουν ${COLOR_NAME(p.color, false)}.`, `${COLOR_NAME(p.color)} to move.`)}
                       {tip && !lesson ? ` ${tip}` : ''}
                     </p>
                     {!lesson && (
@@ -526,12 +549,15 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                       )}
                       {s.alt && lesson && (
                         <Verdict ok>
-                          {LT("Το {move} κρατά κι αυτό {goal}. Το μάθημα όμως συνεχίζει με άλλη κίνηση: βρες την.", "{move} also keeps the {goal}. The lesson continues with another move, though: find it.", { move: s.alt.san, goal: lesson.goal === 'win' ? L('τη νίκη', 'win') : L('την ισοπαλία', 'draw') })}
+                          {L(
+                            `Το ${s.alt.san} κρατά κι αυτό ${lesson.goal === 'win' ? 'τη νίκη' : 'την ισοπαλία'}. Το μάθημα όμως συνεχίζει με άλλη κίνηση: βρες την.`,
+                            `${s.alt.san} also keeps the ${lesson.goal === 'win' ? 'win' : 'draw'}. The lesson continues with another move, though: find it.`,
+                          )}
                         </Verdict>
                       )}
                       {!s.practice && s.wrong && !s.good && !s.checking && (
                         <div className="tx-wrong">
-                          <Verdict ok={false}>{LT('Το {move} δεν είναι η λύση. Δοκίμασε ξανά.', '{move} is not the solution. Try again.', { move: s.wrong.san })}</Verdict>
+                          <Verdict ok={false}>{L(`Το ${s.wrong.san} δεν είναι η λύση. Δοκίμασε ξανά.`, `${s.wrong.san} is not the solution. Try again.`)}</Verdict>
                           {!session.refute.open && (
                             <button type="button" className="btn btn-ghost btn-sm" onClick={session.whyWrong}>
                               <Undo2 className="ic" aria-hidden />
@@ -545,7 +571,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
 
                     <HintLadder s={s} onHint={session.hint} rated={mode === 'rated'} />
 
-                    <MoveInput ref={inputRef} fen={s.fen} ready={s.phase === 'play' && !session.refute.open} disabled={session.refute.open} onMove={session.move} resetKey={s.p.id} />
+                    <MoveInput ref={inputRef} fen={s.fen} ready={s.phase === 'play' && !session.refute.open} disabled={session.refute.open} onMove={session.move} onPreview={typed.onPreview} resetKey={s.p.id} />
                   </>
                 ) : (
                   <>
@@ -563,7 +589,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                             : L('Σωστά! Λύθηκε με την πρώτη', 'Correct! Solved at the first try')
                           : s.revealed
                             ? L('Είδες τη λύση', 'You viewed the solution')
-                            : LT('Λύθηκε μετά από λάθος ({move})', 'Solved after a mistake ({move})', { move: s.misses[0]?.san ?? '' })}
+                            : L(`Λύθηκε μετά από λάθος (${s.misses[0]?.san ?? ''})`, `Solved after a mistake (${s.misses[0]?.san ?? ''})`)}
                       </span>
                     </Verdict>
                     {lesson?.summary && (
@@ -573,7 +599,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                       </div>
                     )}
                     {s.sub && !s.practice && (
-                      <p className="faint tx-prompt">{variationCompletion(s.sub.total)}</p>
+                      <p className="faint tx-prompt">{L(`Μαζί με ${s.sub.total === 1 ? 'την υποβαριάντα' : `τις ${s.sub.total} υποβαριάντες`} της λύσης.`, `Together with ${s.sub.total === 1 ? 'the sub-variation' : `the ${s.sub.total} sub-variations`} of the solution.`)}</p>
                     )}
                     {rating && (
                       <div className="tx-rating-change">
@@ -586,7 +612,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                     )}
                     {session.result?.card && (
                       <p className="muted tx-prompt">
-                        {LT('Επόμενη επανάληψη {when}.', 'Next review {when}.', { when: dueText(session.result.card.due) })}
+                        {L(`Επόμενη επανάληψη ${dueText(session.result.card.due)}.`, `Next review ${dueText(session.result.card.due)}.`)}
                       </p>
                     )}
                     {session.result?.addedToFailed && mode !== 'review' && <p className="faint tx-prompt">{L('Μπήκε στην τράπουλα «Αποτυχημένα» για επανάληψη.', 'Added to the “Failed” deck for review.')}</p>}
@@ -598,12 +624,12 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                           {fmtRating(p.rating)}
                           {p.approximate ? ' ≈' : ''}
                         </b>
-                        {p.plays ? <span className="faint tnum">· {LT('{count} προσπάθειες', '{count} plays', { count: fmtNum(p.plays) })}</span> : null}
+                        {p.plays ? <span className="faint tnum">· {L(`${fmtNum(p.plays)} προσπάθειες`, `${fmtNum(p.plays)} plays`)}</span> : null}
                       </div>
                       {p.opening && (
                         <div className="tx-kv ellipsis">
                           <span className="faint">{L('Άνοιγμα', 'Opening')}</span>
-                          <span className="ellipsis">{p.opening.family}</span>
+                          <span className="ellipsis">{Lo(p.opening.family.replace(/_/g, ' '))}</span>
                         </div>
                       )}
                       <ThemeChips themes={p.themes} />
@@ -639,7 +665,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
                         {!session.refute.open ? (
                           <button type="button" className="btn btn-ghost btn-sm" onClick={session.whyWrong}>
                             <Undo2 className="ic" aria-hidden />
-                            {LT('Γιατί ήταν λάθος το {move};', 'Why was {move} wrong?', { move: s.wrong.san })}
+                            {L(`Γιατί ήταν λάθος το ${s.wrong.san};`, `Why was ${s.wrong.san} wrong?`)}
                           </button>
                         ) : (
                           <RefutePanel s={s} r={session.refute} onClose={session.closeRefute} />
@@ -651,7 +677,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
               </>
             )}
           </div>
-          {/* κουμπιά στο κάτω μέρος της κάρτας */}
+          {/* buttons at the bottom of the card */}
           {p && s && !done && (
             <div className="tx-actions">
               <button type="button" className="btn btn-ghost" disabled={intro || s.phase === 'opp'} onClick={session.reveal}>
@@ -700,7 +726,7 @@ export function SolverView({ feed, mode, angle, active, commandsRef, side, empty
   );
 }
 
-/** Νέα καρτέλα ανάλυσης στη θέση του puzzle, με τη μηχανή να αναλύει. */
+/** New analysis tab at the puzzle position, with the engine analyzing. */
 function openPuzzleAnalysis(a: AnalysisInput): void {
   const g = puzzleGame(a);
   useApp.getState().openTab({
@@ -714,23 +740,23 @@ function openPuzzleAnalysis(a: AnalysisInput): void {
   });
 }
 
-/** «αύριο» / «σε 3 μέρες» / «σε 10 λεπτά». */
+/** "tomorrow" / "in 3 days" / "in 10 minutes". */
 function dueText(due: number): string {
   const ms = due - Date.now();
   const min = Math.round(ms / 60_000);
-  if (min < 60) return min <= 1 ? L('σε 1 λεπτά', 'in 1 min') : LT('σε {count} λεπτά', 'in {count} min', { count: min });
+  if (min < 60) return L(`σε ${Math.max(1, min)} λεπτά`, `in ${Math.max(1, min)} min`);
   const h = Math.round(min / 60);
-  if (h < 20) return h === 1 ? L('σε 1 ώρα', 'in 1 h') : LT('σε {count} ώρες', 'in {count} h', { count: h });
+  if (h < 20) return L(`σε ${h} ${h === 1 ? 'ώρα' : 'ώρες'}`, `in ${h} h`);
   const d = Math.max(1, Math.round(h / 24));
-  return d === 1 ? L('αύριο', 'tomorrow') : LT('σε {count} μέρες', 'in {count} days', { count: d });
+  return d === 1 ? L('αύριο', 'tomorrow') : L(`σε ${d} μέρες`, `in ${d} days`);
 }
 
-/** «Γιατί ήταν λάθος»: η απάντηση της μηχανής στη λάθος κίνηση (βέλος στη σκακιέρα) και η γραμμή. */
+/** "Why was it wrong": engine's reply to the wrong move (arrow on the board) and the refutation line. */
 function RefutePanel({ s, r, onClose }: { s: SessionState; r: { loading: boolean; data: import('./api.ts').Refutation | null }; onClose: () => void }) {
   const w = s.wrong!;
   const d = r.data;
   const replier = s.p.color === 'white' ? L('τα μαύρα', 'Black') : L('τα λευκά', 'White');
-  // η συνέχεια μετά την απάντηση (η απάντηση γράφεται ήδη στην πρόταση)
+  // continuation after the reply (the reply is already written in the sentence)
   const afterReply = d?.lineUci?.[0] ? playUci(w.fen, d.lineUci[0]) : null;
   const line = afterReply && d?.line && d.line.length > 1 ? moveLabels(afterReply.fen, d.line.slice(1)) : [];
   return (
@@ -743,7 +769,7 @@ function RefutePanel({ s, r, onClose }: { s: SessionState; r: { loading: boolean
       ) : d?.engine && d.replySan ? (
         <>
           <p>
-            {LT('Μετά το {move} {side} απαντούν ', 'After {move}, {side} reply ', { move: moveText(fenBefore(s), w.san), side: replier })}
+            {L(`Μετά το ${moveText(fenBefore(s), w.san)} ${replier} απαντούν `, `After ${moveText(fenBefore(s), w.san)}, ${replier} reply `)}
             <b>{moveText(w.fen, d.replySan)}</b>
             {evalText(d.cp, d.mate) && <span className="muted">{` (${evalText(d.cp, d.mate)})`}</span>}.
           </p>
@@ -758,12 +784,12 @@ function RefutePanel({ s, r, onClose }: { s: SessionState; r: { loading: boolean
               ))}
             </p>
           )}
-          <p className="faint">{LT('Μηχανή, βάθος {depth}. Το κόκκινο βέλος δείχνει την απάντηση.', 'Engine, depth {depth}. The red arrow shows the reply.', { depth: d.depth ?? '?' })}</p>
+          <p className="faint">{L(`Μηχανή, βάθος ${d.depth ?? '?'}. Το κόκκινο βέλος δείχνει την απάντηση.`, `Engine, depth ${d.depth ?? '?'}. The red arrow shows the reply.`)}</p>
         </>
       ) : (
         <p>
           {L('Δεν υπάρχει μηχανή για την αντίκρουση (Ρυθμίσεις → Μηχανές).', 'No engine for the refutation (Settings → Engines).')}
-          {d?.expectedSan ? LT(' Η σωστή κίνηση ήταν {move}.', ' The correct move was {move}.', { move: d.expectedSan }) : ''}
+          {d?.expectedSan ? L(` Η σωστή κίνηση ήταν ${d.expectedSan}.`, ` The correct move was ${d.expectedSan}.`) : ''}
         </p>
       )}
       <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
@@ -774,7 +800,7 @@ function RefutePanel({ s, r, onClose }: { s: SessionState; r: { loading: boolean
   );
 }
 
-/** Η θέση πριν από τη λάθος κίνηση (για τον αριθμό της κίνησης). */
+/** Position before the wrong move (used for the move number). */
 function fenBefore(s: SessionState): string {
   const w = s.wrong!;
   const moves = s.practice ? s.played : s.p.moves;

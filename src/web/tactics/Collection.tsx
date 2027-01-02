@@ -1,7 +1,7 @@
-/** Μια συλλογή μόνη της: οι θέσεις της με τη σειρά, ανά ενότητα (αρχείο ή θέμα), με την κατάστασή τους· κλικ σε μια θέση τη λύνεις. */
+/** A standalone collection: its positions in order, grouped by section (file or theme), with their status; click a position to solve it. */
 import { useEffect, useState } from 'react';
 import { Check, Play, X } from 'lucide-react';
-import { L, LT, fmtNum, language } from '../i18n.ts';
+import { Lv, L, Lpos, Lsec, fmtNum, language } from '../i18n.ts';
 import { reportError } from '../store.ts';
 import { Spinner } from '../components/ui/Progress.tsx';
 import { Tag } from '../components/ui/Chip.tsx';
@@ -11,7 +11,6 @@ import { solutionText } from './sections.ts';
 const PAGE = 100;
 
 export function CollectionBrowser({ sources, current, file, onSource, onFile, onPick }: { sources: SourceInfo[]; current: string; file: string; onSource: (key: string) => void; onFile: (file: string) => void; onPick: (index: number) => void }) {
-  const el = language() === 'el';
   const [info, setInfo] = useState<CollectionInfo | null>(null);
   const [items, setItems] = useState<CollectionItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -44,7 +43,7 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
   };
 
   const all = info ? info.parts.reduce((a, x) => a + x.n, 0) : 0;
-  // «με τη σειρά»: από την πρώτη θέση που δεν έχει λυθεί (στις θέσεις που φάνηκαν)
+  // "in order": starting from the first unsolved position (among visible positions)
   const firstOpen = items.find((x) => x.status !== 'win')?.index ?? (info && items.length < info.total ? items.length : 0);
   const statusName = (s: CollectionItem['status']) => (s === 'win' ? L('λύθηκε', 'solved') : s === 'loss' ? L('με λάθος', 'missed') : L('όχι ακόμη', 'not yet'));
 
@@ -70,7 +69,7 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
               <div className="tx-colv-meta">
                 <Tag tone={info.solution === 'lines' ? 'ok' : info.solution === 'best' ? 'accent' : 'warn'}>{solutionText(info.solution)}</Tag>
                 <span className="faint tnum">
-                  {LT('{total} θέσεις · λυμένες {solved} · με λάθος {missed}', '{total} positions · solved {solved} · missed {missed}', { total: fmtNum(all), solved: fmtNum(info.progress.solved), missed: fmtNum(info.progress.tried - info.progress.solved) })}
+                  {L(`${fmtNum(all)} θέσεις · λυμένες ${fmtNum(info.progress.solved)} · με λάθος ${fmtNum(info.progress.tried - info.progress.solved)}`, `${fmtNum(all)} positions · solved ${fmtNum(info.progress.solved)} · missed ${fmtNum(info.progress.tried - info.progress.solved)}`)}
                 </span>
               </div>
               {info.parts.length > 1 && (
@@ -80,7 +79,7 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
                   </button>
                   {info.parts.map((x) => (
                     <button key={x.name} type="button" className={`chip${file === x.name ? ' is-on' : ''}`} aria-pressed={file === x.name} onClick={() => onFile(x.name)}>
-                      {(el ? x.name : x.en || x.name) || L('Άλλες', 'Other')} <span className="faint tnum">{fmtNum(x.n)}</span>
+                      {(x.en ? L(x.name, x.en) : Lsec(x.name)) || L('Άλλες', 'Other')} <span className="faint tnum">{fmtNum(x.n)}</span>
                     </button>
                   ))}
                 </div>
@@ -90,7 +89,7 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
                   <Play className="ic" aria-hidden />
                   {L('Λύσε με τη σειρά', 'Solve in order')}
                 </button>
-                <span className="faint">{file ? LT('από τη θέση {index} της ενότητας «{file}»', 'from position {index} of “{file}”', { index: fmtNum(firstOpen + 1), file }) : LT('από τη θέση {index}', 'from position {index}', { index: fmtNum(firstOpen + 1) })}</span>
+                <span className="faint">{L(`από τη θέση ${fmtNum(firstOpen + 1)}${file ? ` της ενότητας «${file}»` : ''}`, `from position ${fmtNum(firstOpen + 1)}${file ? ` of “${Lsec(file)}”` : ''}`)}</span>
               </div>
             </>
           )}
@@ -102,7 +101,7 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
               <span className="tx-colv-st" title={statusName(it.status)} aria-label={statusName(it.status)}>
                 {it.status === 'win' ? <Check className="ic ic-sm" aria-hidden /> : it.status === 'loss' ? <X className="ic ic-sm" aria-hidden /> : '·'}
               </span>
-              <span className="ellipsis">{(language() !== 'el' && it.titleEn) || it.title || LT('Θέση {index}', 'Position {index}', { index: it.seq })}</span>
+              <span className="ellipsis">{it.titles?.[language()] || (language() !== 'el' && it.titleEn && Lpos(it.titleEn)) || it.title || L(`Θέση ${it.seq}`, `Position ${it.seq}`)}</span>
               <span className="faint tnum">{it.rating}</span>
             </button>
           ))}
@@ -113,7 +112,7 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
           )}
           {info && items.length < info.total && !loading && (
             <button type="button" className="btn btn-ghost btn-sm tx-colv-more" onClick={more}>
-              {LT('Περισσότερες ({count} ακόμη)', 'More ({count} left)', { count: fmtNum(info.total - items.length) })}
+              {L(`Περισσότερες (${fmtNum(info.total - items.length)} ακόμη)`, `More (${fmtNum(info.total - items.length)} left)`)}
             </button>
           )}
         </div>
@@ -122,13 +121,13 @@ export function CollectionBrowser({ sources, current, file, onSource, onFile, on
   );
 }
 
-/** Το πλάγιο πάνελ όσο λύνεις μια συλλογή με τη σειρά: πού βρίσκεσαι και επιστροφή στη λίστα. */
+/** Side panel while solving a collection in order: current position and back-to-list link. */
 export function CollectionSide({ name, file, index, total, solution, onList }: { name: string; file: string; index: number; total: number; solution: SourceInfo['solution']; onList: () => void }) {
   return (
     <div className="panel tx-stats">
       <div className="section-label">{name}</div>
       <p className="tnum">
-        {LT('Θέση {index} από {total}', 'Position {index} of {total}', { index: fmtNum(index + 1), total: fmtNum(total) })}
+        {Lv('Θέση {index} από {total}', 'Position {index} of {total}', { index: fmtNum(index + 1), total: fmtNum(total) })}
         {file ? <span className="faint">{` · ${file}`}</span> : null}
       </p>
       <p className="faint tx-note">{solutionText(solution)}</p>

@@ -1,28 +1,50 @@
 /**
- * Καρτέλα «Εκδόσεις / Patch Notes» (τύπου Patch Notes του LoL): παρουσιάζει καθαρά τις λειτουργίες
- * και αλλαγές κάθε έκδοσης σε Ελληνικά & Αγγλικά, με αυτόματο άνοιγμα 1 φορά μετά από αναβάθμιση.
+ * "Releases / Patch Notes" tab (LoL Patch Notes style): clearly presents the features
+ * and changes of each release in Greek & English, auto-opening once after an update.
  */
 import { Fragment, useEffect, useState } from 'react';
-import { CirclePlay, Database, GraduationCap, Monitor, Radio, Sparkles, Star, Target, Users, type LucideIcon } from 'lucide-react';
+import {
+  Bird,
+  BookOpen,
+  CirclePlay,
+  CornerDownRight,
+  Database,
+  GitBranch,
+  GraduationCap,
+  Keyboard,
+  Languages,
+  Mic,
+  Monitor,
+  Radio,
+  Rocket,
+  Sparkles,
+  Star,
+  Target,
+  Trophy,
+  Users,
+  Wrench,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
 import {
   RELEASE_NOTES,
   findReleaseNote,
   latestReleaseVersion,
   notesSince,
-  shouldAutoShowReleaseNotes,
   type Localized,
   type NoteCategory,
   type NoteKind,
   type ReleaseNote,
 } from '../../core/releaseNotes.ts';
+import { productName } from '../../../package.json';
 import { L } from '../i18n.ts';
-import { OPEN_KEY, useApp } from '../store.ts';
+import { useApp } from '../store.ts';
 import { setUiLater } from '../tactics/store.ts';
 import { openLink, useAppInfo } from './About.tsx';
-import type { GuideState } from './Guide.tsx';
+import { upgradedFrom } from './releaseNotesSeen.ts';
 import './releaseNotes.css';
 
-const t = (x: Localized) => L(x.el, x.en);
+const t = (x: Localized) => (L(x.el, x.en));
 
 const CATEGORY_ICON: Record<NoteCategory, LucideIcon> = {
   share: Radio,
@@ -31,6 +53,18 @@ const CATEGORY_ICON: Record<NoteCategory, LucideIcon> = {
   prep: Target,
   training: GraduationCap,
   app: Monitor,
+  bots: Bird,
+  games: Rocket,
+  voice: Mic,
+  cup: Trophy,
+  play: Users,
+  openings: GitBranch,
+  books: BookOpen,
+  board: Keyboard,
+  speed: Zap,
+  lang: Languages,
+  fix: Wrench,
+  ai: Sparkles,
 };
 
 const KIND_LABEL: Record<NoteKind, Localized> = {
@@ -39,15 +73,12 @@ const KIND_LABEL: Record<NoteKind, Localized> = {
   fix: { el: 'Διόρθωση', en: 'Fix' },
 };
 
-/** Η καρτέλα άνοιξε μόνη της μετά από αναβάθμιση: η έκδοση που είχε δει ο χρήστης πριν (null: άγνωστη). */
-let upgradedFrom: string | null | undefined;
-
 export function ReleaseNotesWindow({ active }: { active: boolean }) {
   const info = useAppInfo();
   const seen = useApp((s) => (s.settings?.ui as Record<string, unknown> | undefined)?.releaseNotesSeen as string | undefined);
   const [selected, setSelected] = useState(() => findReleaseNote(info?.version).version);
 
-  // μόλις ανοίξει η καρτέλα, σημειώνουμε την τρέχουσα έκδοση ως διαβασμένη (φεύγει η κουκκίδα)
+  // as soon as the tab opens, mark the current version as read (clears the badge dot)
   useEffect(() => {
     if (!active || !info?.version) return;
     const current = info.version.split('-')[0] || latestReleaseVersion();
@@ -55,8 +86,9 @@ export function ReleaseNotesWindow({ active }: { active: boolean }) {
   }, [active, info?.version, seen]);
 
   const note = findReleaseNote(selected);
-  // μετά από αναβάθμιση, κάτω από την τρέχουσα και όσες ενδιάμεσες δεν είχε δει (από την 3.1: και η 3.2.0)
-  const older = upgradedFrom !== undefined && note.version === findReleaseNote(info?.version).version ? notesSince(note.version, upgradedFrom) : [];
+  // after an update, show intermediate unseen versions below the current one (from 3.1: also 3.2.0)
+  const from = upgradedFrom();
+  const older = from !== undefined && note.version === findReleaseNote(info?.version).version ? notesSince(note.version, from) : [];
 
   return (
     <div className="kb-wrap">
@@ -113,18 +145,39 @@ export function ReleaseNotesWindow({ active }: { active: boolean }) {
         ))}
 
         <footer className="rn-foot-bar">
-          Ruru Chess v{note.version} · {L('Δωρεάν & ανοιχτού κώδικα — χωρίς διαφημίσεις ή τηλεμετρία', 'Free & open-source — no ads or telemetry')}
+          {productName} v{note.version} · {L('Δωρεάν & ανοιχτού κώδικα — χωρίς διαφημίσεις ή τηλεμετρία', 'Free & open-source — no ads or telemetry')}
         </footer>
       </div>
     </div>
   );
 }
 
-/** Σημείωμα του δημιουργού, κύρια σημεία και ενότητες μιας έκδοσης. */
+/** A button to each section of a release. */
+function Contents({ note }: { note: ReleaseNote }) {
+  return (
+    <nav className="rn-toc" aria-label={L('Περιεχόμενα', 'Contents')}>
+      {note.sections.map((sec, i) => {
+        const Icon = CATEGORY_ICON[sec.category];
+        return (
+          <button key={i} type="button" className="rn-toc-b" onClick={() => document.getElementById(sectionId(note, i))?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+            <Icon size={15} aria-hidden />
+            {t(sec.title)}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+const sectionId = (note: ReleaseNote, i: number) => `rn-${note.version}-${i}`;
+
+/** Developer note, highlights, and sections of a release. */
 function NoteBody({ note }: { note: ReleaseNote }) {
   const info = useAppInfo();
   return (
     <>
+      <Contents note={note} />
+
       {note.devNote && note.devNote.length > 0 && (
         <section className="kb-card rn-dev">
           <h2 className="rn-dev-h">{L('Λίγα λόγια από μένα', 'A few words from me')}</h2>
@@ -171,7 +224,7 @@ function NoteBody({ note }: { note: ReleaseNote }) {
         {note.sections.map((sec, sIdx) => {
           const Icon = CATEGORY_ICON[sec.category];
           return (
-            <section key={`${sec.category}-${sIdx}`} className="kb-card rn-sec-card">
+            <section key={`${sec.category}-${sIdx}`} id={sectionId(note, sIdx)} className="kb-card rn-sec-card">
               <h2 className="rn-sec-h">
                 <Icon size={17} className="rn-sec-ic" aria-hidden />
                 {t(sec.title)}
@@ -186,6 +239,12 @@ function NoteBody({ note }: { note: ReleaseNote }) {
                         {item.fromUsers && <span className="rn-from">{L('Από τα σχόλιά σας', 'From your feedback')}</span>}
                       </b>
                       <p>{t(item.desc)}</p>
+                      {item.where && (
+                        <span className="rn-where" title={L('Πού θα το βρεις', 'Where to find it')}>
+                          <CornerDownRight size={13} aria-label={L('Πού θα το βρεις', 'Where to find it')} />
+                          {item.where.map(t).join(' › ')}
+                        </span>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -196,45 +255,4 @@ function NoteBody({ note }: { note: ReleaseNote }) {
       </div>
     </>
   );
-}
-
-/**
- * Αν υπάρχει αδιάβαστη νέα έκδοση (για την κουκκίδα στην καρτέλα «Εκδόσεις / Patch Notes»).
- */
-export function useUnseenReleaseNotes(): boolean {
-  const settings = useApp((s) => s.settings);
-  const info = useAppInfo();
-  if (!settings || !info?.version || OPEN_KEY) return false;
-  const ui = (settings.ui ?? {}) as Record<string, unknown>;
-  if (ui.releaseNotesOff === true) return false;
-  const seen = typeof ui.releaseNotesSeen === 'string' ? ui.releaseNotesSeen : undefined;
-  const current = info.version.split('-')[0] || latestReleaseVersion();
-  return Boolean(current && seen !== current);
-}
-
-/**
- * Ελέγχει μία φορά στην εκκίνηση του κύριου παραθύρου αν ο χρήστης αναβάθμισε σε νέα έκδοση
- * και ανοίγει αυτόματα την καρτέλα Patch Notes 1 φορά.
- */
-export function useReleaseNotesAutoOpen(onOpen: () => void): void {
-  const settings = useApp((s) => s.settings);
-  const info = useAppInfo();
-  useEffect(() => {
-    if (!settings || !info?.version) return;
-    const ui = (settings.ui ?? {}) as Record<string, unknown>;
-    const seen = typeof ui.releaseNotesSeen === 'string' ? ui.releaseNotesSeen : undefined;
-    const off = ui.releaseNotesOff === true;
-    const guide = ui.guide as GuideState | undefined;
-    const guideWelcomeDone = Boolean(guide?.off || guide?.seen?.includes('welcome'));
-    const current = info.version.split('-')[0] || latestReleaseVersion();
-
-    if (shouldAutoShowReleaseNotes({ appVersion: info.version, seenVersion: seen, isPopup: Boolean(OPEN_KEY), off, guideWelcomeDone })) {
-      upgradedFrom = seen ?? null;
-      setUiLater({ releaseNotesSeen: current });
-      onOpen();
-    } else if (!seen && !OPEN_KEY && !off && !guideWelcomeDone) {
-      setUiLater({ releaseNotesSeen: current });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(settings), info?.version]);
 }

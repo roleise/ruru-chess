@@ -1,11 +1,29 @@
 /**
- * Σημειώσεις εκδόσεων (Release Notes / Patch Notes) σε Ελληνικά και Αγγλικά, γραμμένες καθαρά για
- * τους σκακιστές-χρήστες της εφαρμογής. Νεότερη έκδοση πάντα πρώτη.
+ * Release notes (Release Notes / Patch Notes) in Greek and English, written clearly for
+ * chess players using the app. Latest version always first.
  */
 
 export type Localized = { el: string; en: string };
 export type NoteKind = 'new' | 'improved' | 'fix';
-export type NoteCategory = 'share' | 'social' | 'db' | 'prep' | 'training' | 'app';
+export type NoteCategory =
+  | 'share'
+  | 'social'
+  | 'db'
+  | 'prep'
+  | 'training'
+  | 'app'
+  | 'bots'
+  | 'games'
+  | 'voice'
+  | 'cup'
+  | 'play'
+  | 'openings'
+  | 'books'
+  | 'board'
+  | 'speed'
+  | 'lang'
+  | 'fix'
+  | 'ai';
 
 export interface ReleaseHighlight {
   icon: NoteCategory;
@@ -17,8 +35,10 @@ export interface ReleaseItem {
   kind: NoteKind;
   title: Localized;
   desc: Localized;
-  /** ήρθε από σχόλια χρηστών (Reddit, Feedback κ.λπ.): σήμα «Από τα σχόλιά σας» */
+  /** came from user feedback (Reddit, Feedback, etc.): "From your feedback" badge */
   fromUsers?: boolean;
+  /** where it is: the names of the buttons to press, one after the other */
+  where?: Localized[];
 }
 
 export interface ReleaseSection {
@@ -32,374 +52,518 @@ export interface ReleaseNote {
   date: Localized;
   headline: Localized;
   subtitle: Localized;
-  /** σημείωμα του δημιουργού στην αρχή της έκδοσης (παράγραφοι) */
+  /** author's note at the top of the release (paragraphs) */
   devNote?: Localized[];
   highlights: ReleaseHighlight[];
   sections: ReleaseSection[];
 }
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
-{
-  "version": "4.2.0",
-  "date": {
-    "el": "Δεκέμβριος 2026",
-    "en": "December 2026"
-  },
-  "headline": {
-    "el": "Ruru Chess 4.2: ιδιωτική ενσωμάτωση (προεπισκόπηση)",
-    "en": "Ruru Chess 4.2: private integration preview"
-  },
-  "subtitle": {
-    "el": "Προεπισκόπηση του ιδιωτικού κώδικα· η έκδοση του πακέτου είναι 4.2.0.",
-    "en": "Preview of the private source integration; the package version is 4.2.0."
-  },
-  "devNote": [
-    {
-      "el": "Οι ιδιωτικές συλλογές μαθημάτων και τα ελληνικά κείμενα διατηρούνται. Οι αλλαγές 4.2 σε OCR, ανάλυση βιβλίων, Header Snip και μοντέλο διάταξης σελίδας δεν έχουν ενσωματωθεί. Αυτή είναι ιδιωτική έκδοση.",
-      "en": "Private lesson collections and Greek text are preserved. The 4.2 OCR, book-parser, Header Snip and page-layout model changes were not integrated. This is a private build."
-    }
-  ],
-  "highlights": [
-    {
-      "icon": "db",
-      "title": {
-        "el": "Βάσεις και συγχρονισμός",
-        "en": "Databases and sync"
-      },
-      "desc": {
-        "el": "Scid 5, μελέτες Lichess, ιστορικό και επεξεργασία ονομάτων.",
-        "en": "Scid 5, Lichess studies, game history and name editing."
-      }
-    },
-    {
-      "icon": "training",
-      "title": {
-        "el": "Προπόνηση και Coach",
-        "en": "Training and Coach"
-      },
-      "desc": {
-        "el": "Προπονητής ανοιγμάτων και συντεταγμένων, με βελτιώσεις Coach.",
-        "en": "Opening and coordinate trainers with Coach improvements."
-      }
-    },
-    {
-      "icon": "share",
-      "title": {
-        "el": "Παιχνίδι και κοινή ανάλυση",
-        "en": "Play and shared analysis"
-      },
-      "desc": {
-        "el": "Επιστροφή κίνησης, συνομιλία, σήκωμα χεριού και πολλαπλές κάμερες.",
-        "en": "Takebacks, chat, raised hands and multiple cameras."
-      }
-    },
-    {
-      "icon": "app",
-      "title": {
-        "el": "Γλώσσες και διάταξη",
-        "en": "Languages and layout"
-      },
-      "desc": {
-        "el": "Δέκα γλώσσες και επιλογές εμφάνισης παρτιτούρας.",
-        "en": "Ten selectable languages and notation layout options."
-      }
-    }
-  ],
-  "sections": [
-    {
-      "category": "db",
-      "title": {
-        "el": "Βάσεις και συγχρονισμός",
-        "en": "Databases and sync"
-      },
-      "items": [
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Scid 5 και μελέτες Lichess",
-            "en": "Scid 5 and Lichess studies"
-          },
-          "desc": {
-            "el": "Εισαγωγή Scid 5 και μελετών Lichess με σχόλια και βαριάντες. Έχουν χρησιμοποιηθεί δοκιμαστικά δεδομένα· πραγματικές βάσεις Scid 5 και online μελέτες χρειάζονται έλεγχο.",
-            "en": "Import Scid 5 and Lichess studies with comments and variations. Synthetic data was tested; real Scid 5 databases and online studies still need verification."
-          }
-        },
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Ιστορικό και επεξεργασία ονομάτων",
-            "en": "Game history and name editing"
-          },
-          "desc": {
-            "el": "Εισαγωγή ιστορικού με εύρος ημερομηνιών, διακοπή και επανασύνδεση, καθώς και μαζική μετονομασία ονομάτων. Οι online λογαριασμοί δεν έχουν δοκιμαστεί ζωντανά.",
-            "en": "Import game history by date range with stop and reattachment, and rename or merge database names. Live online accounts have not been tested."
-          }
-        }
-      ]
-    },
-    {
-      "category": "training",
-      "title": {
-        "el": "Ανάλυση και προπόνηση",
-        "en": "Analysis and training"
-      },
-      "items": [
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Coach και πλήρης ανάλυση",
-            "en": "Coach and full analysis"
-          },
-          "desc": {
-            "el": "Βελτιώσεις Coach, σύμβολα και αναίρεση καθαρισμού ανάλυσης. Ο έλεγχος του δημιουργού σε 314 παρτίδες δεν έχει αναπαραχθεί πλήρως.",
-            "en": "Coach improvements, move symbols and undoable analysis cleanup. The author’s 314-game audit has not been fully reproduced."
-          }
-        },
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Ανοίγματα και συντεταγμένες",
-            "en": "Openings and coordinates"
-          },
-          "desc": {
-            "el": "Προπόνηση ρεπερτορίου με βαριάντες και επανάληψη, μαζί με ξεχωριστή άσκηση συντεταγμένων.",
-            "en": "Practise an opening repertoire with variations and review, alongside a separate coordinate trainer."
-          }
-        }
-      ]
-    },
-    {
-      "category": "share",
-      "title": {
-        "el": "Παιχνίδι και κοινή ανάλυση",
-        "en": "Play and shared analysis"
-      },
-      "items": [
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Παιχνίδι με φίλο",
-            "en": "Play a friend"
-          },
-          "desc": {
-            "el": "Επιστροφή κίνησης, συνομιλία, προκίνηση, αντιδράσεις και αποθήκευση ή μετάβαση σε κοινή ανάλυση. Οι δοκιμές έγιναν με τοπικό relay.",
-            "en": "Takebacks, chat, premoves, reactions and saving or moving to shared analysis. Tests used a local relay."
-          }
-        },
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Κοινή ανάλυση και κάμερες",
-            "en": "Shared analysis and cameras"
-          },
-          "desc": {
-            "el": "Πολλαπλές κάμερες, σήκωμα χεριού και απόκρυψη παρτιτούρας. Η απόκρυψη δεν κρατά το PGN μυστικό. Οι νέες λειτουργίες απαιτούν συμβατό relay· πραγματικές κάμερες και μικρόφωνα δεν έχουν δοκιμαστεί.",
-            "en": "Multiple cameras, raised hands and hidden notation. Hiding notation does not keep the PGN secret. New capabilities require a compatible relay; physical cameras and microphones have not been tested."
-          }
-        }
-      ]
-    },
-    {
-      "category": "app",
-      "title": {
-        "el": "Διάταξη και γλώσσες",
-        "en": "Layout and languages"
-      },
-      "items": [
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Γλώσσες και εμφάνιση σκακιέρας",
-            "en": "Languages and board layout"
-          },
-          "desc": {
-            "el": "Δέκα γλώσσες, παρτιτούρα κάτω από τη σκακιέρα και πλοήγηση με τον τροχό. Κάποια δυναμικά κείμενα εξακολουθούν να εμφανίζονται στα αγγλικά.",
-            "en": "Ten selectable languages, moves below the board and mouse-wheel navigation. Some dynamic text still falls back to English."
-          }
-        }
-      ]
-    }
-  ]
-},
   {
-  "version": "4.1.0",
-  "date": {
-    "el": "Δεκέμβριος 2026",
-    "en": "December 2026"
+    version: '5.0.0',
+    date: { el: 'Δεκέμβριος 2026', en: 'December 2026' },
+    headline: { el: 'Ruru Chess 5.0: η μεγαλύτερη ενημέρωση ως τώρα', en: 'Ruru Chess 5.0: the biggest update so far' },
+    subtitle: { el: '20 κουκουβάγιες για αντίπαλοι, minigames, τυφλό σκάκι, ιδιωτικά τουρνουά, χτίσιμο ρεπερτορίου, Προβολή Βιβλίου και ένα Ruru που ανοίγει αμέσως.', en: '20 owls to play against, minigames, blindfold chess, private tournaments, a repertoire builder, Book View and a Ruru that opens at once.' },
+    devNote: [
+      { el: 'Γεια σε όλους. Καιρό είχαμε να τα πούμε. Αυτή είναι η τελευταία ενημέρωση που έφτιαξα φέτος, και σας εύχομαι υγεία, χαρά και επιτυχίες στη νέα χρονιά, μέσα και έξω από τη σκακιέρα.', en: 'Hello everyone. Long time no see. This is the last update I made this year, and I wish all of you health, happiness, and success in the new year, both on and off the board.' },
+      { el: 'Η έκδοση 5.0.0 έχει πολλά καινούργια. Υπάρχουν μεγάλες βελτιώσεις στο «Βιβλίο σε βάση» και στη «Μελέτη με βιβλίο», νέο χτίσιμο ρεπερτορίου που δείχνει και πού φύγατε από αυτό στις παρτίδες σας, και νέα ιδιωτικά τουρνουά με δικές σας τάξεις, ζευγάρια, βαθμολογία και φύλλα για εκτύπωση. Έδωσα έμφαση και στο να γίνει η προπόνηση πιο διασκεδαστική. Έχετε πια 20 κουκουβάγιες με μετρημένη δύναμη, που οι πιο πολλές παίζουν σαν άνθρωποι, και τρία minigames στην καρτέλα «Παίξε». Στη Νυχτερινή πτήση κάνετε αγώνα τακτικών με φίλους ή με τις κουκουβάγιες. Η Σοφή κουκουβάγια είναι φτιαγμένη για προπονητές και τάξεις: το μάθημα αποκτά ενδιαφέρον και βλέπετε πού δυσκολεύονται οι μαθητές. Το τρίτο είναι το τυφλό σκάκι, με τις κουκουβάγιες ή με φίλους. Μπορείτε να μετακινείτε τα κομμάτια γράφοντας ή με τη φωνή σας, στα αγγλικά και χωρίς internet, και αυτό ισχύει και στην κανονική ανάλυση. Τέλος, υπάρχει προαιρετικά ο Βοηθός AI (και τοπικό MCP) που κάνει δουλειές για εσάς, κλειστός και κρυμμένος ώσπου να τον ανοίξετε από τις Ρυθμίσεις.', en: 'Version 5.0.0 covers a lot of ground. There are big upgrades to Book to Database and Book Study, a new Opening Repertoire Builder with Deviation Check, and a new Private Tournaments section with local classes, pairings, standings, and printable sheets. I also put emphasis on making training more fun. You now have 20 calibrated owl bots, most of them with a human style of play, along with three minigames inside the Play tab. Night Flight lets you race tactics with friends or against the owls. Wise Owl is an exercise feature built for coaches and classes, to make lessons engaging and spot where students struggle. The third is blindfold chess, against the bots or with friends. You can move the pieces by typing or with your voice, in English and offline, and this works in normal analysis too. Finally, there is an optional Ruru Assistant (and local MCP support) to help automate tasks, completely off and hidden until you choose to enable it in Settings.' },
+      { el: 'Ευχαριστώ όλους όσοι μοιράστηκαν ιδέες, αναφορές σφαλμάτων και δουλειά τους φέτος, και ξεχωριστά: R. L., @DarcioAlberico, @kadron141, @vashisht-k και @Mycroft-47. Αν θέλετε να στηρίξετε το Ruru Chess τώρα, οι καλύτεροι τρόποι είναι ένα αστεράκι στο GitHub, ένα σχόλιο στο Reddit ή στο TalkChess, ένα like στο YouTube, και να το πείτε σε φίλους, προπονητές ή παίκτες ομίλων που μπορεί να το βρουν χρήσιμο.', en: 'Thank you to everyone who shared ideas, bug reports, and contributions this year, and especially to R. L., @DarcioAlberico, @kadron141, @vashisht-k, and @Mycroft-47. If you want to support Ruru Chess right now, the best ways are giving the project a star on GitHub, leaving a comment on Reddit or TalkChess or a like on YouTube, and sharing it with friends, coaches, or club players who might find it useful.' },
+      { el: 'Καλή χρονιά. Ruru Chess', en: 'Happy new year. Ruru Chess' },
+    ],
+    highlights: [
+      { icon: 'bots', title: { el: '20 κουκουβάγιες για αντίπαλοι', en: '20 owls to play against' }, desc: { el: 'Οι πιο πολλές παίζουν σαν άνθρωποι.', en: 'Most of them play like people.' } },
+      { icon: 'games', title: { el: 'Minigames', en: 'Minigames' }, desc: { el: 'Νυχτερινή πτήση, Σοφή Κουκουβάγια και τυφλό σκάκι.', en: 'Night Flight, Wise Owl and blindfold chess.' } },
+      { icon: 'voice', title: { el: 'Γράψε ή πες την κίνηση', en: 'Type or say your move' }, desc: { el: 'Στο τυφλό σκάκι και στην κανονική ανάλυση.', en: 'In blindfold chess and in normal analysis.' } },
+      { icon: 'cup', title: { el: 'Ιδιωτικά τουρνουά', en: 'Private tournaments' }, desc: { el: 'Για φίλους, ομίλους και τάξεις.', en: 'For friends, clubs and classes.' } },
+      { icon: 'openings', title: { el: 'Χτίσιμο ρεπερτορίου', en: 'Repertoire Builder' }, desc: { el: 'Και έλεγχος για το πού έφυγες από αυτό.', en: 'And a check of where you left it.' } },
+      { icon: 'books', title: { el: 'Προβολή Βιβλίου', en: 'Book View' }, desc: { el: 'Διαβάζεις το βιβλίο δίπλα στη σκακιέρα.', en: 'Read a book beside the board.' } },
+    ],
+    sections: [
+      {
+        category: 'play',
+        title: { el: 'Παίξε', en: 'Play' },
+        items: [
+          { kind: 'new', title: { el: '20 κουκουβάγιες για αντίπαλοι', en: '20 owls to play against' }, desc: { el: 'Η καθεμία με τον χαρακτήρα της και με δύναμη που μετρήθηκε. Οι 16 παίζουν σαν άνθρωποι με το ίδιο Elo (Maia-2), οι 4 πιο δυνατές με το Stockfish.', en: 'Each with its own character and a measured strength. 16 of them play like people of the same rating (Maia-2), the top 4 with Stockfish.' }, where: [{ el: 'Παίξε', en: 'Play' }, { el: 'Bots', en: 'Bots' }] },
+          { kind: 'new', title: { el: 'Τυφλό σκάκι', en: 'Blindfold chess' }, desc: { el: 'Με κουκουβάγια ή με φίλο, χωρίς κομμάτια ή χωρίς σκακιέρα. Παίζεις τις κινήσεις γράφοντας ή με τη φωνή σου.', en: 'Against an owl or a friend, without pieces or without a board. You move by typing or with your voice.' }, where: [{ el: 'Παίξε', en: 'Play' }, { el: 'Minigames', en: 'Minigames' }, { el: 'Τυφλό Σκάκι', en: 'Blindfold Chess' }] },
+          { kind: 'new', fromUsers: true, title: { el: 'Γράψε ή πες την κίνηση', en: 'Type or say your move' }, desc: { el: 'Nf3 και Enter, ή «knight f3» στο μικρόφωνο. Δουλεύει και στην κανονική ανάλυση. Η φωνή είναι στα αγγλικά, χωρίς internet, και όχι ακόμη σε Mac με Intel.', en: 'Nf3 and Enter, or “knight f3” to the microphone. It works in normal analysis too. The voice is in English, needs no internet, and is not on Intel Macs yet.' } },
+          { kind: 'new', title: { el: 'Νυχτερινή πτήση', en: 'Night Flight' }, desc: { el: 'Αγώνας τακτικών ως το φεγγάρι, με τις κουκουβάγιες ή με φίλους από ένα link.', en: 'A tactics race to the moon, against the owls or with friends over a link.' }, where: [{ el: 'Παίξε', en: 'Play' }, { el: 'Minigames', en: 'Minigames' }, { el: 'Νυχτερινή πτήση', en: 'Night Flight' }] },
+          { kind: 'new', title: { el: 'Σοφή Κουκουβάγια', en: 'Wise Owl' }, desc: { el: 'Ζωντανό κουίζ για φίλους ή για τάξη, που το ετοιμάζεις πριν από το μάθημα ή ρωτάς μέσα σε μια Κοινή ανάλυση. Μπαίνουν με QR, και βλέπεις τι απάντησε και τι σκέφτηκε ο καθένας.', en: 'A live quiz for friends or a class, prepared before the lesson or asked during a Shared analysis. They join with a QR code, and you see what everyone answered and thought.' }, where: [{ el: 'Παίξε', en: 'Play' }, { el: 'Minigames', en: 'Minigames' }, { el: 'Σοφή κουκουβάγια', en: 'Wise Owl' }] },
+          { kind: 'new', fromUsers: true, title: { el: 'Ιδιωτικά τουρνουά', en: 'Private tournaments' }, desc: { el: 'Ελβετικό, όλοι με όλους και νοκ άουτ για φίλους, όμιλο ή τάξη, με ζευγάρια, βαθμολογία και φύλλα για εκτύπωση.', en: 'Swiss, round-robin and knockouts for friends, a club or a class, with pairings, standings and sheets to print.' }, where: [{ el: 'Παίξε', en: 'Play' }, { el: 'Τουρνουά', en: 'Tournaments' }] },
+          { kind: 'new', title: { el: 'Κάλεσε όποιον θέλεις', en: 'Invite anyone' }, desc: { el: 'Έναν φίλο ή όλη την ομάδα, με link, QR ή κωδικό. Παίζουν από τον browser, χωρίς να εγκαταστήσουν τίποτα, και η παρτίδα αποθηκεύεται μόνη της.', en: 'A friend or the whole team, with a link, a QR code or a code. They play in the browser, with nothing to install, and the game saves itself.' }, where: [{ el: 'Παίξε', en: 'Play' }, { el: 'Φίλος', en: 'Friend' }] },
+        ],
+      },
+      {
+        category: 'openings',
+        title: { el: 'Ανοίγματα και ρεπερτόριο', en: 'Openings and repertoire' },
+        items: [
+          { kind: 'new', title: { el: 'Χτίσιμο ρεπερτορίου', en: 'Repertoire Builder' }, desc: { el: 'Διαλέγεις πλευρά, άνοιγμα και ύφος. Το Ruru φτιάχνει τις γραμμές, πρώτα από τις δικές σου βάσεις, το Stockfish τις ελέγχει και τα σχόλια λένε το γιατί.', en: 'Choose a side, an opening and a style. Ruru makes the lines, from your own databases first, Stockfish checks them and the comments say why.' }, where: [{ el: 'Βελτίωση', en: 'Improve' }, { el: 'Ανοίγματα', en: 'Openings' }, { el: 'Ρεπερτόριο', en: 'Repertoire' }] },
+          { kind: 'new', fromUsers: true, title: { el: 'Έλεγχος αποκλίσεων', en: 'Deviation Check' }, desc: { el: 'Ανοίγεις ένα ρεπερτόριο και διαλέγεις τη βάση με τις παρτίδες σου. Το Ruru δείχνει σε κάθε παρτίδα την πρώτη κίνηση που δεν είναι στο ρεπερτόριο, δική σου ή του αντιπάλου.', en: 'Open a repertoire and choose the database with your games. For each game Ruru shows the first move that is not in the repertoire, yours or your opponent’s.' }, where: [{ el: 'Βάσεις', en: 'Databases' }, { el: 'Ρεπερτόριο', en: 'Repertoire' }, { el: 'Έλεγχος αποκλίσεων παρτίδων', en: 'Deviation check' }] },
+          { kind: 'improved', title: { el: 'Γρήγορο δέντρο ανοιγμάτων (@kadron141)', en: 'A fast opening tree (@kadron141)' }, desc: { el: 'Όλες οι κινήσεις που παίχτηκαν από μια θέση, με τα αποτελέσματά τους. Δεν παγώνει πια στις μεγάλες βάσεις, τα ← και → δεν χάνουν τη γραμμή σου, και με ένα κλικ σε μια στήλη ταξινομείς τις κινήσεις.', en: 'All the moves played from a position, with their results. It no longer freezes in big databases, ← and → no longer lose your line, and a click on a column sorts the moves.' }, where: [{ el: 'Βάσεις', en: 'Databases' }, { el: 'Ανοίγματα', en: 'Openings' }] },
+        ],
+      },
+      {
+        category: 'training',
+        title: { el: 'Βελτίωση και Ruru Coach', en: 'Improve and Ruru Coach' },
+        items: [
+          { kind: 'new', title: { el: 'Νέα πρώτη σελίδα', en: 'A new first page' }, desc: { el: 'Τακτικά, Ανοίγματα, Φινάλε, Στρατηγική και Συντεταγμένες, με την πρόοδό σου στο καθένα.', en: 'Tactics, Openings, Endgames, Strategy and Coordinates, each with your progress.' } },
+          { kind: 'new', fromUsers: true, title: { el: 'Woodpecker με δικές σου ασκήσεις', en: 'Woodpecker with your own puzzles' }, desc: { el: 'Λύνεις τις ίδιες ασκήσεις ξανά και ξανά, κάθε φορά πιο γρήγορα, ώσπου να μάθεις τα μοτίβα. Τώρα και με δικό σου PGN, και μπορείς να επαναλάβεις μόνο όσες έχασες.', en: 'You solve the same puzzles again and again, each time faster, until you know the patterns. Now with your own PGN too, and you can repeat only the ones you missed.' }, where: [{ el: 'Βελτίωση', en: 'Improve' }, { el: 'Τακτικά', en: 'Tactics' }, { el: 'Κύκλοι', en: 'Cycles' }] },
+          { kind: 'new', title: { el: 'Φινάλε από τις παρτίδες σου', en: 'Endgames from your own games' }, desc: { el: 'Το Ruru βρίσκει φινάλε που έπρεπε να κερδίσεις ή να φέρεις ισοπαλία, και τα παίζεις ξανά με τη μηχανή.', en: 'Ruru finds endgames that you should have won or drawn, and you play them again against the engine.' }, where: [{ el: 'Βελτίωση', en: 'Improve' }, { el: 'Φινάλε', en: 'Endgames' }, { el: 'Παιχνίδι εναντίον του υπολογιστή', en: 'Play against the computer' }, { el: 'Από τις παρτίδες μου', en: 'From my games' }] },
+          { kind: 'improved', title: { el: 'Ο Ruru Coach λέει λιγότερα και καλύτερα', en: 'Ruru Coach says less, and better' }, desc: { el: 'Κανένα σχόλιο σε απλές ανταλλαγές, πιο σπάνια τα !! και !, και μια μικρή περίληψη για το πού κρίθηκε η παρτίδα.', en: 'No comments on simple exchanges, rarer !! and !, and a short summary of where the game was decided.' } },
+        ],
+      },
+      {
+        category: 'books',
+        title: { el: 'Βιβλία', en: 'Books' },
+        items: [
+          { kind: 'new', title: { el: 'Προβολή Βιβλίου', en: 'Book View' }, desc: { el: 'Διαβάζεις το βιβλίο δίπλα στη σκακιέρα, με κινήσεις που τις πατάς και λύσεις που μένουν κλειστές ώσπου να τις ζητήσεις.', en: 'Read a book beside the board, with moves you can click and solutions that stay closed until you ask.' } },
+          { kind: 'new', title: { el: 'Ράφι με τα βιβλία σου', en: 'A shelf with your books' }, desc: { el: 'Εξώφυλλα, αναζήτηση και «Συνέχισε το διάβασμα» από τη σελίδα όπου έμεινες.', en: 'Covers, a search and “Go on reading” at the page where you stopped.' } },
+          { kind: 'improved', title: { el: 'Λιγότερα λάθη στο διάβασμα', en: 'Books are read with fewer mistakes' }, desc: { el: 'Ολόκληρες παρτίδες, σωστά ονόματα και καλύτερα διαγράμματα, και στα σκαναρισμένα. 16 από τις διορθώσεις έγιναν από @DarcioAlberico.', en: 'Whole games, right names and better diagrams, in scanned books too. 16 of the fixes are by @DarcioAlberico.' } },
+        ],
+      },
+      {
+        category: 'board',
+        title: { el: 'Σκακιέρα', en: 'The board' },
+        items: [
+          { kind: 'new', title: { el: 'Εντολές με /', en: 'Commands with /' }, desc: { el: 'Στη σκακιέρα ανάλυσης πάτα / για σχόλιο, βαριάντα ή διαγραφή. Γράφεις και ολόκληρη γραμμή: Nf3! d5 /c στέρεο.', en: 'On the analysis board press / for a comment, a variation or delete. You can write a whole line too: Nf3! d5 /c solid.' } },
+          { kind: 'new', fromUsers: true, title: { el: 'Παίξε από εδώ', en: 'Play from here' }, desc: { el: 'Ένα κουμπί κάτω από τη σκακιέρα ξεκινά παρτίδα από τη θέση που βλέπεις. Στις ρυθμίσεις της διαλέγεις όποια μηχανή έχεις (Stockfish, Lc0, Maia) ή κινήσεις ανθρώπων (Maia-2).', en: 'One button under the board starts a game from the position you see. In its settings you choose any engine you have (Stockfish, Lc0, Maia) or human moves (Maia-2).' } },
+          { kind: 'improved', fromUsers: true, title: { el: 'Πιο ομαλή και πιο άνετη', en: 'Smoother, with more room' }, desc: { el: 'Τα κομμάτια κινούνται χωρίς κόλλημα, και σέρνεις τις γραμμές ανάμεσα για να μεγαλώσεις τις κινήσεις, τη μηχανή ή την αναφορά.', en: 'The pieces move without stutter, and you drag the lines between the panels to make the moves, the engine or the reference bigger.' } },
+          { kind: 'new', fromUsers: true, title: { el: 'Τι βλέπουν οι άλλοι στην ανάλυσή σου', en: 'What the others see in your analysis' }, desc: { el: 'Στην Κοινή ανάλυση κρύβεις από τους άλλους τη μηχανή σου ή τα ονόματα των μαθητών. Και ο καθένας βλέπει τη σελίδα του σε μία ή δύο στήλες.', en: 'In a Shared analysis you can hide your engine or the names of the students from the others. And everyone sees their own page in one or two columns.' }, where: [{ el: 'Κοινή ανάλυση', en: 'Shared analysis' }, { el: 'Απόκρυψη από θεατές', en: 'Hide from viewers' }] },
+          { kind: 'improved', title: { el: 'Επικόλληση με Ctrl+V', en: 'Paste with Ctrl+V' }, desc: { el: 'Η παρτίδα ή η θέση που αντέγραψες ανοίγει αμέσως στη σκακιέρα, και με σύμβολα κομματιών (♘f3).', en: 'The game or the position you copied opens on the board at once, also with piece symbols (♘f3).' } },
+        ],
+      },
+      {
+        category: 'db',
+        title: { el: 'Βάσεις', en: 'Databases' },
+        items: [
+          { kind: 'new', title: { el: 'Βάσεις του HIARCS Chess Explorer (.hce), από R. L.', en: 'HIARCS Chess Explorer databases (.hce), by R. L.' }, desc: { el: 'Αν χρησιμοποιείς το HIARCS Chess Explorer, οι βάσεις του ανοίγουν και στο Ruru, με σχόλια, βαριάντες και βέλη. Το Ruru δεν έχει σχέση με την HIARCS.', en: 'If you use HIARCS Chess Explorer, its databases open in Ruru too, with comments, variations and arrows. Ruru is not affiliated with HIARCS.' }, where: [{ el: 'Βάσεις', en: 'Databases' }, { el: 'Άνοιγμα αρχείου…', en: 'Open file…' }] },
+          { kind: 'new', fromUsers: true, title: { el: 'Ομάδες βάσεων', en: 'Database groups' }, desc: { el: 'Βάζεις τις βάσεις σου σε ομάδες: Με τα λευκά, Με τα μαύρα ή όποια θέλεις.', en: 'Put your databases in groups: With White, With Black or any you like.' }, where: [{ el: 'Βάσεις', en: 'Databases' }, { el: 'Νέα ομάδα', en: 'New group' }] },
+          { kind: 'new', fromUsers: true, title: { el: 'Θέση από εικόνα', en: 'A position from a picture' }, desc: { el: 'Στο «Στήσε θέση» διαλέγεις εικόνα μιας σκακιέρας και το Ruru βάζει τα κομμάτια. Θέλει το δωρεάν πακέτο για σκαναρισμένα βιβλία.', en: 'In “Set up position” you choose a picture of a board and Ruru places the pieces. It needs the free reader pack for scanned books.' } },
+          { kind: 'new', fromUsers: true, title: { el: 'Επόμενη και προηγούμενη παρτίδα', en: 'Next and previous game' }, desc: { el: 'Όταν έχεις στη σκακιέρα παρτίδα μιας βάσης, τα Ctrl+↓ και Ctrl+↑ ή δύο κουμπιά σε πάνε στην επόμενη ή στην προηγούμενη.', en: 'With a game of a database on the board, Ctrl+↓ and Ctrl+↑ or two buttons take you to the next or the previous one.' } },
+          { kind: 'new', fromUsers: true, title: { el: 'Στήλες όσο φαρδιές θέλεις', en: 'Columns as wide as you like' }, desc: { el: 'Σέρνεις την άκρη μιας στήλης στη λίστα παρτίδων και το πλάτος μένει.', en: 'Drag the edge of a column in the list of games and the width stays.' } },
+          { kind: 'improved', title: { el: 'Καλύτερη εισαγωγή', en: 'A better import' }, desc: { el: 'Βλέπεις πόσες παρτίδες έμειναν έξω και γιατί, τα παλιά αρχεία δείχνουν σωστά γράμματα, και ένα .zip ή .7z ανοίγει όλα τα PGN του.', en: 'You see how many games were left out and why, old files show the right letters, and a .zip or .7z opens all of its PGN files.' } },
+          { kind: 'fix', title: { el: 'Σωστοί αριθμοί', en: 'Right numbers' }, desc: { el: 'Elo, χρονιές, κωδικοί ανοιγμάτων, ποσοστά και διπλές παρτίδες μετρούν σωστά.', en: 'Ratings, years, opening codes, percentages and duplicate games count right.' } },
+        ],
+      },
+      {
+        category: 'speed',
+        title: { el: 'Ταχύτητα, θέμα και γλώσσες', en: 'Speed, theme and languages' },
+        items: [
+          { kind: 'improved', title: { el: 'Όλα ανοίγουν αμέσως', en: 'Everything opens at once' }, desc: { el: 'Καρτέλες, παράθυρα και μεγάλες βάσεις. Και το ίδιο το Ruru ξεκινά πιο γρήγορα, χωρίς άσπρη λάμψη.', en: 'Tabs, windows and big databases. Ruru itself starts sooner too, with no white flash.' } },
+          { kind: 'new', fromUsers: true, title: { el: 'Μαύρο θέμα', en: 'Black theme' }, desc: { el: 'Απόλυτο μαύρο για οθόνες AMOLED, και ένα Σκούρο θέμα που διαβάζεται καλύτερα.', en: 'Pure black for AMOLED screens, and a Dark theme that is easier to read.' }, where: [{ el: 'Ρυθμίσεις', en: 'Settings' }, { el: 'Θέμα εμφάνισης', en: 'Appearance' }] },
+          { kind: 'new', title: { el: 'Πορτογαλικά Βραζιλίας (@DarcioAlberico)', en: 'Brazilian Portuguese (@DarcioAlberico)' }, desc: { el: 'Η ενδέκατη γλώσσα του Ruru, μαζί με τα μαθήματα και τα σχόλια του Coach.', en: 'The eleventh language of Ruru, with the lessons and the comments of the Coach.' }, where: [{ el: 'Ρυθμίσεις', en: 'Settings' }, { el: 'Γλώσσα', en: 'Language' }] },
+          { kind: 'fix', title: { el: 'Όχι πια ελληνικά στις άλλες γλώσσες', en: 'No more Greek in the other languages' }, desc: { el: 'Τα μηνύματα, ο Οδηγός και ονόματα όπως «Οι παρτίδες μου» δεν βγαίνουν πια στα ελληνικά όταν το Ruru είναι σε άλλη γλώσσα.', en: 'Messages, the Guide and names such as “My Games” no longer come out in Greek when Ruru is in another language.' } },
+          { kind: 'fix', title: { el: 'Όταν τα Windows 11 μπλοκάρουν το Ruru', en: 'When Windows 11 blocks Ruru' }, desc: { el: 'Αν τα Windows 11 δεν αφήνουν το Ruru να ανοίξει (Έξυπνος έλεγχος εφαρμογών), η συντόμευση το ανοίγει τώρα σε παράθυρο του Edge, με όλες τις βάσεις σου.', en: 'If Windows 11 does not let Ruru start (Smart App Control), the shortcut now opens it in an Edge window, with all your databases.' } },
+        ],
+      },
+      {
+        category: 'fix',
+        title: { el: 'Άλλες διορθώσεις', en: 'Other fixes' },
+        items: [
+          { kind: 'fix', fromUsers: true, title: { el: 'Παρτίδες του Chess.com (#125, @Mycroft-47)', en: 'Chess.com games (#125, @Mycroft-47)' }, desc: { el: 'Όσες έχουν τον νέο τύπο link δεν χάνονται πια στην «Προετοιμασία» και δεν μπαίνουν δύο φορές.', en: 'Those with the new kind of link are no longer lost in “Prepare” and no longer come in twice.' } },
+          { kind: 'fix', title: { el: 'Η αποθηκευμένη παρτίδα μένει όπως είναι', en: 'A saved game stays as it is' }, desc: { el: 'Αν παίξεις με τη μηχανή από τη μέση μιας παρτίδας, οι επόμενες κινήσεις της δεν σβήνονται πια.', en: 'Playing the engine from the middle of a game no longer erases the moves that followed.' } },
+          { kind: 'fix', title: { el: 'Ήχοι στην παρτίδα με φίλο', en: 'Sounds in a game with a friend' }, desc: { el: 'Ακούς και την κίνηση του φίλου σου, και τη δική σου μόνο μία φορά.', en: 'You hear the move of your friend too, and your own only once.' } },
+          { kind: 'fix', title: { el: 'Κάρτες στις Βάσεις (@vashisht-k)', en: 'Cards in the Library (@vashisht-k)' }, desc: { el: 'Δεν τεντώνονται πια όταν είναι λίγες.', en: 'They no longer stretch when there are only a few.' } },
+          { kind: 'fix', title: { el: 'Πιο ασφαλές', en: 'Safer' }, desc: { el: 'Ένα πειραγμένο αρχείο PGN δεν ρίχνει πια το πρόγραμμα, και η μηχανή που κατεβάζεις ελέγχεται πριν τρέξει.', en: 'A PGN file made to do harm no longer brings the program down, and a downloaded engine is checked before it runs.' } },
+          { kind: 'fix', title: { el: 'Και πολλές μικρότερες', en: 'And many smaller ones' }, desc: { el: 'Οι συντομεύσεις δουλεύουν και με ελληνικό, ρωσικό ή ουκρανικό πληκτρολόγιο, δεν χάνεται ό,τι έγραψες όταν κλείνεις ένα παράθυρο, υπάρχουν καθαρά λόγια όταν λείπει το internet, και τα χρώματα διαβάζονται πιο εύκολα.', en: 'Shortcuts work with a Greek, Russian or Ukrainian keyboard, what you typed is not lost when you close a window, there are plain words when there is no internet, and colours are easier to read.' } },
+        ],
+      },
+      {
+        category: 'ai',
+        title: { el: 'Ruru Assistant, μόνο αν τον ανοίξεις', en: 'Ruru Assistant, only if you turn it on' },
+        items: [
+          { kind: 'new', title: { el: 'Κρυφός ώσπου να τον θελήσεις', en: 'Hidden until you want it' }, desc: { el: 'Τον ανοίγεις από τις Ρυθμίσεις, με δικό σου κλειδί ή με μοντέλο στον υπολογιστή σου (Ollama, LM Studio).', en: 'You turn it on in Settings, with your own key or with a model on your computer (Ollama, LM Studio).' } },
+          { kind: 'new', title: { el: 'Ζήτα το με απλά λόγια', en: 'Ask in plain words' }, desc: { el: 'Ψάχνει στις βάσεις σου, βρίσκει τα λάθη σου με τη μηχανή και φτιάχνει αναλύσεις, κουίζ και τουρνουά. Πριν σβήσει ή καλέσει, ρωτά.', en: 'It searches your databases, finds your mistakes with the engine and makes analyses, quizzes and tournaments. Before it deletes or invites, it asks.' } },
+          { kind: 'new', title: { el: 'Από φωτογραφία παρτιδόφυλλου σε παρτίδα', en: 'From the photo of a scoresheet to a game' }, desc: { el: 'Το AI αντιγράφει τις κινήσεις, το Ruru τις ελέγχει στη σκακιέρα και σημειώνει όσες δεν είναι σίγουρες.', en: 'The AI copies the moves, Ruru checks them on the board and marks the ones that are not certain.' } },
+          { kind: 'new', title: { el: 'Σύνδεση για προγράμματα AI (MCP), ιδέα από R. L.', en: 'Connection for AI programs (MCP), an idea by R. L.' }, desc: { el: 'Το δικό σου πρόγραμμα AI διαβάζει τις βάσεις σου, τη σκακιέρα και τις μηχανές σου. Είναι κλειστή, μόνο σε αυτόν τον υπολογιστή, και κάθε αλλαγή θέλει την άδειά σου.', en: 'Your AI program can read your databases, the board and your engines. Off by default, only on this computer, and every change needs your permission.' } },
+        ],
+      },
+    ],
   },
-  "headline": {
-    "el": "Ruru Chess 4.1: Screen Snip, UI Zoom και βάθος ευρετηρίου",
-    "en": "Ruru Chess 4.1: Screen Snip, UI Zoom and Index Depth"
+  {
+    version: '4.2.0',
+    date: { el: 'Δεκέμβριος 2026', en: 'December 2026' },
+    headline: {
+      el: 'Ruru Chess 4.2: 10 Γλώσσες, Scid 5, AI Διάταξη Σελίδας, Νέος Coach & Εκπαίδευση Ανοιγμάτων',
+      en: 'Ruru Chess 4.2: 10 Languages, Scid 5, AI Page Layout, Upgraded Coach & Opening Trainer',
+    },
+    subtitle: {
+      el: '10 γλώσσες διεπαφής, υποστήριξη Scid 5 (.si5), AI διάταξη σελίδας και 35+ βελτιώσεις βιβλίων με Header Snip, αναβαθμισμένος Ruru Coach και νέα καρτέλα Ανοίγματα με εισαγωγή Μελέτης Lichess, Play a Friend με takeback, chat, Owl Emotes και αποθήκευση σε βάση, και πολλές κάμερες με Raise Hand και απόκρυψη παρτιτούρας στην Κοινή Ανάλυση.',
+      en: '10 interface languages, Scid 5 (.si5) support, AI page layout and 35+ book improvements with Header Snip, upgraded Ruru Coach and a new Openings tab with Lichess Study import, Play a Friend with takeback, chat, Owl Emotes and save to database, plus multi-camera, Raise Hand and hide notation in Shared Analysis.',
+    },
+    devNote: [
+      {
+        el: 'Γεια σε όλους. Πριν μοιραστώ τις σκέψεις μου για αυτή την έκδοση, αν θέλετε να στηρίξετε το Ruru Chess, ένα σχόλιο με τη γνώμη σας στο Reddit, ένα αστεράκι στο GitHub ή μια ματιά στο κανάλι μου στο YouTube όπου ανεβάζω σύντομους οδηγούς βοηθούν πραγματικά πολύ.',
+        en: 'Hello everyone. Before I share my thoughts on this update, if you want to support Ruru Chess, leaving a comment or sharing your thoughts on Reddit, starring the project on GitHub, or checking out my YouTube channel where I post short tutorials truly helps a lot.',
+      },
+      {
+        el: 'Αυτή η ενημέρωση είναι πραγματικά τεράστια. Πρώτα από όλα, η ανάγνωση βιβλίων βελτιώθηκε σημαντικά και όσοι έχετε ήδη εγκαταστήσει παλαιότερο Scan Pack σας προτείνω να κατεβάσετε το μικρό πακέτο διάταξης σελίδας 4,7 MB μέσα από την καρτέλα «Βιβλία» (όσοι δεν έχετε ακόμα το Scan Pack, περιλαμβάνεται ήδη στην εγκατάστασή του). Υπάρχουν επίσης μεγάλες βελτιώσεις στον Ruru Coach, 10 γλώσσες διεπαφής, υποστήριξη Scid 5 (.si5), και νέα χαρακτηριστικά στην Κοινή Ανάλυση και στο Παίξε με Φίλο όπως το «Χεράκι» (Raise Hand), πολλές κάμερες, απόκρυψη παρτιτούρας από τους θεατές, Owl Emotes και αποθήκευση των παρτίδων με φίλους σε βάση.',
+        en: 'This update is really huge. First, the book parser got significantly improved, and if you already have an earlier Scan Pack installed I recommend downloading the small 4.7 MB page layout model inside the Books tab (if you do not have the Scan Pack yet, it is already included when you install it). There are also big improvements to the Ruru Coach, 10 interface languages, Scid 5 (.si5) support, and new features in Shared Analysis and Play a Friend like Raise Hand, multiple cameras, hiding notation for viewers, Owl Emotes, and saving the games you play with friends to a database.',
+      },
+      {
+        el: 'Επίσης, η ενότητα «Βελτίωση» και ειδικά τα «Ανοίγματα» αποδείχθηκαν πολύ πιο δύσκολα από όσο νόμιζα για να χτιστούν από το μηδέν. Γι’ αυτό ήταν πολύ καλή ιδέα να μπορούν οι Μελέτες του Lichess να μετατρέπονται κατευθείαν σε τοπικές βάσεις. Για τα Ανοίγματα, προς το παρόν έβαλα ένα Opening Trainer (Εκπαίδευση Ρεπερτορίου) και θα ήθελα πολύ να μου πείτε τη γνώμη σας, γιατί δεν έχω ξαναδοκιμάσει opening trainer.',
+        en: 'Also, expanding the Improve section and especially Openings turned out to be much harder than I expected to build from scratch. That is why turning Lichess studies straight into local databases was such a good idea. For Openings, I added an Opening Trainer for now and I would really like to hear what you think of it, since I have never tried an opening trainer before.',
+      },
+      {
+        el: 'Ένα μεγάλο ευχαριστώ στους @DarcioAlberico και @amatya-aditya για τη συμβολή τους στον κώδικα αυτής της έκδοσης, και σε όλους σας για τις ιδέες, το feedback και τη στήριξη στο Ruru Chess.',
+        en: 'A big thank you to @DarcioAlberico and @amatya-aditya for their code contributions in this release, and to everyone for the ideas, feedback, and support for Ruru Chess.',
+      },
+    ],
+    highlights: [
+      {
+        icon: 'app',
+        title: { el: '10 Γλώσσες Διεπαφής & Νέα Διάταξη', en: '10 Interface Languages & New Layout' },
+        desc: {
+          el: 'Ελληνικά, Αγγλικά, Γαλλικά, Γερμανικά, Ισπανικά, Ρωσικά, Ουκρανικά, Τουρκικά, Ουζμπεκικά και Κινέζικα (Απλοποιημένα), κινήσεις κάτω από τη σκακιέρα και αθόρυβη ενημέρωση Windows.',
+          en: 'Greek, English, French, German, Spanish, Russian, Ukrainian, Turkish, Uzbek, and Simplified Chinese, moves below the board layout, and silent Windows updates.',
+        },
+      },
+      {
+        icon: 'db',
+        title: { el: 'Scid 5, Μελέτες Lichess & AI Διάταξη Βιβλίων', en: 'Scid 5, Lichess Studies & AI Book Layout' },
+        desc: {
+          el: 'Ανάγνωση .si5/.sn5/.sg5, 1-click εισαγωγή Μελέτης Lichess και ιστορικού παρτίδων, μαζικός Name Editor, AI μοντέλο PP-DocLayout-S (4,7 MB), Header Snip και 35+ βελτιώσεις βιβλίων.',
+          en: 'Read .si5/.sn5/.sg5 databases, 1-click Lichess Study and game history import, bulk Name Editor, PP-DocLayout-S (4.7 MB) layout AI, Header Snip, and 35+ book-parsing upgrades.',
+        },
+      },
+      {
+        icon: 'training',
+        title: { el: 'Αναβαθμισμένος Coach, Ανοίγματα & Συντεταγμένες', en: 'Upgraded Coach, Openings & Coordinates' },
+        desc: {
+          el: 'Έλεγχος Ruru Coach σε 314 παρτίδες με σύμβολο □, νέα καρτέλα Ανοίγματα με λειτουργίες Τυχαία/Βαριάντες/Επανάληψη και Εκπαιδευτής Συντεταγμένων μέσα στα Τακτικά.',
+          en: '314-game Ruru Coach audit with □ only-move badges, new Openings tab with Random/Branches/Review modes, and Coordinate Trainer built into Tactics.',
+        },
+      },
+      {
+        icon: 'share',
+        title: { el: 'Play a Friend & Πολλές Κάμερες στην Κοινή Ανάλυση', en: 'Play a Friend & Multi-Camera Shared Analysis' },
+        desc: {
+          el: 'Takeback, chat, premove, 8 τοπικά Owl Emotes και αποθήκευση σε βάση στο Play a Friend, καθώς και πλέγμα πολλών καμερών με Spotlight Pin, Raise Hand και απόκρυψη παρτιτούρας στην Κοινή Ανάλυση.',
+          en: 'Takeback, chat, premove, 8 local Owl Emotes, and save to database in Play a Friend, plus multi-camera grid with Spotlight Pin, Raise Hand, and hide notation in Shared Analysis.',
+        },
+      },
+    ],
+    sections: [
+      {
+        category: 'db',
+        title: { el: 'Βάσεις, Μορφές & Συγχρονισμός', en: 'Databases, Formats & Sync' },
+        items: [
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Υποστήριξη Scid 5 (.si5 / .sn5 / .sg5, και σε .7z / .zip)', en: 'Scid 5 support (.si5 / .sn5 / .sg5, including .7z / .zip)' },
+            desc: {
+              el: 'Άνοιγμα και εισαγωγή βάσεων Scid 5 απευθείας ή μέσα από συμπιεσμένα αρχεία .7z και .zip, με πλήρη υποστήριξη κεφαλίδων, σχολίων, βαριάντων και Chess960.',
+              en: 'Open and import Scid 5 databases directly or from .7z and .zip archives, with full support for headers, comments, variations, and Chess960.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Εισαγωγή Μελέτης Lichess (1-click) (@amatya-aditya)', en: '1-click Lichess Study import (@amatya-aditya)' },
+            desc: {
+              el: 'Επικόλλησε σύνδεσμο ή 8-ψήφιο ID μελέτης Lichess για άμεση δημιουργία βάσης με όλα τα κεφάλαια, σχόλια, βαριάντες και βέλη, με υποστήριξη και ιδιωτικών μελετών μέσω συνδεδεμένου λογαριασμού Lichess.',
+              en: 'Paste a Lichess study link or 8-character ID to create a database with all chapters, comments, variations, and arrows, including private studies when connected to Lichess.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Ιστορικό παρτίδων Lichess & Chess.com και βελτιώσεις «Οι παρτίδες μου»', en: 'Lichess & Chess.com game history import and My Games upgrades' },
+            desc: {
+              el: 'Νέο παράθυρο εισαγωγής παλαιότερων παρτίδων με επιλογή περιόδου (1, 3, 6, 12 μήνες, προσαρμοσμένοι μήνες ή όλες), κουμπί Διακοπή και αποφυγή διπλοτύπων. Εμφάνιση συνδεδεμένων λογαριασμών απευθείας στη Βιβλιοθήκη, inline ρύθμιση, διόρθωση κολλημένου spinner συγχρονισμού και καθαρή διαγραφή της βάσης «Οι παρτίδες μου».',
+              en: 'New history import dialog with selectable date range (1, 3, 6, 12 months, custom months, or all games), Stop button, and duplicate prevention. Connected usernames are now visible right in the Library with inline setup, a stuck-spinner fix, and clean removal of My Games.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Autofill στοιχείων παρτίδας, κουμπί «Σήμερα» & μαζικός Name Editor', en: 'Game info autofill, Today button & bulk Name Editor' },
+            desc: {
+              el: 'Αυτόματη συμπλήρωση παικτών, τουρνουά, τόπων και σχολιαστών κατά την επεξεργασία στοιχείων παρτίδας, κουμπί «Σήμερα» για την ημερομηνία και νέο εργαλείο Name Editor για μαζική μετονομασία ή συγχώνευση ονομάτων σε όλη τη βάση.',
+              en: 'Autocomplete for players, events, sites, and annotators while editing game headers, a Today date button, and a new Name Editor tool to rename or merge names across an entire database.',
+            },
+          },
+          {
+            kind: 'improved',
+            title: { el: 'AI διάταξη σελίδας (PP-DocLayout-S), Header Snip & 35+ βελτιώσεις Βιβλίων (@DarcioAlberico)', en: 'AI page layout (PP-DocLayout-S), Header Snip & 35+ Book Parser upgrades (@DarcioAlberico)' },
+            desc: {
+              el: 'Προαιρετικό τοπικό μοντέλο διάταξης σελίδας 4,7 MB (PP-DocLayout-S) για σκαναρισμένα PDF, νέο Header Snip με ενσωματωμένο τοπικό λεξικό 34.217 σκακιστών (Wikidata CC0) για αυτόματη αναγνώριση κεφαλίδων παρτίδων, καλύτερη ανάγνωση περιγραφικής (P-K4) και μακράς αλγεβρικής σημειογραφίας, ανίχνευση του τριγώνου σειράς κίνησης σε σκαναρισμένα διαγράμματα, και πάνω από 35 διορθώσεις στην ανάλυση βιβλίων.',
+              en: 'Optional 4.7 MB local page-layout model (PP-DocLayout-S) for scanned PDFs, new Header Snip with a built-in 34,217-player local dictionary (Wikidata CC0) for automatic game header recognition, improved descriptive (P-K4) and long algebraic notation parsing, side-to-move triangle detection above scanned diagrams, and over 35 Book Parser fixes.',
+            },
+          },
+        ],
+      },
+      {
+        category: 'share',
+        title: { el: 'Κοινή Ανάλυση & Παίξε με Φίλο', en: 'Shared Analysis & Play a Friend' },
+        items: [
+          {
+            kind: 'new',
+            title: { el: 'Play a Friend: Takeback, Chat, Premove & 8 τοπικά Owl Emotes', en: 'Play a Friend: Takeback, Chat, Premove & 8 local Owl Emotes' },
+            desc: {
+              el: 'Πλήρης υποστήριξη αιτήματος takeback, live chat, premove με ακύρωση, 1-click μετάβαση σε Κοινή Ανάλυση ή αποθήκευση της παρτίδας σε βάση, απενεργοποίηση τυχαίου one-click move κατά τη διάρκεια ζωντανής παρτίδας και 8 custom τοπικά διανυσματικά Owl Emotes με κουμπί σίγασης.',
+              en: 'Full takeback requests, live chat, cancellable premove, 1-click handoff to Shared Analysis or saving the game to a database, accidental one-click move disabled during live play, and 8 custom local vector Owl Emotes with a mute toggle.',
+            },
+          },
+          {
+            kind: 'new',
+            title: { el: 'Κοινή Ανάλυση: Πολλές κάμερες, «Χεράκι» & Απόκρυψη παρτιτούρας', en: 'Shared Analysis: Multi-camera, Raise Hand & Hide notation' },
+            desc: {
+              el: 'Ταυτόχρονη προβολή πολλών καμερών σε πλέγμα με Spotlight Pin και έξυπνη προσαρμογή bandwidth, κουμπί «Χεράκι» (Raise Hand) σε σειρά FIFO και επιλογή οικοδεσπότη για απόκρυψη παρτιτούρας από θεατές (μόνο σκακιέρα) για οργανωμένα μαθήματα και ομαδική μελέτη.',
+              en: 'View multiple participant cameras at once in a grid with Spotlight Pin and adaptive bandwidth scaling, a FIFO Raise Hand queue, and a host toggle to hide notation from viewers (board only) for structured lessons and group study.',
+            },
+          },
+        ],
+      },
+      {
+        category: 'training',
+        title: { el: 'Ανάλυση, Ανοίγματα & Βελτίωση', en: 'Analysis, Openings & Training' },
+        items: [
+          {
+            kind: 'improved',
+            title: { el: 'Πλήρης Ανάλυση & Ruru Coach (έλεγχος σε 314 παρτίδες)', en: 'Full Analysis & Ruru Coach (314-game audit)' },
+            desc: {
+              el: 'Μεγάλος έλεγχος σε 314 παρτίδες με λιγότερα ψευδή σχόλια υλικού, πιρουνιών και ματ, νέους ανιχνευτές, σύμβολο μοναδικής κίνησης □ (NAG 7), 1-click Καθαρισμό ανάλυσης με Αναίρεση, επιλογή συμβόλων αξιολόγησης, βελτιωμένο «Δες αναλυτικά» με κουμπί κλεισίματος και διόρθωση διάταξης ώστε η κάρτα του Coach να μην κόβεται ποτέ.',
+              en: 'Deep audit across 314 games reducing false material, fork, and mate comments, new tactical detectors, only-move symbol □ (NAG 7), 1-click Clear analysis with Undo, annotation symbols toggle, improved See details with a close button, and layout fixes so the Coach card is never clipped.',
+            },
+          },
+          {
+            kind: 'new',
+            title: { el: 'Νέα καρτέλα Ανοίγματα (Εκπαίδευση Ρεπερτορίου)', en: 'New Openings tab (Repertoire Training)' },
+            desc: {
+              el: 'Ενσωματωμένη προπόνηση ανοιγμάτων στο «Βελτίωση» με 3 ξεκάθαρες λειτουργίες (Τυχαία, Βαριάντες με συστηματικό backtracking στις υποβαριάντες και Επανάληψη με Spaced Repetition), επιλογή βάθους σε κινήσεις, εμφανή κάρτα σχολίων με toggle, εμφάνιση συμβόλων NAG και βελών PGN, και 1-click εισαγωγή από αρχείο ή Μελέτη Lichess.',
+              en: 'Built-in opening repertoire training inside Improve with 3 clear modes (Random, Branches with systematic subvariation backtracking, and Spaced Repetition Review), saved depth in moves, visible comment card with toggle, PGN NAGs and arrows, plus 1-click import from file or Lichess Study.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Εκπαιδευτής Συντεταγμένων μέσα στα Τακτικά (@amatya-aditya)', en: 'Coordinate Trainer inside Tactics (@amatya-aditya)' },
+            desc: {
+              el: 'Εξάσκηση γρήγορης αναγνώρισης τετραγώνων με χάρτη θερμότητας 64 τετραγώνων, λειτουργία «Πρώτα τα αδύναμα» και ρυθμιζόμενη διάρκεια, διαθέσιμος ακόμα και χωρίς εγκατεστημένα πακέτα τακτικών.',
+              en: 'Practice fast square recognition with a 64-square accuracy heatmap, Weakest first mode, and configurable timer, available even without puzzle packs installed.',
+            },
+          },
+        ],
+      },
+      {
+        category: 'app',
+        title: { el: 'Προετοιμασία Αντιπάλου & Εφαρμογή', en: 'Opponent Prep & App' },
+        items: [
+          {
+            kind: 'improved',
+            title: { el: 'Διαδραστική μικρή σκακιέρα στην Προετοιμασία Αντιπάλου', en: 'Interactive mini-board in Prepare for Opponent' },
+            desc: {
+              el: 'Πλήρης χειρισμός με drag-and-drop, κλικ και one-click και για τις δύο πλευρές, βελάκια και χρωματισμοί με δεξί κλικ, κουμπί αναστροφής σκακιέρας, πλοήγηση με ροδέλα ποντικιού και διατήρηση ιστορικού γραμμής.',
+              en: 'Full drag-and-drop, click, and one-click move input for both sides, right-click arrows and highlights, board flip button, mouse wheel navigation, and preserved line history.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: '10 γλώσσες διεπαφής (εφαρμογή & browser)', en: '10 interface languages (desktop app & browser)' },
+            desc: {
+              el: 'Πλήρης μετάφραση της εφαρμογής και των σελίδων καλεσμένων στο play.ruruchess.com σε Ελληνικά, Αγγλικά, Γαλλικά, Γερμανικά, Ισπανικά, Ρωσικά, Ουκρανικά, Τουρκικά, Ουζμπεκικά και Κινέζικα (Απλοποιημένα), με άμεση φόρτωση χωρίς επιβάρυνση εκκίνησης.',
+              en: 'Full translation of both the desktop app and browser guest pages on play.ruruchess.com in Greek, English, French, German, Spanish, Russian, Ukrainian, Turkish, Uzbek, and Simplified Chinese, with instant switching and zero startup overhead.',
+            },
+          },
+          {
+            kind: 'improved',
+            fromUsers: true,
+            title: { el: 'Κινήσεις κάτω από τη σκακιέρα, ροδέλα ποντικιού & αθόρυβη ενημέρωση Windows', en: 'Moves below the board, board scroll wheel & silent Windows updater' },
+            desc: {
+              el: 'Νέα διάταξη παρτιτούρας κάτω από τη σκακιέρα (και στοιβαγμένη προβολή για PDF Study), επιλογή απόκρυψης κεφαλίδας παρτίδας για μεγαλύτερη σκακιέρα, πλοήγηση κινήσεων με τη ροδέλα του ποντικιού πάνω στη σκακιέρα, 1-click διαγραφή σχολίου κίνησης, ανανεωμένος οδηγός γνωριμίας και αθόρυβη ενημέρωση Windows στο κλείσιμο με branded παράθυρο προόδου.',
+              en: 'New moves-below-the-board layout (including stacked view for PDF Study), optional hide game header toggle for a larger board, mouse wheel move navigation over the board, 1-click move comment deletion, refreshed welcome guide, and silent Windows updates on exit with a branded update progress window.',
+            },
+          },
+        ],
+      },
+    ],
   },
-  "subtitle": {
-    "el": "Αποκόμματα οθόνης με έως 8 εικόνες, ανανεωμένες Ρυθμίσεις και επιλογή βάθους ευρετηρίου θέσεων.",
-    "en": "Capture up to eight screen images, customize the interface and choose position index depth."
+  {
+    version: '4.1.0',
+    date: { el: 'Δεκέμβριος 2026', en: 'December 2026' },
+    headline: {
+      el: 'Ruru Chess 4.1: Παγκόσμιο Screen Snip, macOS/Linux Scan Packs, UI Zoom & Βελτιώσεις Βιβλίων',
+      en: 'Ruru Chess 4.1: Global Screen Snip, macOS/Linux Scan Packs, UI Zoom & Book Reader Upgrades',
+    },
+    subtitle: {
+      el: 'Κόψε διαγράμματα ή κινήσεις από οπουδήποτε στην οθόνη (ακόμα και σε πολλές σελίδες), κατέβασε το Scan Pack και σε Linux ή Apple Silicon, ρύθμισε το UI Zoom, την παρτιτούρα, τις καρτέλες και το βάθος ευρετηρίου θέσεων.',
+      en: 'Snip chess diagrams or moves from anywhere on your screen (including across multiple pages), install the Scan Pack on Linux and Apple Silicon, customize UI Zoom, notation styling, top tabs, and position index depth.',
+    },
+    devNote: [
+      {
+        el: 'Γεια σε όλους! Πήρα πάρα πολύ feedback τις τελευταίες μέρες, οπότε αποφάσισα να διορθώσω αρκετά πράγματα και να προσθέσω νέες λειτουργίες που κάνουν την εμπειρία σας ακόμα καλύτερη. Σε αυτή την ενημέρωση θα βρείτε το νέο παγκόσμιο Screen Snip (με αιωρούμενη μπάρα για πολλές σελίδες), ανανεωμένες Ρυθμίσεις οργανωμένες σε καθαρές κατηγορίες, UI Zoom και μορφοποίηση παρτιτούρας, επιλογή ορατών καρτελών, ξεχωριστές ρυθμίσεις παραθύρων για βάσεις και παρτίδες, επιλογή βάθους ευρετηρίου θέσεων και διορθώσεις για Linux Wayland/COSMIC.',
+        en: 'Hello all! I got a lot of feedback in the last few days, so I decided to fix a few things and add some new features that make your experience better. In this update you get the new Global Screen Snip (with a floating multi-page bar so you can scroll between pages), reorganized Settings split into clear categories, UI Zoom and custom notation styling, cleaner top tabs, separate window settings for databases and games, a position index depth selector, and Linux Wayland/COSMIC fixes.',
+      },
+      {
+        el: 'Επίσης, πολλοί από εσάς σε Linux και macOS δείξατε μεγάλο ενδιαφέρον για την ανάγνωση σκαναρισμένων βιβλίων και διαγραμμάτων, οπότε αυτή η ενημέρωση δεν μπορούσε να περιμένει. Το Scan Pack είναι πλέον διαθέσιμο και για Linux (x64 & arm64) και για Apple Silicon Mac (απλώς πατήστε πρώτα το κουμπί εγκατάστασης στην καρτέλα «Βιβλία»), μαζί με το εγγενές macOS Vision OCR και τη γερμανική σημειογραφία χάρη στον R. L., καθώς και 17 διορθώσεις βιβλίων και OCR από τον @DarcioAlberico.',
+        en: 'Also, many of you on Linux and macOS were really interested in the Book to Database reader for scanned books and diagrams, so this update could not wait. I brought the Scan Pack to Linux (x64 & arm64) and Apple Silicon Macs as well (you just need to click the install button inside the Books tab first), alongside built-in native macOS Vision OCR and German piece notation thanks to R. L., plus 17 book and OCR fixes from @DarcioAlberico.',
+      },
+      {
+        el: 'Ευχαριστώ πολύ όλους για το feedback και όσους επιλέξατε το Ruru Chess. Αν θέλετε να στηρίξετε το έργο, ένα αστεράκι στο GitHub και μια εγγραφή στο κανάλι στο YouTube (όπου ανεβαίνουν σύντομοι οδηγοί, μαζί με το Part 4 για Opponent Prep και OTB Τουρνουά) βοηθούν πραγματικά πολύ!',
+        en: 'Thank you so much for all the feedback and to everyone who chose Ruru Chess. If you want to support the project, a star on GitHub or subscribing to the YouTube channel (where I post short guides, including Part 4 on Opponent Prep and OTB Tournaments) really helps!',
+      },
+    ],
+    highlights: [
+      {
+        icon: 'db',
+        title: { el: 'Παγκόσμιο Screen Snip (πολλές σελίδες)', en: 'Global Screen Snip (multi-page)' },
+        desc: {
+          el: 'Κόψε διαγράμματα ή κινήσεις από browser, YouTube, Lichess, Chess.com, Kindle ή PDF, με μικρή αιωρούμενη μπάρα για scroll σε έως 8 σελίδες.',
+          en: 'Capture diagrams or moves from your browser, YouTube, Lichess, Chess.com, Kindle, or any PDF, with a floating mini-bar to scroll across up to 8 pages.',
+        },
+      },
+      {
+        icon: 'db',
+        title: { el: 'macOS Vision OCR, Linux/Mac Scan Packs & Βιβλία', en: 'macOS Vision OCR, Linux/Mac Scan Packs & Books' },
+        desc: {
+          el: 'Εγγενές macOS Vision OCR, νέα Scan Packs για Linux (x64/arm64) και Apple Silicon, γερμανική σημειογραφία και 17+ βελτιώσεις στον Book Parser.',
+          en: 'Native macOS Vision OCR, new Scan Packs for Linux (x64/arm64) and Apple Silicon, German piece notation, and 17+ Book Parser and OCR improvements.',
+        },
+      },
+      {
+        icon: 'app',
+        title: { el: 'UI Zoom, Παρτιτούρα & Καθαρές Καρτέλες', en: 'UI Zoom, Notation Styling & Cleaner Tabs' },
+        desc: {
+          el: 'Κλίμακα 90% έως 150% (Ctrl/Cmd + / - / 0), γραμματοσειρά/χρώμα σχολίων, επιλογή ορατών καρτελών και ξεχωριστή ρύθμιση παραθύρων για βάσεις vs παρτίδες.',
+          en: '90% to 150% interface scaling (Ctrl/Cmd + / - / 0), custom comment font/size/color, top tab visibility controls, and separate window settings for databases vs games.',
+        },
+      },
+      {
+        icon: 'db',
+        title: { el: 'Βάθος Ευρετηρίου Θέσεων & Linux Fixes', en: 'Position Index Depth & Linux Fixes' },
+        desc: {
+          el: 'Επιλογή βάθους ευρετηρίου ανά βάση (έως ολόκληρη παρτίδα) με εκτίμηση χώρου δίσκου, συν ομαλό άνοιγμα και καθαρό κλείσιμο παραθύρων σε Linux Wayland/COSMIC.',
+          en: 'Choose position index depth per database (up to full games) with a live disk size estimate, plus smooth window opening and clean shutdown on Linux Wayland/COSMIC.',
+        },
+      },
+    ],
+    sections: [
+      {
+        category: 'db',
+        title: { el: 'Βιβλία, OCR & Παγκόσμιο Screen Snip', en: 'Books, OCR & Global Screen Snip' },
+        items: [
+          {
+            kind: 'new',
+            title: { el: 'Παγκόσμιο απόκομμα οθόνης (Screen Snip) με πολλαπλές σελίδες', en: 'Global Desktop Screen Snip with multi-page bar' },
+            desc: {
+              el: 'Πάτησε το εικονίδιο αποκόμματος στην πάνω μπάρα ή στη σκακιέρα για να κόψεις διάγραμμα ή κινήσεις από οποιοδήποτε παράθυρο. Περιλαμβάνει διακόπτη «Πολλές σελίδες» με αιωρούμενη μπάρα για ελεύθερο scroll (έως 8 αποκόμματα), αυτόματη αντιστροφή dark mode, ανάγνωση πινάκων 2 στηλών (Lichess, Chess.com, broadcasts) και ενίσχυση λεπτών φιγουρινιών σε οθόνες 1080p.',
+              en: 'Click the Screen Snip icon in the top bar or board toolbar to snip diagrams or moves from any window. Includes a Multi-page toggle with a compact floating bar so you can scroll freely (up to 8 snips), dark-mode auto-invert, 2-column move-table support (Lichess, Chess.com, live broadcasts), and thin-figurine contrast boost for 1080p screens.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Scan Pack για Linux (x64 & arm64) και Apple Silicon (macOS arm64)', en: 'Scan Pack for Linux (x64 & arm64) and Apple Silicon (macOS arm64)' },
+            desc: {
+              el: 'Το προαιρετικό πακέτο σκαναρισμένων βιβλίων και αναγνώρισης διαγραμμάτων-εικόνων είναι πλέον διαθέσιμο για λήψη μέσα από την εφαρμογή και σε Linux x64/arm64 και macOS Apple Silicon (εκτός από Windows).',
+              en: 'The optional scanned-book and diagram-recognition Scan Pack is now available to download inside the app on Linux x64/arm64 and macOS Apple Silicon as well as Windows.',
+            },
+          },
+          {
+            kind: 'new',
+            title: { el: 'Εγγενές macOS Vision OCR & Γερμανική σημειογραφία (R. L.)', en: 'Native macOS Vision OCR & German piece notation (R. L.)' },
+            desc: {
+              el: 'Ενσωματωμένο εγγενές OCR στο macOS μέσω Apple Vision/PDFKit για σκαναρισμένα PDF χωρίς έξτρα λήψεις, καθώς και αναγνώριση γερμανικών γραμμάτων κομματιών (K, D, T, L, S) σε PDF και EPUB.',
+              en: 'Built-in native macOS OCR via Apple Vision/PDFKit for scanned PDFs with no extra downloads, plus German piece notation (K, D, T, L, S) in PDFs and EPUBs.',
+            },
+          },
+          {
+            kind: 'improved',
+            fromUsers: true,
+            title: { el: 'Καλύτερος διαχωρισμός παρτίδων στον Book Parser', en: 'Better game splitting in Book to Database' },
+            desc: {
+              el: 'Αναγνωρίζει πλέον αριθμημένες κεφαλίδες («GAME ONE» κ.λπ.), αρχικά παικτών και στις δύο πλευρές, μορφές «vs.» σε 3 γραμμές, σύγχρονες κεφαλίδες («Game:», «HISTORICAL PARALLEL»), μεγαλύτερες εισαγωγές πριν το 1. και πίνακες 2 στηλών χωρίς τελείες.',
+              en: 'Now recognizes spelled-out game headers ("GAME ONE", etc.), player initials on both sides, 3-line "vs." headers, modern book-style headers ("Game:", "HISTORICAL PARALLEL"), longer introductions before move 1, and dotless 2-column move tables.',
+            },
+          },
+          {
+            kind: 'fix',
+            title: { el: '17 βελτιώσεις OCR και ανάλυσης βιβλίων (@DarcioAlberico)', en: '17 OCR and book-parsing fixes (@DarcioAlberico)' },
+            desc: {
+              el: 'Πιο αξιόπιστη ανάγνωση σπασμένων κινήσεων ανάμεσα σε γραμμές ή παραγράφους, στήλες σκαναρισμένων σελίδων, λεζάντες και συντεταγμένες διαγραμμάτων, μικτό ροκέ (0-O), σύμβολα αξιολόγησης (□, ⊙, +−/−+), προαγωγές και αμφίσημες κινήσεις με φιγουρίνια.',
+              en: 'More reliable handling of moves split across lines or paragraphs, scanned multi-column pages, diagram captions and coordinates, mixed castling (0-O), evaluation symbols (□, ⊙, +−/−+), promotions, and disambiguated figurine moves.',
+            },
+          },
+        ],
+      },
+      {
+        category: 'db',
+        title: { el: 'Βάσεις Δεδομένων & Αναφορά', en: 'Databases & Reference' },
+        items: [
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Επιλογή βάθους ευρετηρίου θέσεων (12 έως ολόκληρη παρτίδα)', en: 'Position index depth selector (12 moves to full game)' },
+            desc: {
+              el: 'Ρύθμισε πόσες κινήσεις ευρετηριάζει κάθε βάση (12, 20, 30, 40, 60 κινήσεις ή ολόκληρη παρτίδα) με ζωντανή εκτίμηση μεγέθους δίσκου, από το κουμπί «Ευρετήριο» στη βάση, το δεξί κλικ στη Βιβλιοθήκη ή απευθείας από την καρτέλα «Αναφορά».',
+              en: 'Choose how deep each database position index goes (12, 20, 30, 40, 60 moves, or whole game) with a live disk size estimate, directly from the Index button in a database, right-click in Library, or the Reference tab header.',
+            },
+          },
+          {
+            kind: 'fix',
+            fromUsers: true,
+            title: { el: 'Διόρθωση ενικού/πληθυντικού («1 παρτίδα» / «1 game»)', en: 'Singular/plural game count fix ("1 game")' },
+            desc: {
+              el: 'Σωστή εμφάνιση του μετρητή όταν μια βάση ή αναζήτηση έχει ακριβώς 1 παρτίδα.',
+              en: 'Displays "1 game" cleanly instead of "1 games" when a database or search result has a single game.',
+            },
+          },
+        ],
+      },
+      {
+        category: 'app',
+        title: { el: 'Εμφάνιση, Προσβασιμότητα & Πλατφόρμες', en: 'UI, Accessibility & Platforms' },
+        items: [
+          {
+            kind: 'improved',
+            title: { el: 'Ανανεωμένες Ρυθμίσεις σε καθαρές κατηγορίες', en: 'Reorganized Settings with clear categories' },
+            desc: {
+              el: 'Οι Ρυθμίσεις χωρίστηκαν σε 9 ξεκάθαρες ενότητες με πλευρικό μενού γρήγορης πλοήγησης (Εμφάνιση & Γλώσσα, Παρτιτούρα, Σκακιέρα, Παράθυρα & Καρτέλες, Ήχος, Βάσεις & Online, Μηχανές, Σύστημα, Σχετικά) και διορθώθηκε η ευθυγράμμιση των checkboxes και της διάταξης.',
+              en: 'Settings are now organized into 9 clear sections with a quick-jump sidebar (Appearance & Language, Notation, Board, Windows & Tabs, Sound, Databases & Online, Engines, System, About), alongside balanced 2-column layout and checkbox sizing fixes.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'UI Zoom (90% έως 150%) & Συντομεύσεις', en: 'UI Zoom (90% to 150%) & Shortcuts' },
+            desc: {
+              el: 'Μεγέθυνε ή μίκρυνε όλη τη διεπαφή από τις Ρυθμίσεις ή άμεσα με Ctrl/Cmd + / - / 0 για πιο άνετη ανάγνωση.',
+              en: 'Scale the entire interface from Settings or on the fly with Ctrl/Cmd + / - / 0 for easier reading.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Μορφοποίηση σχολίων παρτιτούρας', en: 'Notation & comment styling' },
+            desc: {
+              el: 'Επιλογή γραμματοσειράς, μεγέθους και χρώματος για τα σχόλια στην παρτιτούρα μέσα από τις Ρυθμίσεις.',
+              en: 'Customize the font family, size, and color of move comments in Settings.',
+            },
+          },
+          {
+            kind: 'new',
+            fromUsers: true,
+            title: { el: 'Επιλογή ορατών καρτελών & Ξεχωριστές ρυθμίσεις παραθύρων', en: 'Top tab visibility & Split window settings' },
+            desc: {
+              el: 'Κρύψε όποιες μόνιμες καρτέλες της πάνω γραμμής δεν χρησιμοποιείς (τα Patch Notes εξακολουθούν να εμφανίζονται 1 φορά σε κάθε νέα ενημέρωση με κουμπί κλεισίματος), και διάλεξε ξεχωριστά αν οι βάσεις και οι παρτίδες ανοίγουν σε καρτέλες ή νέο παράθυρο.',
+              en: 'Hide unused permanent tabs from the top bar (Patch Notes still show once after each update with a quick close button), and choose separately whether databases and games open in tabs or new windows.',
+            },
+          },
+          {
+            kind: 'fix',
+            fromUsers: true,
+            title: { el: 'Διορθώσεις Linux Wayland/COSMIC & διαγνωστικά Windows', en: 'Linux Wayland/COSMIC fixes & Windows diagnostics' },
+            desc: {
+              el: 'Τα νέα παράθυρα στο Linux (Fedora COSMIC / Wayland) εμφανίζονται αμέσως χωρίς να μένουν κρυμμένα και η εφαρμογή κλείνει καθαρά χωρίς διεργασίες στο παρασκήνιο. Προστέθηκε επίσης καταγραφή σφαλμάτων (errors.log) και επιλογή απενεργοποίησης GPU στις Ρυθμίσεις.',
+              en: 'New windows on Linux (Fedora COSMIC / Wayland) now show immediately instead of staying hidden, and the app shuts down cleanly with no background processes left behind. Added crash logging (errors.log) and a Disable GPU acceleration toggle in Settings.',
+            },
+          },
+        ],
+      },
+    ],
   },
-  "devNote": [
-    {
-      "el": "Γεια σε όλους! Πήρα πάρα πολύ feedback τις τελευταίες μέρες, οπότε αποφάσισα να διορθώσω αρκετά πράγματα και να προσθέσω νέες λειτουργίες που κάνουν την εμπειρία σας ακόμα καλύτερη. Σε αυτή την ενημέρωση θα βρείτε το νέο παγκόσμιο Screen Snip (με αιωρούμενη μπάρα για πολλές σελίδες), ανανεωμένες Ρυθμίσεις οργανωμένες σε καθαρές κατηγορίες, UI Zoom και μορφοποίηση παρτιτούρας, επιλογή ορατών καρτελών, ξεχωριστές ρυθμίσεις παραθύρων για βάσεις και παρτίδες, επιλογή βάθους ευρετηρίου θέσεων και διορθώσεις για Linux Wayland/COSMIC.",
-      "en": "Hello all! I got a lot of feedback in the last few days, so I decided to fix a few things and add some new features that make your experience better. In this update you get the new Global Screen Snip (with a floating multi-page bar so you can scroll between pages), reorganized Settings split into clear categories, UI Zoom and custom notation styling, cleaner top tabs, separate window settings for databases and games, a position index depth selector, and Linux Wayland/COSMIC fixes."
-    }
-  ],
-  "highlights": [
-    {
-      "icon": "db",
-      "title": {
-        "el": "Παγκόσμιο Screen Snip (πολλές σελίδες)",
-        "en": "Global Screen Snip (multi-page)"
-      },
-      "desc": {
-        "el": "Κόψε διαγράμματα ή κινήσεις από browser, YouTube, Lichess, Chess.com, Kindle ή PDF, με μικρή αιωρούμενη μπάρα για scroll σε έως 8 σελίδες.",
-        "en": "Capture diagrams or moves from your browser, YouTube, Lichess, Chess.com, Kindle, or any PDF, with a floating mini-bar to scroll across up to 8 pages."
-      }
-    },
-    {
-      "icon": "app",
-      "title": {
-        "el": "UI Zoom, Παρτιτούρα & Καθαρές Καρτέλες",
-        "en": "UI Zoom, Notation Styling & Cleaner Tabs"
-      },
-      "desc": {
-        "el": "Κλίμακα 90% έως 150% (Ctrl/Cmd + / - / 0), γραμματοσειρά/χρώμα σχολίων, επιλογή ορατών καρτελών και ξεχωριστή ρύθμιση παραθύρων για βάσεις vs παρτίδες.",
-        "en": "90% to 150% interface scaling (Ctrl/Cmd + / - / 0), custom comment font/size/color, top tab visibility controls, and separate window settings for databases vs games."
-      }
-    },
-    {
-      "icon": "db",
-      "title": {
-        "el": "Βάθος Ευρετηρίου Θέσεων & Linux Fixes",
-        "en": "Position Index Depth & Linux Fixes"
-      },
-      "desc": {
-        "el": "Επιλογή βάθους ευρετηρίου ανά βάση (έως ολόκληρη παρτίδα) με εκτίμηση χώρου δίσκου, συν ομαλό άνοιγμα και καθαρό κλείσιμο παραθύρων σε Linux Wayland/COSMIC.",
-        "en": "Choose position index depth per database (up to full games) with a live disk size estimate, plus smooth window opening and clean shutdown on Linux Wayland/COSMIC."
-      }
-    }
-  ],
-  "sections": [
-    {
-      "category": "db",
-      "title": {
-        "el": "Αποκόμματα οθόνης",
-        "en": "Screen Capture"
-      },
-      "items": [
-        {
-          "kind": "new",
-          "title": {
-            "el": "Παγκόσμιο απόκομμα οθόνης (Screen Snip) με πολλαπλές σελίδες",
-            "en": "Global Desktop Screen Snip with multi-page bar"
-          },
-          "desc": {
-            "el": "Κόψε διαγράμματα ή κινήσεις από οπουδήποτε στην οθόνη. Η αιωρούμενη μπάρα συλλέγει έως 8 αποκόμματα και τα στέλνει στον υπάρχοντα αναγνώστη.",
-            "en": "Capture diagrams or move lists from anywhere on screen. The floating bar collects up to eight images and sends them to the existing reader."
-          }
-        }
-      ]
-    },
-    {
-      "category": "db",
-      "title": {
-        "el": "Βάσεις Δεδομένων & Αναφορά",
-        "en": "Databases & Reference"
-      },
-      "items": [
-        {
-          "kind": "new",
-          "fromUsers": true,
-          "title": {
-            "el": "Επιλογή βάθους ευρετηρίου θέσεων (12 έως ολόκληρη παρτίδα)",
-            "en": "Position index depth selector (12 moves to full game)"
-          },
-          "desc": {
-            "el": "Ρύθμισε πόσες κινήσεις ευρετηριάζει κάθε βάση (12, 20, 30, 40, 60 κινήσεις ή ολόκληρη παρτίδα) με ζωντανή εκτίμηση μεγέθους δίσκου, από το κουμπί «Ευρετήριο» στη βάση, το δεξί κλικ στη Βιβλιοθήκη ή απευθείας από την καρτέλα «Αναφορά».",
-            "en": "Choose how deep each database position index goes (12, 20, 30, 40, 60 moves, or whole game) with a live disk size estimate, directly from the Index button in a database, right-click in Library, or the Reference tab header."
-          }
-        },
-        {
-          "kind": "fix",
-          "fromUsers": true,
-          "title": {
-            "el": "Διόρθωση ενικού/πληθυντικού («1 παρτίδα» / «1 game»)",
-            "en": "Singular/plural game count fix (\"1 game\")"
-          },
-          "desc": {
-            "el": "Σωστή εμφάνιση του μετρητή όταν μια βάση ή αναζήτηση έχει ακριβώς 1 παρτίδα.",
-            "en": "Displays \"1 game\" cleanly instead of \"1 games\" when a database or search result has a single game."
-          }
-        }
-      ]
-    },
-    {
-      "category": "app",
-      "title": {
-        "el": "Εμφάνιση, Προσβασιμότητα & Πλατφόρμες",
-        "en": "UI, Accessibility & Platforms"
-      },
-      "items": [
-        {
-          "kind": "improved",
-          "title": {
-            "el": "Ανανεωμένες Ρυθμίσεις σε καθαρές κατηγορίες",
-            "en": "Reorganized Settings with clear categories"
-          },
-          "desc": {
-            "el": "Οι Ρυθμίσεις χωρίστηκαν σε 9 ξεκάθαρες ενότητες με πλευρικό μενού γρήγορης πλοήγησης (Εμφάνιση & Γλώσσα, Παρτιτούρα, Σκακιέρα, Παράθυρα & Καρτέλες, Ήχος, Βάσεις & Online, Μηχανές, Σύστημα, Σχετικά) και διορθώθηκε η ευθυγράμμιση των checkboxes και της διάταξης.",
-            "en": "Settings are now organized into 9 clear sections with a quick-jump sidebar (Appearance & Language, Notation, Board, Windows & Tabs, Sound, Databases & Online, Engines, System, About), alongside balanced 2-column layout and checkbox sizing fixes."
-          }
-        },
-        {
-          "kind": "new",
-          "fromUsers": true,
-          "title": {
-            "el": "UI Zoom (90% έως 150%) & Συντομεύσεις",
-            "en": "UI Zoom (90% to 150%) & Shortcuts"
-          },
-          "desc": {
-            "el": "Μεγέθυνε ή μίκρυνε όλη τη διεπαφή από τις Ρυθμίσεις ή άμεσα με Ctrl/Cmd + / - / 0 για πιο άνετη ανάγνωση.",
-            "en": "Scale the entire interface from Settings or on the fly with Ctrl/Cmd + / - / 0 for easier reading."
-          }
-        },
-        {
-          "kind": "new",
-          "fromUsers": true,
-          "title": {
-            "el": "Μορφοποίηση σχολίων παρτιτούρας",
-            "en": "Notation & comment styling"
-          },
-          "desc": {
-            "el": "Επιλογή γραμματοσειράς, μεγέθους και χρώματος για τα σχόλια στην παρτιτούρα μέσα από τις Ρυθμίσεις.",
-            "en": "Customize the font family, size, and color of move comments in Settings."
-          }
-        },
-        {
-          "kind": "new",
-          "fromUsers": true,
-          "title": {
-            "el": "Επιλογή ορατών καρτελών & Ξεχωριστές ρυθμίσεις παραθύρων",
-            "en": "Top tab visibility & Split window settings"
-          },
-          "desc": {
-            "el": "Κρύψε όποιες μόνιμες καρτέλες της πάνω γραμμής δεν χρησιμοποιείς (τα Patch Notes εξακολουθούν να εμφανίζονται 1 φορά σε κάθε νέα ενημέρωση με κουμπί κλεισίματος), και διάλεξε ξεχωριστά αν οι βάσεις και οι παρτίδες ανοίγουν σε καρτέλες ή νέο παράθυρο.",
-            "en": "Hide unused permanent tabs from the top bar (Patch Notes still show once after each update with a quick close button), and choose separately whether databases and games open in tabs or new windows."
-          }
-        },
-        {
-          "kind": "fix",
-          "fromUsers": true,
-          "title": {
-            "el": "Διορθώσεις Linux Wayland/COSMIC & διαγνωστικά Windows",
-            "en": "Linux Wayland/COSMIC fixes & Windows diagnostics"
-          },
-          "desc": {
-            "el": "Τα νέα παράθυρα στο Linux (Fedora COSMIC / Wayland) εμφανίζονται αμέσως χωρίς να μένουν κρυμμένα και η εφαρμογή κλείνει καθαρά χωρίς διεργασίες στο παρασκήνιο. Προστέθηκε επίσης καταγραφή σφαλμάτων (errors.log) και επιλογή απενεργοποίησης GPU στις Ρυθμίσεις.",
-            "en": "New windows on Linux (Fedora COSMIC / Wayland) now show immediately instead of staying hidden, and the app shuts down cleanly with no background processes left behind. Added crash logging (errors.log) and a Disable GPU acceleration toggle in Settings."
-          }
-        }
-      ]
-    }
-  ]
-},
   {
     version: '4.0.0',
     date: { el: 'Δεκέμβριος 2026', en: 'December 2026' },
@@ -1443,13 +1607,12 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       },
     ],
   },
-
 ];
 
-/** Η νεότερη έκδοση που έχει καταχωρηθεί στις σημειώσεις εκδόσεων. */
+/** The latest version listed in the release notes. */
 export const latestReleaseVersion = (): string => RELEASE_NOTES[0]?.version ?? '';
 
-/** a > b (μόνο οι τρεις αριθμοί) */
+/** a > b (major.minor.patch numbers only) */
 function newerVersion(a: string, b: string): boolean {
   const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
   const pb = b.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
@@ -1458,16 +1621,16 @@ function newerVersion(a: string, b: string): boolean {
 }
 
 /**
- * Μετά από αναβάθμιση: οι εκδόσεις ανάμεσα σε αυτή που είχε δει ο χρήστης (`seen`) και την τρέχουσα, νεότερη πρώτη,
- * για να φανούν κάτω από την τρέχουσα (από την 3.1.0 στην 3.2.1: η 3.2.0). Χωρίς `seen`: όσες της ίδιας σειράς (3.2.x).
+ * After an upgrade: releases between the one the user last saw (`seen`) and the current one, newest first,
+ * to display beneath the current release (e.g., 3.1.0 to 3.2.1 shows 3.2.0). Without `seen`: all releases in the same series (3.2.x).
  */
 export function notesSince(current: string, seen?: string | null): ReleaseNote[] {
   const cur = current.split('-')[0];
   const series = cur.split('.').slice(0, 2).join('.') + '.';
-  return RELEASE_NOTES.filter((r) => !r.version.endsWith('-private-preview') && newerVersion(cur, r.version) && (seen ? newerVersion(r.version, seen.split('-')[0]) : r.version.startsWith(series)));
+  return RELEASE_NOTES.filter((r) => newerVersion(cur, r.version) && (seen ? newerVersion(r.version, seen.split('-')[0]) : r.version.startsWith(series)));
 }
 
-/** Βρίσκει την εγγραφή για συγκεκριμένη έκδοση (ή επιστρέφει τη νεότερη). */
+/** Finds the entry for a specific version (or returns the latest). */
 export function findReleaseNote(version?: string | null): ReleaseNote {
   if (version) {
     const clean = version.split('-')[0];
@@ -1478,11 +1641,11 @@ export function findReleaseNote(version?: string | null): ReleaseNote {
 }
 
 /**
- * Πότε πρέπει να ανοίξει αυτόματα (1 φορά) το παράθυρο «Τι νέο υπάρχει»:
- * - Ποτέ σε δευτερεύοντα παράθυρα (`isPopup`) ή αν απενεργοποιήθηκε (`off`).
- * - Ποτέ αν ο χρήστης έχει ήδη δει την τρέχουσα έκδοση (`seenVersion === latest`).
- * - Πάντα σε αναβάθμιση (όταν υπάρχει παλιότερο `seenVersion`).
- * - Στην πρώτη φορά χωρίς `seenVersion`: μόνο αν ο χρήστης έχει ήδη περάσει τον αρχικό Οδηγό (ώστε να μη συγκρούεται με το «Καλώς ήρθες» νέου χρήστη).
+ * When the "What's New" window should open automatically (once):
+ * - Never in secondary windows (`isPopup`) or if disabled (`off`).
+ * - Never if the user has already seen the current version (`seenVersion === latest`).
+ * - Always on upgrade (when an older `seenVersion` exists).
+ * - On first run without `seenVersion`: only if the user has already completed the initial Guide (to avoid clashing with the new-user welcome dialog).
  */
 export function shouldAutoShowReleaseNotes(opts: {
   appVersion: string | null | undefined;
@@ -1495,10 +1658,10 @@ export function shouldAutoShowReleaseNotes(opts: {
   const current = opts.appVersion?.split('-')[0]?.trim();
   const latest = latestReleaseVersion();
   if (!current || !latest) return false;
-  // αν η εγκατεστημένη έκδοση έχει ήδη ιδωθεί, δεν ξανανοίγει
+  // if the installed version has already been seen, do not reopen
   if (opts.seenVersion === current || opts.seenVersion === latest) return false;
-  // αναβάθμιση από παλιότερη έκδοση που είχε καταγράψει seenVersion: εμφάνιση αμέσως
+  // upgrade from an older version that recorded seenVersion: show immediately
   if (opts.seenVersion) return true;
-  // πρώτη φορά που υπάρχει η λειτουργία: εμφάνιση μόνο αφού έχει τελειώσει/κλείσει ο αρχικός Οδηγός
+  // first time the feature is present: show only after the initial Guide is finished/closed
   return opts.guideWelcomeDone;
 }

@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import type { Library } from '../src/server/library.ts';
+import { decodeGame } from '../src/core/codec.ts';
+import { GF_DELETED } from '../src/server/db/store.ts';
 import {Position,START_FEN} from '../src/core/chess.ts';
 import {bookMoves,polyglotKey,polyglotMove,writeBook} from '../src/server/book.ts';
 
@@ -46,6 +49,37 @@ export function openingBookKey(configured:string|undefined,requested?:string):st
   if(configured&&[ 'ruru-default-book',path.basename(configured),path.parse(configured).name ].includes(requested))return 'ruru-default-book';
   throw Error('Unknown opening book');
 }
+function repertoireGame(lib: Library, name: string) {
+  const match = /^repertoire:db:\/\/([a-zA-Z0-9_-]+)\/([1-9]\d*)$/.exec(name);
+  if (!match || !Number.isSafeInteger(Number(match[2]))) throw new Error('Invalid repertoire URI');
+  const g = lib.read(match[1]).db.getGame(Number(match[2]));
+  if (!g || g.row.flags & GF_DELETED) throw new Error('Repertoire unavailable');
+  return decodeGame(g.tokens, g.comments, g.fen ?? START_FEN);
+}
+
+export function resolvePlayBook(lib: Library, requested?: string) {
+  if (requested?.startsWith('repertoire:')) {
+    repertoireGame(lib, requested);
+    return requested;
+  }
+  return openingBookKey(lib.settings.bookPath, requested);
+}
+
+export function repertoireBookMoves(lib: Library, name: string, fen: string) {
+  const game = repertoireGame(lib, name);
+  const position = Position.fromFen(fen);
+  const key = position.fen().split(' ').slice(0,4).join(' ');
+  const moves = new Set<string>();
+  for (const node of game.allNodes()) {
+    if (node.fen.split(' ').slice(0,4).join(' ') !== key) continue;
+    for (const child of node.children) {
+      if (!child.nags.some(n => n === 2 || n === 4 || n === 6) && position.legalMoves().includes(child.move))
+        moves.add(position.moveToUci(child.move));
+    }
+  }
+  return [...moves].map(uci => ({ uci, weight: 1 }));
+}
+
 export function listOpeningBooks(configured:string|undefined,home=fs.realpathSync(os.homedir()),native=false) {
   const custom=availableBook(home,configured,native),builtin=builtinBook(home);
   return [{key:'builtin',name:'Built-in',format:'polyglot',isDefault:!custom,available:true,entries:builtin.entries},...(configured?[{key:'ruru-default-book',name:path.parse(configured).name,format:'polyglot',isDefault:Boolean(custom),available:Boolean(custom),entries:custom?.entries??null}]:[])];

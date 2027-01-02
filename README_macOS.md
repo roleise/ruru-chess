@@ -1,3 +1,11 @@
+# macOS extensions for Ruru Chess 5
+
+The current source is based on upstream Ruru Chess 5.0.0. See the [German guide](docs/RuruChess-5-macOs-DE.pdf), [English guide](docs/RuruChess-5-macOs-EN.pdf) and [build instructions](README.md#macos-port-and-ruru-assistant).
+
+This version includes the native Vision/PDFKit OCR helper, the extended book parser and an integrated assistant with local speech input. Build the OCR helper with the macOS packaging script. The desktop supports the locally installed Whisper models Small and Large v3 Turbo on Apple Silicon. The first model installation requires CMake and the Apple Command Line Tools.
+
+The sections below document earlier development and validation. Their version-specific choices and benchmark results describe those releases.
+
 # macOS extensions for Ruru Chess 4.1
 
 ## Selected 4.1 interface and database updates

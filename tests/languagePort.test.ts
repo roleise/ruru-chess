@@ -51,7 +51,8 @@ describe('Application languages', () => {
     }
   });
   it('normalizes supported locales with predictable fallbacks', () => {
-    expect(APP_LANGS).toHaveLength(10);
+    expect(APP_LANGS).toHaveLength(11);
+    expect(normalizeLang('pt-BR')).toBe('pt');
     expect(normalizeLang('de-DE')).toBe('de');
     expect(normalizeLang('EL_gr')).toBe('el');
     expect(normalizeLang('unknown')).toBe('en');

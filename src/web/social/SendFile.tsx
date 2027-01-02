@@ -1,10 +1,10 @@
 /**
- * «Αποστολή σε φίλο ή ομάδα» (φάση 3): μια βάση (ή επιλεγμένες παρτίδες της) γίνεται PGN σε απλό κείμενο (έως 1 MB) και φτάνει
- * στο chat του φίλου ή της ομάδας ως μήνυμα με «Εισαγωγή». Πριν από την αποστολή: τα πνευματικά δικαιώματα.
+ * "Send to friend or team" (phase 3): a database (or selected games from it) becomes plain-text PGN (up to 1 MB) and arrives
+ * in the friend or team chat as a message with "Import". Before sending: copyright notice.
  */
 import { useState } from 'react';
 import { Send } from 'lucide-react';
-import { LT, L, fmtNum } from '../i18n.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { useApp } from '../store.ts';
 import { Dialog } from '../components/ui.tsx';
 import { FILE_MAX_GAMES } from '../../core/social.ts';
@@ -37,7 +37,7 @@ function SendFile({ req }: { req: SendRequest }) {
   const dbs = library.filter((d) => d.games > 0 && !d.busy).sort((a, b) => a.name.localeCompare(b.name));
   const db = library.find((d) => d.id === dbId);
   const games = req.ids ? req.ids.length : (db?.games ?? 0);
-  const name = db ? (req.ids ? LT("{name} (επιλογή)", "{name} (selection)", { name: db.name }) : db.name) : '';
+  const name = db ? (req.ids ? L(`${db.name} (επιλογή)`, `${db.name} (selection)`) : db.name) : '';
   const team = to.startsWith('t:') ? myTeams.find((t) => `t:${t.id}` === to) : undefined;
   const friend = team ? undefined : myFriends.find((f) => f.id === to);
   const target = team ? `«${team.name}»` : friend ? fullName(friend) : '';
@@ -49,7 +49,7 @@ function SendFile({ req }: { req: SendRequest }) {
     const e = await sendDatabase(team ? { team: team.id } : { peer: friend?.id }, { dbId: db.id, ids: req.ids, name, games, stripClocks }, setStage);
     setStage(null);
     if (e) return setError(e);
-    toast(LT("Στάλθηκε: «{name}» → {target}.", "Sent: “{name}” → {target}.", { name, target }), 'ok');
+    toast(L(`Στάλθηκε: «${name}» → ${target}.`, `Sent: “${name}” → ${target}.`), 'ok');
     useSocial.setState({ sendDialog: null });
   };
 
@@ -74,7 +74,7 @@ function SendFile({ req }: { req: SendRequest }) {
               <span className="faint small">
                 {' · '}
                 {req.ids
-                  ? games === 1 ? L('1 επιλεγμένη παρτίδα', '1 selected game') : LT('{count} επιλεγμένες παρτίδες', '{count} selected games', { count: fmtNum(games) })
+                  ? L(games === 1 ? '1 επιλεγμένη παρτίδα' : `${fmtNum(games)} επιλεγμένες παρτίδες`, games === 1 ? '1 selected game' : `${fmtNum(games)} selected games`)
                   : gamesText(games)}
               </span>
             </span>
@@ -139,7 +139,10 @@ function SendFile({ req }: { req: SendRequest }) {
         </p>
         {tooMany && (
           <div className="play-note">
-            {LT("Πάνω από {count} παρτίδες δεν χωρούν στο 1 MB. Άνοιξε τη βάση, διάλεξε τις παρτίδες που θέλεις και δεξί κλικ → «Αποστολή επιλεγμένων».", "More than {count} games do not fit in 1 MB. Open the database, select the games you want and right-click → “Send selected”.", { count: fmtNum(FILE_MAX_GAMES) })}
+            {L(
+              `Πάνω από ${fmtNum(FILE_MAX_GAMES)} παρτίδες δεν χωρούν στο 1 MB. Άνοιξε τη βάση, διάλεξε τις παρτίδες που θέλεις και δεξί κλικ → «Αποστολή επιλεγμένων».`,
+              `More than ${fmtNum(FILE_MAX_GAMES)} games do not fit in 1 MB. Open the database, select the games you want and right-click → “Send selected”.`,
+            )}
           </div>
         )}
         {!ok && (

@@ -1,18 +1,20 @@
 /**
- * «Στρατηγικά»: μαθήματα πάνω σε σχολιασμένες παρτίδες. Η παρτίδα προχωρά κίνηση-κίνηση με τα σχόλια και τις
- * βαριάντες του σχολιαστή· στα κρίσιμα σημεία ρωτάμε «τι θα έπαιζες;». Δεκτή κάθε νόμιμη κίνηση (χωρίς κρίση
- * μηχανής): μετά φαίνεται τι παίχτηκε και τι γράφει ο σχολιαστής.
+ * "Strategy": lessons based on annotated games. The game advances move-by-move with the commentator's notes and
+ * variations; at critical moments, the prompt asks "what would you play?". Any legal move is accepted (no engine
+ * evaluation): afterwards, the actual move and the commentator's remarks are shown.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, FlipVertical2, GraduationCap, HelpCircle, Play, RotateCcw, SkipForward } from 'lucide-react';
 import type { GameNode } from '../../core/game.ts';
 import { Board } from '../components/Board.tsx';
+import { asDrag, useTypedMoves } from '../components/TypedMoves.tsx';
 import { useDrawnShapes } from '../components/drawnShapes.ts';
 import { Notation, displaySan, type NotationStyle } from '../components/Notation.tsx';
 import { PgnLine, VariationChooser, pgnStep, variationRoot } from '../components/PgnLine.tsx';
 import { Spinner } from '../components/ui/Progress.tsx';
 import { GameController, useController } from '../gameModel.ts';
-import { LT, L, fmtNum } from '../i18n.ts';
+import { shortcutKey } from '../commands.ts';
+import { L, fmtNum } from '../i18n.ts';
 import { playMoveSound } from '../sounds.ts';
 import { reportError, useApp } from '../store.ts';
 import { useBoardSettings, useScreenKeys } from './common.tsx';
@@ -23,7 +25,7 @@ import './strategy.css';
 
 const surname = (name: string): string => name.trim().split(/\s+/).pop() ?? name;
 
-/** Η λίστα των μαθημάτων ή το ανοιχτό μάθημα (μένει ανοιχτό και μετά από επανεκκίνηση). */
+/** Lesson list or currently open lesson (persists across restarts). */
 export function GameLessons({ active }: { active: boolean }) {
   const openId = useApp((s) => (s.settings?.ui as Record<string, unknown> | undefined)?.gameLessonOpen as string | undefined) ?? null;
   const [list, setList] = useState<Array<GameLessonInfo & { questions: number; fen: string }> | null>(null);
@@ -38,7 +40,7 @@ export function GameLessons({ active }: { active: boolean }) {
     if (id) setRunKey((k) => k + 1);
     setUiLater({ gameLessonOpen: id });
   };
-  // φίλτρο: ένα βιβλίο-πηγή (null: όλα)
+  // filter: single source book (null: all)
   const [book, setBook] = useState<string | null>(null);
   const books = useMemo(() => {
     const m = new Map<string, Array<GameLessonInfo & { questions: number; fen: string }>>();
@@ -143,7 +145,7 @@ export function GameLessons({ active }: { active: boolean }) {
                       <span className="kb-bar ok">
                         <i style={{ width: `${Math.round((100 * doneIn(items)) / items.length)}%` }} />
                       </span>
-                      {LT("{done} από {total}", "{done} of {total}", { done: fmtNum(doneIn(items)), total: fmtNum(items.length) })}
+                      {L(`${fmtNum(doneIn(items))} από ${fmtNum(items.length)}`, `${fmtNum(doneIn(items))} of ${fmtNum(items.length)}`)}
                     </div>
                   </div>
                   <ol className="sl-cards">
@@ -172,8 +174,8 @@ export function GameLessons({ active }: { active: boolean }) {
                             <span className="sl-theme">{tr(g.theme)}</span>
                             <span className="sl-meta">
                               {`${tr(g.opening)} · ${g.result.replace('1/2-1/2', '½-½')} · `}
-                              {LT("{count} ερωτήσεις", "{count} questions", { count: fmtNum(g.questions) })}
-                              {answered > 0 && !p?.done ? LT(" · απάντησες {count}", " · answered {count}", { count: answered }) : ''}
+                              {L(`${fmtNum(g.questions)} ερωτήσεις`, `${fmtNum(g.questions)} questions`)}
+                              {answered > 0 && !p?.done ? L(` · απάντησες ${answered}`, ` · answered ${answered}`) : ''}
                             </span>
                             <div className="sl-foot">
                               <button
@@ -211,7 +213,10 @@ export function GameLessons({ active }: { active: boolean }) {
           </>
         )}
         <p className="sl-credit">
-          {LT("Σχόλια από βιβλία σε κοινό κτήμα: {books}. Μετάφραση και σύγχρονη σημειογραφία από το Ruru.", "Notes from public-domain books: {books}. Modern notation and translations by Ruru.", { books: L(books.map(([k, items]) => `${items[0].source.author}, «${k}» (${items[0].source.year})`).join('· '), books.map(([k, items]) => `${items[0].source.author}, ${k} (${items[0].source.year})`).join('; ')) })}
+          {L(
+            `Σχόλια από βιβλία σε κοινό κτήμα: ${books.map(([k, items]) => `${items[0].source.author}, «${k}» (${items[0].source.year})`).join('· ')}. Μετάφραση και σύγχρονη σημειογραφία από το Ruru.`,
+            `Notes from public-domain books: ${books.map(([k, items]) => `${items[0].source.author}, ${k} (${items[0].source.year})`).join('; ')}. Modern notation and translations by Ruru.`,
+          )}
         </p>
       </div>
     </div>
@@ -250,22 +255,22 @@ function GameLessonView({
   const [answers, setAnswers] = useState<Record<string, string>>(() => (mode === 'again' ? {} : (saved?.answers ?? {})));
   const [asking, setAsking] = useState<GameQuestion | null>(null);
   const [pending, setPending] = useState<{ fen: string; move: number; san: string } | null>(null);
-  // → σε διακλάδωση: οι υποψήφιες κινήσεις (η κίνηση της παρτίδας και οι βαριάντες του σχολιαστή)
+  // → at a branch: candidate moves (the game move and commentator variations)
   const [pick, setPick] = useState<GameNode | null>(null);
   const [orientation, setOrientation] = useState<'white' | 'black'>(surname(lesson.black) === surname(lesson.annotator) ? 'black' : 'white');
   const timers = useRef<number[]>([]);
   useEffect(() => () => timers.current.forEach((t) => clearTimeout(t)), []);
 
-  // συνέχεια από εκεί που σταμάτησε ο χρήστης (στο «Ξανά» και στην «Περιήγηση» ξεκινά από την αρχή της παρτίδας)
+  // resume from where the user left off ("Restart" and "Browse" start from the beginning of the game)
   useEffect(() => {
     if (mode === 'lesson' && revealed > 0) ctrl.goTo(main[revealed - 1]);
-    // μόνο στο άνοιγμα
+    // on open only
   }, [ctrl]);
 
   const done = revealed >= main.length;
   const allQuestionsAnswered = lesson.questions.length > 0 ? lesson.questions.every((q) => answers[q.ply] !== undefined) : done;
   useEffect(() => {
-    // στην «Περιήγηση» δεν αλλοιώνουμε την αποθηκευμένη πρόοδο· στο «Ξανά» δεν σβήνουμε παλιό done/allAnswered μέχρι να ολοκληρωθεί
+    // in "Browse" mode do not overwrite saved progress; in "Restart" keep previous done/allAnswered until completed
     if (mode === 'review') return;
     if (mode === 'again' && saved?.done && !done) return;
     saveGameProgress(lesson.id, {
@@ -283,7 +288,7 @@ function GameLessonView({
   const annot = surname(lesson.annotator);
   const qAt = (ply: number) => lesson.questions.find((q) => q.ply === ply) ?? null;
   const qIndex = (q: GameQuestion) => lesson.questions.indexOf(q) + 1;
-  // η ερώτηση ισχύει μόνο όσο η σκακιέρα δείχνει τη θέση της
+  // prompt applies only while the board is showing its position
   const askingNow = asking && (asking.ply === 1 ? node.isRoot : node === main[asking.ply - 2]) ? asking : null;
 
   const sound = (san: string) => {
@@ -297,7 +302,7 @@ function GameLessonView({
     if (n.isMainline()) {
       const p = n.ply + 1;
       const q = qAt(p);
-      // πρώτα η ερώτηση: οι υποψήφιες κινήσεις θα έδειχναν την απάντηση
+      // show the prompt first: candidate moves would reveal the answer
       if (q && answers[p] === undefined && p > revealed) {
         setAsking(q);
         return;
@@ -306,7 +311,7 @@ function GameLessonView({
     if (n.children.length > 1 && bs.variationDialog) setPick(n);
     else step(n.children[0]);
   };
-  /** Μία κίνηση μπροστά: της παρτίδας (φαίνεται πια) ή μιας βαριάντας του σχολιαστή. */
+  /** Step one move forward: either the game move (now revealed) or a commentator variation. */
   const step = (c: GameNode) => {
     setAsking(null);
     ctrl.goTo(c);
@@ -335,7 +340,7 @@ function GameLessonView({
     const m = n.children[0];
     ctrl.goTo(m && m.ply <= revealed ? m : n);
   };
-  /** Η απάντηση: φαίνεται για λίγο η κίνηση του χρήστη, μετά παίζεται η κίνηση της παρτίδας. */
+  /** Answer feedback: briefly highlights the user's move, then plays the actual game move. */
   const answer = (q: GameQuestion, san: string, show?: { fen: string; move: number }) => {
     setAnswers((a) => ({ ...a, [q.ply]: san }));
     setAsking(null);
@@ -364,7 +369,7 @@ function GameLessonView({
     answer(askingNow, san, { fen: p2.fen(), move: m });
   };
 
-  // βαριάντες του σχολιαστή με τα βελάκια: ↓ η επόμενη βαριάντα της κίνησης, ↑ πίσω στη γραμμή, Esc πίσω στην παρτίδα
+  // navigate commentator variations with arrow keys: ↓ next variation of the move, ↑ back to parent line, Esc back to the game
   const goVar = (n: GameNode) => {
     if (pending) return;
     setAsking(null);
@@ -381,39 +386,49 @@ function GameLessonView({
     } else if (e.key === 'Escape' && !ctrl.node.isMainline()) backToGame();
     else if (e.key === 'Home') toStart();
     else if (e.key === 'End') toEnd();
-    else if (e.key.toLowerCase() === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
+    else if (shortcutKey(e) === 'f') setOrientation((o) => (o === 'white' ? 'black' : 'white'));
     else return;
     return true;
   });
 
   const boardFen = pending?.fen ?? node.fen;
   const drawn = useDrawnShapes(boardFen);
-  // κινήσεις με τη σημειογραφία του χρήστη (εικονίδια, αγγλικά ή ελληνικά γράμματα)
+  const typed = useTypedMoves({
+    active,
+    fen: node.fen,
+    ready: Boolean(askingNow) && !pending,
+    onMove: (uci) => {
+      const m = asDrag(node.fen, uci);
+      if (m) onBoardMove(...m);
+    },
+    hidden: !askingNow,
+  });
+  // moves formatted in the user's notation preference (figurines, English, or Greek letters)
   const mv = (fen: string, san: string) => displaySan(moveText(fen, san), style);
   const label = (n: GameNode) => mv(n.parent!.fen, n.san);
   const sideToMove = (fen: string) => (fen.split(' ')[1] === 'w' ? 'white' : 'black');
   const playerOf = (n: GameNode) => surname(sideToMove(n.parent!.fen) === 'white' ? lesson.white : lesson.black);
 
-  // η απάντηση στην ερώτηση αυτής της κίνησης (αν υπάρχει)
+  // user's answer to the prompt on this move (if any)
   const answered = !node.isRoot && node.isMainline() ? qAt(node.ply) : null;
   const ans = answered ? answers[answered.ply] : undefined;
   const feedback = (() => {
     if (!answered || ans === undefined) return null;
     const played = label(node);
-    if (ans === '') return { tone: 'info', text: LT("Στην παρτίδα παίχτηκε {played}. Δες τι γράφει ο {annotator}.", "{played} was played in the game. See what {annotator} writes.", { played, annotator: annot }) };
+    if (ans === '') return { tone: 'info', text: L(`Στην παρτίδα παίχτηκε ${played}. Δες τι γράφει ο ${annot}.`, `${played} was played in the game. See what ${annot} writes.`) };
     const yours = mv(node.parent!.fen, ans);
     if (ans === node.san)
       return answered.criticised
-        ? { tone: 'info', text: LT("Το ίδιο έπαιξε και ο {player}. Ο {annotator} όμως έχει άλλη γνώμη: διάβασε το σχόλιο.", "{player} played the same. {annotator}, however, thinks otherwise: read the note.", { player: playerOf(node), annotator: annot }) }
-        : { tone: 'ok', text: LT("Όπως στην παρτίδα! Ο {player} έπαιξε κι αυτός {played}.", "As in the game! {player} also played {played}.", { player: playerOf(node), played }) };
-    if (answered.best.includes(ans)) return { tone: 'ok', text: LT("Το {move} είναι η κίνηση που προτείνει ο {annotator}! Στην παρτίδα παίχτηκε {played}.", "{move} is the move {annotator} recommends! {played} was played in the game.", { move: yours, annotator: annot, played }) };
+        ? { tone: 'info', text: L(`Το ίδιο έπαιξε και ο ${playerOf(node)}. Ο ${annot} όμως έχει άλλη γνώμη: διάβασε το σχόλιο.`, `${playerOf(node)} played the same. ${annot}, however, thinks otherwise: read the note.`) }
+        : { tone: 'ok', text: L(`Όπως στην παρτίδα! Ο ${playerOf(node)} έπαιξε κι αυτός ${played}.`, `As in the game! ${playerOf(node)} also played ${played}.`) };
+    if (answered.best.includes(ans)) return { tone: 'ok', text: L(`Το ${yours} είναι η κίνηση που προτείνει ο ${annot}! Στην παρτίδα παίχτηκε ${played}.`, `${yours} is the move ${annot} recommends! ${played} was played in the game.`) };
     if (node.parent!.children.some((c) => c.san === ans))
-      return { tone: 'info', text: LT("Ο {annotator} εξετάζει και το {move} στα σχόλιά του: δες τη βαριάντα. Στην παρτίδα παίχτηκε {played}.", "{annotator} also looks at {move} in his notes: see the variation. {played} was played in the game.", { annotator: annot, move: yours, played }) };
-    return { tone: 'info', text: LT("Η κίνησή σου: {move}. Στην παρτίδα παίχτηκε {played}· δες τι γράφει ο {annotator}.", "Your move: {move}. {played} was played in the game; see what {annotator} writes.", { move: yours, played, annotator: annot }) };
+      return { tone: 'info', text: L(`Ο ${annot} εξετάζει και το ${yours} στα σχόλιά του: δες τη βαριάντα. Στην παρτίδα παίχτηκε ${played}.`, `${annot} also looks at ${yours} in his notes: see the variation. ${played} was played in the game.`) };
+    return { tone: 'info', text: L(`Η κίνησή σου: ${yours}. Στην παρτίδα παίχτηκε ${played}· δες τι γράφει ο ${annot}.`, `Your move: ${yours}. ${played} was played in the game; see what ${annot} writes.`) };
   })();
 
   const inVariation = !node.isMainline();
-  // οι βαριάντες του σχολιαστή στο σημείο όπου βρίσκεται ο χρήστης: εναλλακτικές της κίνησης της παρτίδας
+  // commentator variations at the user's current position: alternatives to the game move
   const varRoot = variationRoot(node);
   const branch = varRoot ? varRoot.parent : !node.isRoot ? node.parent : null;
   const alts = branch ? branch.children.slice(1) : [];
@@ -423,7 +438,7 @@ function GameLessonView({
   })();
   const atEnd = done && node === main[main.length - 1];
 
-  // οι κουκκίδες των ερωτήσεων: απαντημένες, η τρέχουσα (ή η επόμενη), οι υπόλοιπες
+  // prompt progress dots: answered, current (or next), remaining
   const curQ = askingNow ?? lesson.questions.find((q) => answers[q.ply] === undefined) ?? null;
   const answeredN = lesson.questions.filter((q) => answers[q.ply] !== undefined).length;
 
@@ -437,6 +452,7 @@ function GameLessonView({
             movable={askingNow && !pending ? sideToMove(node.fen) : 'none'}
             lastMove={pending ? pending.move : node.isRoot ? undefined : node.move}
             shapes={drawn.shapes}
+            hintArrows={typed.arrows}
             onShape={drawn.onShape}
             theme={bs.theme}
             pieceSet={bs.pieceSet}
@@ -445,11 +461,12 @@ function GameLessonView({
             oneClick={false}
             onMove={onBoardMove}
           />
+          {typed.box}
           {pick && (
             <VariationChooser
               node={pick}
               style={style}
-              // από την παρτίδα φαίνονται μόνο κινήσεις που έχουν ήδη παιχτεί στο μάθημα
+              // only show game moves that have already been reached in the lesson
               ahead={(c) => (c.isMainline() ? Math.max(0, Math.min(4, revealed - c.ply)) : 4)}
               note={(c) => (c.isMainline() ? L('παρτίδα', 'game') : pick.isMainline() ? annot : '')}
               onPick={(c) => {
@@ -466,7 +483,7 @@ function GameLessonView({
               <ChevronLeft aria-hidden />
               {L('Όλα τα μαθήματα', 'All lessons')}
             </button>
-            <span>{LT("κίνηση {index} από {total}", "move {index} of {total}", { index: Math.ceil(revealed / 2), total: Math.ceil(main.length / 2) })}</span>
+            <span>{L(`κίνηση ${Math.ceil(revealed / 2)} από ${Math.ceil(main.length / 2)}`, `move ${Math.ceil(revealed / 2)} of ${Math.ceil(main.length / 2)}`)}</span>
           </div>
 
           <div className="sl-body">
@@ -476,7 +493,7 @@ function GameLessonView({
             </div>
 
             {!atEnd && lesson.questions.length > 0 && (
-              <div className="sl-qdots" title={LT("Απάντησες {done} από {total} ερωτήσεις", "You answered {done} of {total} questions", { done: answeredN, total: lesson.questions.length })}>
+              <div className="sl-qdots" title={L(`Απάντησες ${answeredN} από ${lesson.questions.length} ερωτήσεις`, `You answered ${answeredN} of ${lesson.questions.length} questions`)}>
                 {lesson.questions.map((q) => (
                   <i key={q.ply} className={answers[q.ply] !== undefined ? 'done' : q === curQ ? 'cur' : ''} aria-hidden />
                 ))}
@@ -499,7 +516,7 @@ function GameLessonView({
               <div className="sl-q" role="status">
                 <div className="sl-qh">
                   <HelpCircle aria-hidden />
-                  {LT("Ερώτηση {index} από {total}", "Question {index} of {total}", { index: qIndex(askingNow), total: lesson.questions.length })}
+                  {L(`Ερώτηση ${qIndex(askingNow)} από ${lesson.questions.length}`, `Question ${qIndex(askingNow)} of ${lesson.questions.length}`)}
                 </div>
                 <p className="sl-ask">{tr(askingNow.ask)}</p>
                 <p className="sl-hint">
@@ -514,7 +531,7 @@ function GameLessonView({
               </div>
             )}
 
-            {pending && <p className="sl-pending">{LT("Η κίνησή σου: {move}. Τι παίχτηκε στην παρτίδα;…", "Your move: {move}. What was played in the game?…", { move: mv(node.fen, pending.san) })}</p>}
+            {pending && <p className="sl-pending">{L(`Η κίνησή σου: ${mv(node.fen, pending.san)}. Τι παίχτηκε στην παρτίδα;…`, `Your move: ${mv(node.fen, pending.san)}. What was played in the game?…`)}</p>}
 
             {!pending && feedback && <div className={`sl-fb is-${feedback.tone}`}>{feedback.text}</div>}
 
@@ -536,8 +553,11 @@ function GameLessonView({
                   <div className="sl-vars">
                     <div className="sl-vars-h">
                       {inVariation
-                        ? LT("Οι βαριάντες του {author} σε αυτό το σημείο (← → κίνηση-κίνηση, ↓ άλλη βαριάντα, ↑ πίσω):", "{author}’s variations at this point (← → move by move, ↓ another variation, ↑ back):", { author: annot })
-                        : LT("Οι βαριάντες του {author}: πάτα μια κίνηση για να τη δεις στη σκακιέρα. Με τα βελάκια: ← και μετά → για τις υποψήφιες κινήσεις, ή ↓ κατευθείαν στη βαριάντα.", "{author}’s variations: click a move to see it on the board. With the arrow keys: ← and then → for the candidate moves, or ↓ straight into the variation.", { author: annot })}
+                        ? L(`Οι βαριάντες του ${annot} σε αυτό το σημείο (← → κίνηση-κίνηση, ↓ άλλη βαριάντα, ↑ πίσω):`, `${annot}’s variations at this point (← → move by move, ↓ another variation, ↑ back):`)
+                        : L(
+                            `Οι βαριάντες του ${annot}: πάτα μια κίνηση για να τη δεις στη σκακιέρα. Με τα βελάκια: ← και μετά → για τις υποψήφιες κινήσεις, ή ↓ κατευθείαν στη βαριάντα.`,
+                            `${annot}’s variations: click a move to see it on the board. With the arrow keys: ← and then → for the candidate moves, or ↓ straight into the variation.`,
+                          )}
                     </div>
                     {alts.map((a) => (
                       <div key={a.id} className="sl-var">
@@ -584,7 +604,10 @@ function GameLessonView({
             </div>
 
             <p className="sl-lcredit">
-              {LT("Σχόλια: {author}, «{book}» ({year}), παρτίδα {game}. Κοινό κτήμα· μετάφραση{translation} και σύγχρονη σημειογραφία από το Ruru.", "Notes: {author}, {book} ({year}), game {game}. Public domain; {translation}modern notation by Ruru.", { author: lesson.source.author, book: lesson.source.book, year: lesson.source.year, game: lesson.source.game, translation: lesson.source.lang === 'de' ? L(' από τα γερμανικά', 'translated from the German, with ') : '' })}
+              {L(
+                `Σχόλια: ${lesson.source.author}, «${lesson.source.book}» (${lesson.source.year}), παρτίδα ${lesson.source.game}. Κοινό κτήμα· μετάφραση${lesson.source.lang === 'de' ? ' από τα γερμανικά' : ''} και σύγχρονη σημειογραφία από το Ruru.`,
+                `Notes: ${lesson.source.author}, ${lesson.source.book} (${lesson.source.year}), game ${lesson.source.game}. Public domain; ${lesson.source.lang === 'de' ? 'translated from the German, with ' : ''}modern notation by Ruru.`,
+              )}
             </p>
           </div>
 

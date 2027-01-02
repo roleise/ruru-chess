@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanAccounts, cleanInvite, cleanSiteUser, parseInvite, type DmMsg } from '../src/core/social.ts';
+import { cleanAccounts, cleanInvite, cleanSiteUser, parseInvite, teamInvite, type DmMsg } from '../src/core/social.ts';
 
 const msg = (text: string): DmMsg => ({ id: 1, from: 'u', at: 0, kind: 'invite', text }) as DmMsg;
 
@@ -17,6 +17,13 @@ describe('cleanInvite', () => {
   it('τίτλος μόνο στην ανάλυση, καθαρός και έως 80 χαρακτήρες', () => {
     expect(cleanInvite({ kind: 'analysis', room: 'abcd2345', title: '  Banikas \n– Vysochin ', tc: '5+3' })).toEqual({ kind: 'analysis', room: 'abcd2345', title: 'Banikas – Vysochin' });
     expect(cleanInvite({ kind: 'analysis', room: 'abcd2345', title: 'x'.repeat(200) })?.title).toHaveLength(80);
+  });
+  it('πρόσκληση σε όλη την ομάδα: παρτίδα με ρολόι και χρώμα, ανάλυση με τίτλο', () => {
+    expect(teamInvite({ t: 'team_game', room: 'abcd2345', tc: '5+3', color: 'white', title: 'όχι' })).toEqual({ kind: 'game', room: 'abcd2345', tc: '5+3', color: 'white' });
+    expect(teamInvite({ t: 'team_game', room: 'abcd2345' })).toEqual({ kind: 'game', room: 'abcd2345' });
+    expect(teamInvite({ t: 'team_analysis', room: 'abcd2345', title: 'Study', tc: '5+3' })).toEqual({ kind: 'analysis', room: 'abcd2345', title: 'Study' });
+    expect(teamInvite({ t: 'team_game', room: 'ABCD2345' })).toBeNull();
+    expect(teamInvite({ t: 'team_send', room: 'abcd2345' })).toBeNull();
   });
   it('οι παλιές προσκλήσεις (χωρίς στοιχεία) διαβάζονται κανονικά', () => {
     expect(parseInvite(msg('{"kind":"analysis","room":"abcd2345"}'))).toEqual({ kind: 'analysis', room: 'abcd2345' });

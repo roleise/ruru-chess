@@ -1,9 +1,9 @@
-/** Καθαρή λογική του εκπαιδευτή τακτικής: θέσεις της γραμμής, κινήσεις από το πληκτρολόγιο, αρίθμηση, σερί ημερών, μπόνους του Storm. */
-import { Position } from '../../core/chess.ts';
+/** Pure tactics trainer logic: line positions, keyboard move input, move numbering, day streak, Storm bonus. */
+import { F_CASTLE, Position, moveFrom, moveTo, squareName } from '../../core/chess.ts';
 import { legalUci, positionAt, standardUci } from '../../core/puzzle.ts';
 import type { Color, CompactPuzzle } from './api.ts';
 
-/** Ό,τι χρειάζεται ο λύτης από ένα puzzle (πλήρες ή μικρό). */
+/** Everything the solver needs from a puzzle (full or compact). */
 export interface LinePuzzle {
   id: string;
   fen: string;
@@ -15,20 +15,20 @@ export interface LinePuzzle {
 
 export const sideToMove = (fen: string): Color => (fen.split(' ')[1] === 'b' ? 'black' : 'white');
 
-/** Μικρό puzzle των γρήγορων τρόπων → puzzle του λύτη (`pre`: παίζει πρώτα ο αντίπαλος). */
+/** Compact puzzle from fast modes -> solver puzzle (`pre`: opponent moves first). */
 export function fromCompact(c: CompactPuzzle): LinePuzzle {
   return { id: c.id, fen: c.fen, moves: c.moves, pre: sideToMove(c.fen) !== c.color, color: c.color, rating: c.rating };
 }
 
-/** Η πρώτη ημικίνηση του λύτη στη γραμμή. */
+/** The solver's first ply in the line. */
 export const firstSolverPly = (p: Pick<LinePuzzle, 'pre'>): number => (p.pre ? 1 : 0);
 
-/** FEN μετά από `ply` κινήσεις της γραμμής. */
+/** FEN after `ply` moves of the line. */
 export function fenAt(p: Pick<LinePuzzle, 'fen' | 'moves'>, ply: number): string {
   return positionAt(p.fen, p.moves, ply).fen();
 }
 
-/** Κωδικός της κίνησης `uci` στη θέση `fen` (0 αν δεν είναι νόμιμη)· δέχεται και ροκέ ως «βασιλιάς παίρνει πύργο». */
+/** Move code for `uci` in `fen` (0 if illegal); also accepts castling as "king captures rook". */
 export function moveCode(fen: string, uci: string): number {
   try {
     return legalUci(Position.fromFen(fen), uci);
@@ -37,7 +37,7 @@ export function moveCode(fen: string, uci: string): number {
   }
 }
 
-/** Η θέση μετά από μια κίνηση (null αν η κίνηση δεν είναι νόμιμη). */
+/** Position after a move (null if the move is illegal). */
 export function playUci(fen: string, uci: string): { fen: string; move: number; san: string } | null {
   const pos = Position.fromFen(fen);
   const m = legalUci(pos, uci);
@@ -47,53 +47,87 @@ export function playUci(fen: string, uci: string): { fen: string; move: number; 
   return { fen: pos.fen(), move: m, san };
 }
 
-/** Κίνηση της σκακιέρας (από, προς, προαγωγή) σε κλασικό UCI. */
+/** Board move (from, to, promotion) in standard UCI. */
 export function boardUci(fen: string, from: number, to: number, promo: number): string | null {
   const pos = Position.fromFen(fen);
   const m = pos.findMove(from, to, promo);
   return m ? standardUci(m) : null;
 }
 
-/** Ελληνικά γράμματα κομματιών (Ρ βασιλιάς, Β βασίλισσα, Π πύργος, Α αξιωματικός, Ι ίππος) → αγγλικά του SAN. */
+/** Greek piece letters (Ρ king, Β queen, Π rook, Α bishop, Ι knight) -> English SAN letters. */
 const GREEK_PIECES: Record<string, string> = { Ρ: 'K', Β: 'Q', Π: 'R', Α: 'B', Ι: 'N' };
 
+/** Letters of a Greek or a Cyrillic keyboard by their place: a move is written without changing the language. */
+const BY_PLACE = new Map<string, string>([...'αβψδεφγηχνκροфисвуапрчтлкйщ'].map((c, i) => [c, 'abcdefghxnkroabcdefghxnkrqo'[i]]));
+export const byPlace = (t: string): string =>
+  [...t]
+    .map((c) => {
+      const low = c.toLowerCase();
+      const latin = BY_PLACE.get(low);
+      return latin === undefined ? c : c === low ? latin : latin.toUpperCase();
+    })
+    .join('');
+
+/** What a typed text plays: one move, or the moves it could mean when more pieces of the kind can go there. */
+export type TypedMove = { uci: string; from: number; to: number; san: string } | { either: string[] };
+
 /**
- * Κίνηση που γράφτηκε με το πληκτρολόγιο: SAN (Nf3, exd5, O-O, 0-0, με ελληνικά γράμματα κομματιών)
- * ή UCI (g1f3, e7e8q). Επιστρέφει κλασικό UCI ή null αν δεν είναι νόμιμη / είναι αμφίσημη.
+ * Reads a move written with the keyboard: SAN (Nf3, exd5, e8Q, O-O, 0-0, also with Greek piece letters, in small or
+ * capital letters, or on a Greek / Cyrillic keyboard) or from-to squares (g1f3, e2-e4, e7e8q). null: no legal move.
  */
-export function parseTypedMove(fen: string, text: string): string | null {
-  let t = text.trim().replace(/[!?+#]+$/, '');
-  if (!t) return null;
-  t = t.replace(/^0-0-0$/, 'O-O-O').replace(/^0-0$/, 'O-O').replace(/^o-o-o$/i, 'O-O-O').replace(/^o-o$/i, 'O-O');
-  if (GREEK_PIECES[t[0]]) t = GREEK_PIECES[t[0]] + t.slice(1);
+export function readTypedMove(fen: string, text: string): TypedMove | null {
+  const raw = text.replace(/\s+/g, '').replace(/^\d+\.+/, '').replace(/[!?+#]+$/, '');
+  if (!raw) return null;
   let pos: Position;
   try {
     pos = Position.fromFen(fen);
   } catch {
     return null;
   }
-  if (/^[a-h][1-8][a-h][1-8][qrbnQRBN]?$/.test(t)) {
-    const m = legalUci(pos, t.toLowerCase());
-    if (m) return standardUci(m);
-  }
-  // προαγωγή χωρίς «=» (e8Q) και πεζό γράμμα κομματιού στην αρχή (nf3) γίνονται δεκτά
-  const variants = [t, t.replace(/([a-h][18])([QRBN])$/i, (_, s: string, p: string) => `${s}=${p.toUpperCase()}`)];
-  // (πρώτα ως πιόνι: «bxc3» είναι πιόνι όταν μπορεί να πάρει το πιόνι b, αλλιώς αξιωματικός)
-  if (/^[nbrqk][a-h1-8x]/.test(t)) variants.push(t[0].toUpperCase() + t.slice(1));
-  for (const v of variants) {
-    const m = pos.parseSan(v);
-    if (m) return standardUci(m);
+  const one = (m: number): TypedMove => ({ uci: standardUci(m), from: moveFrom(m), to: moveTo(m), san: pos.san(m) });
+  const greek = GREEK_PIECES[raw[0]] ?? GREEK_PIECES[raw[0].toUpperCase()];
+  for (const t of new Set([greek ? greek + byPlace(raw.slice(1)) : byPlace(raw), byPlace(raw)])) {
+    const castle = /^[o0]-?[o0](-?[o0])?$/i.exec(t);
+    if (castle) {
+      const m = pos.parseSan(castle[1] ? 'O-O-O' : 'O-O');
+      if (m) return one(m);
+      continue;
+    }
+    const squares = /^([a-h][1-8])[-x:]?([a-h][1-8])=?([qrbn]?)$/i.exec(t);
+    if (squares) {
+      const m = legalUci(pos, (squares[1] + squares[2] + squares[3]).toLowerCase());
+      if (m) return one(m);
+    }
+    // (as written; a small piece letter, after the pawn: "bxc3" is the b-pawn when it can take; with Caps Lock on)
+    const low = t.toLowerCase();
+    for (const v of new Set([t, t[0].toUpperCase() + t.slice(1), t[0] + low.slice(1), low, low[0].toUpperCase() + low.slice(1)])) {
+      const m = pos.parseSan(v);
+      if (!m) continue;
+      const piece = /^([KQRBN])([a-h]?)([1-8]?)[-x:]?([a-h][1-8])$/.exec(v);
+      if (!piece || m & F_CASTLE) return one(m);
+      const same = pos.legalMoves().filter((x) => {
+        const from = squareName(moveFrom(x));
+        return !(x & F_CASTLE) && moveTo(x) === moveTo(m) && pos.san(x)[0] === piece[1] && (!piece[2] || from[0] === piece[2]) && (!piece[3] || from[1] === piece[3]);
+      });
+      return same.length > 1 ? { either: same.map((x) => pos.san(x)) } : one(m);
+    }
   }
   return null;
 }
 
+/** The typed move in standard UCI, or null if it is illegal or could be more than one move. */
+export function parseTypedMove(fen: string, text: string): string | null {
+  const m = readTypedMove(fen, text);
+  return m && 'uci' in m ? m.uci : null;
+}
+
 export interface MoveLabel {
-  /** «9.» για τα λευκά, «9…» για την πρώτη κίνηση των μαύρων, κενό για τις υπόλοιπες των μαύρων */
+  /** "9." for White, "9..." for Black's first move, empty for Black's subsequent moves */
   num: string;
   san: string;
 }
 
-/** Αρίθμηση κινήσεων SAN από μια θέση (FEN). */
+/** Numbering of SAN moves from a position (FEN). */
 export function moveLabels(fen: string, sans: readonly string[]): MoveLabel[] {
   const parts = fen.split(' ');
   let white = parts[1] !== 'b';
@@ -106,21 +140,21 @@ export function moveLabels(fen: string, sans: readonly string[]): MoveLabel[] {
   });
 }
 
-/** «8…O-O» ή «9.Bxh7+»: μία κίνηση με τον αριθμό της. */
+/** "8...O-O" or "9.Bxh7+": a single move with its move number. */
 export function moveText(fen: string, san: string): string {
   const [l] = moveLabels(fen, [san]);
   return `${l.num}${l.san}`;
 }
 
-/** ΕΕΕΕ-ΜΜ-ΗΗ (τοπική ώρα), όπως το `localDay` του server. */
+/** YYYY-MM-DD (local time), matching the server's `localDay`. */
 export function localDay(ts: number): string {
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /**
- * Συνεχόμενες μέρες με puzzles ως σήμερα. Αν σήμερα δεν έχει λυθεί ακόμη κανένα, το σερί μετρά ως
- * χθες (δεν «χάνεται» πριν τελειώσει η μέρα).
+ * Consecutive days with puzzles up to today. If none have been solved today yet, the streak counts up to
+ * yesterday (not "lost" before the day ends).
  */
 export function dayStreak(days: Iterable<string>, now: number): number {
   const set = new Set(days);
@@ -136,8 +170,8 @@ export function dayStreak(days: Iterable<string>, now: number): number {
 }
 
 /**
- * Δευτερόλεπτα που κερδίζει ο χρήστης στο Storm όταν το σερί σωστών φτάνει το `combo` (Lichess:
- * 5 → 3″, 12 → 5″, 20 → 7″, 30 → 10″ και μετά κάθε 10 σωστά άλλα 10″).
+ * Bonus seconds earned in Storm when the correct streak reaches `combo` (Lichess:
+ * 5 -> 3s, 12 -> 5s, 20 -> 7s, 30 -> 10s, then 10s more every 10 correct).
  */
 export function stormBonus(combo: number, levels: ReadonlyArray<readonly [number, number]>): number {
   if (!levels.length || combo <= 0) return 0;
@@ -146,7 +180,7 @@ export function stormBonus(combo: number, levels: ReadonlyArray<readonly [number
   return combo > lastAt && (combo - lastAt) % 10 === 0 ? lastS : 0;
 }
 
-/** Πρόοδος του σερί σωστών ως το επόμενο μπόνους (0…1) και πόσα δευτερόλεπτα δίνει. */
+/** Progress of the correct streak toward the next bonus (0..1) and how many seconds it awards. */
 export function comboProgress(combo: number, levels: ReadonlyArray<readonly [number, number]>): { value: number; next: number; bonus: number } {
   if (!levels.length) return { value: 0, next: 0, bonus: 0 };
   let prev = 0;
@@ -165,7 +199,7 @@ export function clock(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** Χρόνος λύσης για εμφάνιση: «12 δευτ.» / «1:05». */
+/** Solve time for display: "12s" / "1:05". */
 export function duration(ms: number, el: boolean): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return el ? `${s} δευτ.` : `${s} s`;

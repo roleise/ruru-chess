@@ -1,5 +1,8 @@
+// Native macOS Vision/PDFKit OCR and PDF page renderer for Ruru Chess.
+// Adapted from the macOS OCR helper contributed by R. L. (GPL-3.0-or-later).
 import AppKit
 import Foundation
+import ImageIO
 import PDFKit
 import Vision
 
@@ -11,6 +14,11 @@ func emit(_ value: [String: Any]) {
 }
 
 func image(from path: String) -> CGImage? {
+    let url = URL(fileURLWithPath: path)
+    if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+       let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+        return img
+    }
     guard let source = NSImage(contentsOfFile: path) else { return nil }
     var rect = NSRect(origin: .zero, size: source.size)
     return source.cgImage(forProposedRect: &rect, context: nil, hints: nil)
@@ -19,7 +27,7 @@ func image(from path: String) -> CGImage? {
 func recognize(_ image: CGImage, languages: [String]) throws -> [[[Any]]] {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
+    request.usesLanguageCorrection = ProcessInfo.processInfo.environment["RURU_OCR_LANG_CORRECTION"] != "0"
     if #available(macOS 13.0, *) { request.automaticallyDetectsLanguage = true }
     let supported = try request.supportedRecognitionLanguages()
     let selected = languages.filter { supported.contains($0) }
@@ -52,7 +60,7 @@ func recognize(_ image: CGImage, languages: [String]) throws -> [[[Any]]] {
 }
 
 func render(_ page: PDFPage, width requestedWidth: Int) throws -> CGImage {
-    let bounds = page.bounds(for: .cropBox)
+    let bounds = page.bounds(for: .mediaBox)
     let width = max(4, requestedWidth / 4 * 4)
     let height = max(1, Int((CGFloat(width) * bounds.height / bounds.width).rounded()))
     let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -65,8 +73,8 @@ func render(_ page: PDFPage, width requestedWidth: Int) throws -> CGImage {
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     context.saveGState()
     context.scaleBy(x: CGFloat(width) / bounds.width, y: CGFloat(height) / bounds.height)
-    // PDFKit draw(cropBox:) already applies the non-zero crop origin.
-    page.draw(with: .cropBox, to: context)
+    context.translateBy(x: -bounds.minX, y: -bounds.minY)
+    page.draw(with: .mediaBox, to: context)
     context.restoreGState()
     guard let image = context.makeImage() else {
         throw NSError(domain: "RuruOCR", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not render the PDF page"])
@@ -87,7 +95,7 @@ func writeBMP(_ image: CGImage, to path: String) throws {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return true
     }
-    if !ok { throw NSError(domain: "RuruOCR", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not convert the page image"] ) }
+    if !ok { throw NSError(domain: "RuruOCR", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not convert the page image"]) }
     let offset = 14 + 40 + 1024
     var out = Data()
     func u16(_ n: UInt16) { var x = n.littleEndian; out.append(Data(bytes: &x, count: 2)) }

@@ -1,0 +1,18 @@
+.toby-replies {
+  display: grid;
+  gap: 5px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-variant-numeric: tabular-nums;
+}
+.toby-replies-head, .toby-replies-list {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.toby-replies-list span { white-space: nowrap; }
+.toby-replies-list b { color: var(--accent); margin-right: 3px; }

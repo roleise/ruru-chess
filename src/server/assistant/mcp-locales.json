@@ -1,0 +1,137 @@
+{
+  "list_databases": {
+    "de": "Lokale Datenbanken mit Namen und IDs auflisten.",
+    "en": "List local databases with names and IDs.",
+    "el": "Εμφάνιση τοπικών βάσεων δεδομένων με ονόματα και αναγνωριστικά."
+  },
+  "list_books": {
+    "de": "Verfügbare Schachbücher auflisten.",
+    "en": "List available chess books.",
+    "el": "Εμφάνιση διαθέσιμων βιβλίων σκακιού."
+  },
+  "search_games": {
+    "de": "Partien nach Spieler, Farbe, Turnier, ECO, Jahr, Elo, Ergebnis oder Stellung suchen.",
+    "en": "Search games by player, colour, event, ECO, year, Elo, result or position.",
+    "el": "Αναζήτηση παρτίδων με παίκτη, χρώμα, διοργάνωση, ECO, έτος, Elo, αποτέλεσμα ή θέση."
+  },
+  "get_game": {
+    "de": "Eine Partie mit Varianten und Kommentaren als PGN lesen. Die IDs liefert search_games.",
+    "en": "Read a game as PGN with variations and comments. Get the IDs from search_games.",
+    "el": "Ανάγνωση παρτίδας σε PGN με βαριάντες και σχόλια. Τα αναγνωριστικά παρέχει το search_games."
+  },
+  "query_opening_tree": {
+    "de": "Züge und Statistiken im Eröffnungsbaum für eine Stellung abfragen.",
+    "en": "Look up moves and statistics for a position in the opening tree.",
+    "el": "Αναζήτηση κινήσεων και στατιστικών μιας θέσης στο δέντρο ανοιγμάτων."
+  },
+  "get_player_stats": {
+    "de": "Spielerstatistik in einer Datenbank abrufen.",
+    "en": "Get player statistics from a database.",
+    "el": "Ανάκτηση στατιστικών παίκτη από βάση δεδομένων."
+  },
+  "get_current_position": {
+    "de": "Aktuelle Stellung auf dem geöffneten Brett lesen.",
+    "en": "Read the current position on the open board.",
+    "el": "Ανάγνωση της τρέχουσας θέσης στην ανοιχτή σκακιέρα."
+  },
+  "get_position_facts": {
+    "de": "Material, legale Züge und weitere Stellungsmerkmale ermitteln.",
+    "en": "Inspect material, legal moves and other features of a position.",
+    "el": "Έλεγχος υλικού, νόμιμων κινήσεων και άλλων χαρακτηριστικών της θέσης."
+  },
+  "verify_with_stockfish": {
+    "de": "Eine Stellung mit Stockfish prüfen.",
+    "en": "Check a position with Stockfish.",
+    "el": "Έλεγχος θέσης με το Stockfish."
+  },
+  "ask_leela_analysis": {
+    "de": "Eine Stellung mit Leela analysieren.",
+    "en": "Analyse a position with Leela.",
+    "el": "Ανάλυση θέσης με τη Leela."
+  },
+  "ask_maia_prediction": {
+    "de": "Mit Maia wahrscheinliche menschliche Züge ermitteln.",
+    "en": "Predict likely human moves with Maia.",
+    "el": "Πρόβλεψη πιθανών ανθρώπινων κινήσεων με τη Maia."
+  },
+  "lookup_opening": {
+    "de": "Eine Eröffnung anhand der Zugfolge bestimmen.",
+    "en": "Identify an opening from the move sequence.",
+    "el": "Αναγνώριση ανοίγματος από τη σειρά κινήσεων."
+  },
+  "find_gm_specialists": {
+    "de": "Großmeister finden, die auf eine Eröffnung spezialisiert sind.",
+    "en": "Find grandmasters who specialise in an opening.",
+    "el": "Εύρεση γκραν μετρ που ειδικεύονται σε ένα άνοιγμα."
+  },
+  "build_repertoire_preview": {
+    "de": "Vorschau eines Eröffnungsrepertoires erstellen.",
+    "en": "Build an opening repertoire preview.",
+    "el": "Δημιουργία προεπισκόπησης ρεπερτορίου ανοιγμάτων."
+  },
+  "search_otb_tournaments": {
+    "de": "Präsenzturniere nach Ort, Termin, Bedenkzeit, Gebühr, Preisen oder Normen suchen. Details stehen in der Ausschreibung.",
+    "en": "Search over-the-board tournaments by location, dates, time control, fee, prizes or norms. See the official announcement for details.",
+    "el": "Αναζήτηση δια ζώσης τουρνουά με τόπο, ημερομηνίες, χρόνο, κόστος, βραβεία ή νόρμες. Λεπτομέρειες στην προκήρυξη."
+  },
+  "list_live_broadcasts": {
+    "de": "Liveübertragungen von Schachturnieren auflisten.",
+    "en": "List live chess broadcasts.",
+    "el": "Εμφάνιση ζωντανών μεταδόσεων τουρνουά σκακιού."
+  },
+  "create_database": {
+    "de": "Freigabe zum Anlegen einer Datenbank anfordern.",
+    "en": "Request approval to create a database.",
+    "el": "Αίτημα έγκρισης για δημιουργία βάσης δεδομένων."
+  },
+  "save_repertoire_to_db": {
+    "de": "Freigabe zum Speichern des Repertoires aus der Vorschau als neue Datenbank anfordern.",
+    "en": "Request approval to save the previewed repertoire as a new database.",
+    "el": "Αίτημα έγκρισης για αποθήκευση του ρεπερτορίου της προεπισκόπησης ως νέα βάση."
+  },
+  "rename_database": {
+    "de": "Freigabe zum Umbenennen einer Datenbank anfordern.",
+    "en": "Request approval to rename a database.",
+    "el": "Αίτημα έγκρισης για μετονομασία βάσης δεδομένων."
+  },
+  "open_book_study": {
+    "de": "Freigabe zum Öffnen eines Buchs im Studienmodus anfordern.",
+    "en": "Request approval to open a book in study mode.",
+    "el": "Αίτημα έγκρισης για άνοιγμα βιβλίου σε λειτουργία μελέτης."
+  },
+  "start_shared_analysis": {
+    "de": "Freigabe zum Start einer gemeinsamen Analyse anfordern.",
+    "en": "Request approval to start shared analysis.",
+    "el": "Αίτημα έγκρισης για έναρξη κοινής ανάλυσης."
+  },
+  "start_wise_owl_quiz": {
+    "de": "Freigabe zum Start des Quiz „Wise Owl“ anfordern.",
+    "en": "Request approval to start the Wise Owl quiz.",
+    "el": "Αίτημα έγκρισης για έναρξη του κουίζ Wise Owl."
+  },
+  "start_night_flight": {
+    "de": "Freigabe zum Start von „Night Flight“ anfordern.",
+    "en": "Request approval to start Night Flight.",
+    "el": "Αίτημα έγκρισης για έναρξη του Night Flight."
+  },
+  "start_bot_game": {
+    "de": "Freigabe zum Start einer Partie gegen einen Bot anfordern.",
+    "en": "Request approval to start a game against a bot.",
+    "el": "Αίτημα έγκρισης για έναρξη παρτίδας εναντίον υπολογιστή."
+  },
+  "find_tool": {
+    "de": "Ruru-Werkzeuge mit ihren Argumenten auflisten. Die Suche unterstützt Namen und Stichwörter.",
+    "en": "List Ruru tools and their arguments. Search by name or keyword.",
+    "el": "Εμφάνιση των εργαλείων του Ruru και των ορισμάτων τους. Αναζήτηση με όνομα ή λέξη-κλειδί."
+  },
+  "use_tool": {
+    "de": "Lesendes Werkzeug für Datenbanken, Partien, Analysen, Turniere oder Übertragungen aufrufen.",
+    "en": "Run a read-only tool for databases, games, analysis, tournaments or broadcasts.",
+    "el": "Κλήση εργαλείου ανάγνωσης για βάσεις, παρτίδες, αναλύσεις, τουρνουά ή μεταδόσεις."
+  },
+  "request_change": {
+    "de": "Eine Änderung im Ruru-Fenster zur Freigabe vorlegen. Erst nach Bestätigung wird sie ausgeführt.",
+    "en": "Request a change in the Ruru window. It takes effect only after confirmation.",
+    "el": "Αίτημα αλλαγής στο παράθυρο του Ruru. Η αλλαγή εκτελείται μόνο μετά την επιβεβαίωση."
+  }
+}

@@ -1,44 +1,57 @@
 /**
- * "Improve -> Openings": focused Opening Repertoire hub with 1-click Lichess study import,
- * file import (PGN/CBH/SI4/SI5), inline new repertoire creation, and the embedded <OpeningTrainer />
- * defaulting to Learn mode.
+ * "Improve -> Openings": split cleanly into 2 tabs:
+ * 1) "Repertoire" (Leela + Maia Repertoire Builder wizard, Lichess study import, file import, database management)
+ * 2) "Trainer" (focused OpeningTrainer spaced-repetition practice)
  */
 import { useMemo, useState } from 'react';
-import { Check, Database, FileUp, FolderOpen, GraduationCap, Plus, Swords } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { BookOpen, Check, Database, FileUp, FolderOpen, GraduationCap, Plus, Sparkles, Swords } from 'lucide-react';
+import type { RepertoireSide } from '../../core/repertoire/index.ts';
 import { api, pickFiles, type DbInfo, type JobInfo } from '../api.ts';
 import { LichessStudyDialog } from '../components/LichessStudyDialog.tsx';
 import { L, fmtNum } from '../i18n.ts';
 import { newTabId, reportError, useApp } from '../store.ts';
 import { OpeningTrainer } from '../windows/TrainerWindow.tsx';
+import { RepertoireWizard } from './RepertoireWizard.tsx';
 import './openings.css';
+
+type OpeningsTab = 'repertoire' | 'trainer';
 
 interface TrainSession {
   dbId: string;
-  color: 'white' | 'black';
+  color: RepertoireSide;
 }
 
 function defaultRepertoireName(): string {
   return L('Ρεπερτόριο Ανοιγμάτων', 'Opening Repertoire');
 }
 
-export function OpeningsPage({ active }: { active: boolean }) {
+export function OpeningsPage({ active, slot }: { active: boolean; slot?: HTMLElement | null }) {
   const library = useApp((s) => s.library);
   const openTab = useApp((s) => s.openTab);
   const refreshLibrary = useApp((s) => s.refreshLibrary);
   const toast = useApp((s) => s.toast);
 
-  // Active embedded trainer session (null = repertoire hub)
+  const [tab, setTab] = useState<OpeningsTab>('repertoire');
   const [session, setSession] = useState<TrainSession | null>(null);
 
   // Inline "New repertoire" form and dialogs
   const [showNew, setShowNew] = useState(false);
   const [showStudy, setShowStudy] = useState(false);
+  const [showWizard, setShowWizard] = useState(false);
   const [importingFile, setImportingFile] = useState(false);
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [createdDb, setCreatedDb] = useState<DbInfo | null>(null);
 
   const trainableDbs = useMemo(() => library.filter((d) => d.games > 0), [library]);
+
+  // Active training session (falls back cleanly to the first trainable DB when switching directly to Trainer tab)
+  const activeSession = useMemo<TrainSession | null>(() => {
+    if (session && trainableDbs.some((d) => d.id === session.dbId)) return session;
+    if (trainableDbs.length > 0) return { dbId: trainableDbs[0].id, color: 'white' };
+    return null;
+  }, [session, trainableDbs]);
 
   const handleImportFile = async () => {
     if (importingFile) return;
@@ -99,22 +112,80 @@ export function OpeningsPage({ active }: { active: boolean }) {
     });
   };
 
-  const startTraining = (dbId: string, color: 'white' | 'black') => {
+  const startTraining = (dbId: string, color: RepertoireSide) => {
     setSession({ dbId, color });
+    setTab('trainer');
   };
+
+  const tabBar = (
+    <div className={slot ? 'imp-modes' : 'op-tabbar'} role="tablist">
+      {slot && <span className="imp-vr" aria-hidden />}
+      <button
+        type="button"
+        role="tab"
+        aria-pressed={tab === 'repertoire'}
+        aria-selected={tab === 'repertoire'}
+        className={slot ? undefined : `op-tab${tab === 'repertoire' ? ' active' : ''}`}
+        onClick={() => setTab('repertoire')}
+      >
+        <BookOpen size={15} aria-hidden />
+        {L('Ρεπερτόριο', 'Repertoire')}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-pressed={tab === 'trainer'}
+        aria-selected={tab === 'trainer'}
+        className={slot ? undefined : `op-tab${tab === 'trainer' ? ' active' : ''}`}
+        onClick={() => setTab('trainer')}
+      >
+        <Swords size={15} aria-hidden />
+        {L('Εξάσκηση', 'Trainer')}
+      </button>
+    </div>
+  );
 
   return (
     <div className="subpages">
-      <div className="subpages-body" data-guide="openings">
-        {session ? (
-          <OpeningTrainer
-            key={`${session.dbId}:${session.color}`}
-            initialDbId={session.dbId}
-            initialColor={session.color}
-            initialMode="learn"
-            active={active}
-            onBack={() => setSession(null)}
-          />
+      {slot ? createPortal(tabBar, slot) : tabBar}
+
+      <div className="subpages-body">
+        {tab === 'trainer' ? (
+          activeSession ? (
+            <OpeningTrainer
+              key={`${activeSession.dbId}:${activeSession.color}`}
+              initialDbId={activeSession.dbId}
+              initialColor={activeSession.color}
+              active={active}
+              onBack={() => setTab('repertoire')}
+            />
+          ) : (
+            <div className="op-page">
+              <div className="op-scroll">
+                <div className="op-inner">
+                  <div className="op-empty">
+                    <h2>{L('Δεν υπάρχει ακόμα βάση με γραμμές για προπόνηση', 'No repertoire database with lines yet')}</h2>
+                    <p>
+                      {L(
+                        'Χτίσε ένα ρεπερτόριο με Leela + Maia, φέρε μια Μελέτη Lichess ή εισήγαγε ένα αρχείο PGN.',
+                        'Build a repertoire with Leela + Maia, import a Lichess study, or open a PGN file.',
+                      )}
+                    </p>
+                    <div className="op-empty-actions">
+                      <button type="button" className="primary" onClick={() => setShowWizard(true)}>
+                        <Sparkles size={15} aria-hidden />
+                        {L('Χτίσε Ρεπερτόριο (Leela + Maia)', 'Build Repertoire (Leela + Maia)')}
+                      </button>
+                      <button type="button" onClick={() => setTab('repertoire')}>
+                        <BookOpen size={15} aria-hidden />
+                        {L('Μετάβαση στο Ρεπερτόριο', 'Go to Repertoire')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )
         ) : (
           <div className="op-page">
             <div className="op-scroll">
@@ -124,8 +195,8 @@ export function OpeningsPage({ active }: { active: boolean }) {
                     <h1>{L('Ανοίγματα (Ρεπερτόριο)', 'Openings (Repertoire)')}</h1>
                     <p>
                       {L(
-                        'Εκπαίδευση ρεπερτορίου με επανάληψη κατά διαστήματα πάνω στις δικές σου βάσεις ή μελέτες Lichess.',
-                        'Drill your opening repertoire with spaced repetition from your own databases or Lichess studies.',
+                        'Χτίσε εξατομικευμένο ρεπερτόριο ανά Elo και στυλ με Leela + Maia, ή εκπαιδεύσου πάνω στις δικές σου βάσεις και μελέτες Lichess.',
+                        'Build a tailored repertoire by Elo and style with Leela + Maia, or drill your own databases and Lichess studies.',
                       )}
                     </p>
                   </div>
@@ -133,6 +204,14 @@ export function OpeningsPage({ active }: { active: boolean }) {
                     <button
                       type="button"
                       className="primary"
+                      onClick={() => setShowWizard(true)}
+                      title={L('Χτίσιμο ρεπερτορίου με Leela, Maia, Stockfish και GM Specialists', 'Build a repertoire with Leela, Maia, Stockfish, and GM Specialists')}
+                    >
+                      <Sparkles size={15} aria-hidden />
+                      {L('Χτίσε Ρεπερτόριο (Leela + Maia)', 'Build Repertoire (Leela + Maia)')}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowStudy(true)}
                       title={L('Εισαγωγή μελέτης Lichess σε νέα βάση', 'Import a Lichess study into a new database')}
                     >
@@ -170,7 +249,7 @@ export function OpeningsPage({ active }: { active: boolean }) {
                       {creating ? L('Δημιουργία…', 'Creating…') : L('Δημιουργία', 'Create')}
                     </button>
                     <button type="button" onClick={() => setShowNew(false)}>
-                      {L('Ακύρωση', 'Cancel')}
+                      {L('Άκυρο', 'Cancel')}
                     </button>
                   </form>
                 )}
@@ -244,7 +323,11 @@ export function OpeningsPage({ active }: { active: boolean }) {
                       )}
                     </p>
                     <div className="op-empty-actions">
-                      <button type="button" className="primary" onClick={() => setShowStudy(true)}>
+                      <button type="button" className="primary" onClick={() => setShowWizard(true)}>
+                        <Sparkles size={15} aria-hidden />
+                        {L('Χτίσε Ρεπερτόριο (Leela + Maia)', 'Build Repertoire (Leela + Maia)')}
+                      </button>
+                      <button type="button" onClick={() => setShowStudy(true)}>
                         <GraduationCap size={15} aria-hidden />
                         {L('Μελέτη Lichess', 'Lichess study')}
                       </button>
@@ -271,6 +354,18 @@ export function OpeningsPage({ active }: { active: boolean }) {
           onImported={async (r) => {
             await refreshLibrary();
             toast(`${L('Εισήχθη η μελέτη:', 'Imported study:')} ${r.entry.name}`, 'ok');
+          }}
+        />
+      )}
+
+      {showWizard && (
+        <RepertoireWizard
+          onClose={() => setShowWizard(false)}
+          onSaved={async (entry, chosenSide, openTrainer) => {
+            await refreshLibrary();
+            toast(`${L('Αποθηκεύτηκε το ρεπερτόριο:', 'Saved repertoire:')} ${entry.name}`, 'ok');
+            if (openTrainer) startTraining(entry.id, chosenSide);
+            else openTab({ id: `db-${entry.id}`, kind: 'db', dbId: entry.id, title: entry.name });
           }}
         />
       )}

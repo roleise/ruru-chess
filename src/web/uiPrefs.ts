@@ -1,5 +1,5 @@
 /**
- * Προτιμήσεις εμφάνισης (zoom περιβάλλοντος, γραμματοσειρά/χρώμα σχολίων, ορατές καρτέλες, ξεχωριστά παράθυρα).
+ * UI preferences (UI zoom, comment font/color, visible tabs, separate windows).
  */
 
 export const UI_ZOOM_MIN = 80;
@@ -12,12 +12,16 @@ export function uiZoomOf(ui: Record<string, unknown> | undefined): number {
   return Math.round(Math.min(UI_ZOOM_MAX, Math.max(UI_ZOOM_MIN, n)));
 }
 
-/** Οι μόνιμες καρτέλες που μπορούν να κρυφτούν από την πάνω γραμμή (οι «Βάσεις» μένουν πάντα ορατές). */
-export const HIDEABLE_TABS = ['tactics', 'bots', 'books', 'friend', 'share', 'watch', 'prep', 'otb', 'notes'] as const;
+/** Permanent tabs that can be hidden from the top bar ("Databases" always remains visible). */
+export const HIDEABLE_TABS = ['tactics', 'books', 'friend', 'share', 'watch', 'prep', 'otb', 'notes'] as const;
 export type HideableTabId = (typeof HIDEABLE_TABS)[number];
 
 const HIDEABLE_SET = new Set<string>(HIDEABLE_TABS);
 
+/**
+ * Hidden top bar tabs. "Play" (id 'friend') now holds the former "Play a friend" and "Play bots" tabs,
+ * so it counts as hidden only if both were: nobody who kept "Play bots" visible loses the bots.
+ */
 export function hiddenTabsOf(ui: Record<string, unknown> | undefined): Set<string> {
   const raw = ui?.hiddenTabs;
   if (!Array.isArray(raw)) return new Set();
@@ -25,8 +29,23 @@ export function hiddenTabsOf(ui: Record<string, unknown> | undefined): Set<strin
   for (const x of raw) {
     if (typeof x === 'string' && HIDEABLE_SET.has(x)) out.add(x);
   }
+  if (!raw.includes('bots')) out.delete('friend');
   return out;
 }
+
+/** What Settings stores for these hidden tabs: hiding "Play" writes both ids, so older versions hide both tabs too. */
+export function hiddenTabsList(hidden: ReadonlySet<string>): string[] {
+  const list: string[] = HIDEABLE_TABS.filter((t) => hidden.has(t));
+  if (hidden.has('friend')) list.push('bots');
+  return list;
+}
+
+/** Categories of the "Play" tab, in order (`match`: with a friend). */
+export const PLAY_CATS = ['match', 'bots', 'tournaments', 'minigames'] as const;
+export type PlayCat = (typeof PLAY_CATS)[number];
+
+/** Pages of the "Books" tab: a book beside the board, and a book into a database. */
+export type BooksView = 'study' | 'db';
 
 export type NotationFont = 'default' | 'serif' | 'mono';
 export type CommentColorPreset = 'default' | 'contrast' | 'blue' | 'green' | 'amber' | 'purple';
@@ -97,15 +116,15 @@ export function applyNotationVars(root: HTMLElement, ui: Record<string, unknown>
 }
 
 export interface WindowPrefs {
-  /** Κάθε βάση σε δικό της παράθυρο (προεπιλογή: true). */
+  /** Open each database in its own window (default: true). */
   db: boolean;
-  /** Κάθε παρτίδα σε δικό της παράθυρο (προεπιλογή: true). */
+  /** Open each game in its own window (default: true). */
   game: boolean;
 }
 
 /**
- * Προτιμήσεις ξεχωριστών παραθύρων για βάσεις και παρτίδες.
- * Κρατά πλήρη συμβατότητα με το παλιό `ui.windows` ('separate' | 'tabs').
+ * Separate-window preferences for databases and games.
+ * Keeps full compatibility with the legacy `ui.windows` ('separate' | 'tabs').
  */
 export function windowPrefsOf(ui: Record<string, unknown> | undefined): WindowPrefs {
   const legacySeparate = ui?.windows !== 'tabs';
@@ -115,7 +134,7 @@ export function windowPrefsOf(ui: Record<string, unknown> | undefined): WindowPr
   };
 }
 
-/** Αν μια καρτέλα ανοίγει σε ξεχωριστό παράθυρο ή ως καρτέλα στο τρέχον παράθυρο. */
+/** Whether a tab opens in a separate window or as a tab in the current window. */
 export function shouldOpenInNewWindow(
   kind: string,
   ui: Record<string, unknown> | undefined,

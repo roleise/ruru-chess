@@ -1,11 +1,11 @@
 /**
- * Ομάδες: «Νέα ομάδα» και το παράθυρο μιας ομάδας (μέλη με παρουσία και ρόλους, πρόσκληση φίλων, μετονομασία,
- * κοινή ανάλυση για όλη την ομάδα, αποχώρηση). Ανοίγουν από τη στήλη «Φίλοι» ή από το chat της ομάδας.
+ * Teams: "New team" and a team's dialog (members with presence and roles, invite friends, rename,
+ * shared analysis for the whole team, leave). Opened from the "Friends" sidebar or from the team chat.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Crown, MessageSquare, MoreVertical, Pencil, Radio, Shield, X } from 'lucide-react';
 import { cleanTeamName, type TeamMember } from '../../core/social.ts';
-import { LT, L } from '../i18n.ts';
+import { L } from '../i18n.ts';
 import { ContextMenu, Dialog, type MenuItem } from '../components/ui.tsx';
 import { inviteTeamAnalysis, openChat, openReport, socialSend, teamKey, useSocial } from './social.ts';
 import { Avatar, leaveTeam, roleLabel, statusLabel, TeamAvatar } from './FriendsPanel.tsx';
@@ -33,7 +33,7 @@ function NewTeam() {
   const before = useRef(new Set(teams.map((t) => t.id)));
   const close = () => useSocial.setState({ newTeam: false });
 
-  // η νέα ομάδα εμφανίστηκε στη λίστα: ανοίγει το παράθυρό της, για να καλέσεις φίλους
+  // the new team appeared in the list: open its dialog to invite friends
   useEffect(() => {
     const t = teams.find((x) => !before.current.has(x.id) && x.role === 'owner');
     if (t) useSocial.setState({ newTeam: false, teamView: t.id });
@@ -44,7 +44,7 @@ function NewTeam() {
     if (!n) return setError(L('Το όνομα θέλει 3–24 γράμματα ή ψηφία (και κενά, - _ . ανάμεσα).', 'The name needs 3–24 letters or digits (spaces, - _ . allowed in between).'));
     setError(null);
     if (socialSend({ t: 'team_create', name: n })) setBusy(true);
-    // αν ο server πει όχι (όριο, όνομα), έρχεται μήνυμα και το κουμπί ξαναενεργοποιείται
+    // if the server rejects (limit, name), a message arrives and the button re-enables
     setTimeout(() => setBusy(false), 4000);
   };
 
@@ -100,14 +100,14 @@ function TeamView({ id }: { id: string }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const close = () => useSocial.setState({ teamView: null });
 
-  // μέλη και παρουσία: τώρα, και ξανά κάθε μισό λεπτό όσο είναι ανοιχτό
+  // members and presence: now, and again every 30 seconds while open
   useEffect(() => {
     socialSend({ t: 'team_get', team: id });
     const timer = setInterval(() => socialSend({ t: 'team_get', team: id }), 30_000);
     return () => clearInterval(timer);
   }, [id]);
 
-  // η ομάδα δεν υπάρχει πια για μένα (αποχώρηση, αφαίρεση): κλείνει
+  // the team no longer exists for me (left, removed): close
   useEffect(() => {
     if (!t || t.state !== 'member') close();
   }, [t]);
@@ -132,7 +132,7 @@ function TeamView({ id }: { id: string }) {
         label: L('Κάνε τον/την ιδιοκτήτη…', 'Make owner…'),
         disabled: !ok,
         onClick: () => {
-          if (window.confirm(LT("Ιδιοκτήτης της ομάδας θα γίνει ο/η {name}#{tag} κι εσύ διαχειριστής. Συνέχεια;", "{name}#{tag} becomes the team owner and you become an admin. Continue?", { name: m.name, tag: m.tag })))
+          if (window.confirm(L(`Ιδιοκτήτης της ομάδας θα γίνει ο/η ${m.name}#${m.tag} κι εσύ διαχειριστής. Συνέχεια;`, `${m.name}#${m.tag} becomes the team owner and you become an admin. Continue?`)))
             socialSend({ t: 'team_role', team: id, id: m.id, role: 'owner' });
         },
       });
@@ -144,7 +144,7 @@ function TeamView({ id }: { id: string }) {
         danger: true,
         disabled: !ok,
         onClick: () => {
-          if (window.confirm(LT("Να αφαιρεθεί ο/η {name}#{tag} από την ομάδα;", "Remove {name}#{tag} from the team?", { name: m.name, tag: m.tag }))) socialSend({ t: 'team_kick', team: id, id: m.id });
+          if (window.confirm(L(`Να αφαιρεθεί ο/η ${m.name}#${m.tag} από την ομάδα;`, `Remove ${m.name}#${m.tag} from the team?`))) socialSend({ t: 'team_kick', team: id, id: m.id });
         },
       });
     }
@@ -156,7 +156,7 @@ function TeamView({ id }: { id: string }) {
         danger: true,
         disabled: !ok,
         onClick: () => {
-          if (window.confirm(LT("Μπλοκ στον/στην {name}#{tag}; Δεν θα βλέπεις τα μηνύματά του/της στις ομάδες, δεν θα βλέπει αν είσαι online και δεν θα μπορεί να σου στείλει αίτημα.", "Block {name}#{tag}? You will not see their team messages, they will not see when you are online, and they cannot send you requests.", { name: m.name, tag: m.tag })))
+          if (window.confirm(L(`Μπλοκ στον/στην ${m.name}#${m.tag}; Δεν θα βλέπεις τα μηνύματά του/της στις ομάδες, δεν θα βλέπει αν είσαι online και δεν θα μπορεί να σου στείλει αίτημα.`, `Block ${m.name}#${m.tag}? You will not see their team messages, they will not see when you are online, and they cannot send you requests.`)))
             socialSend({ t: 'block', id: m.id, team: id });
         },
       });
@@ -191,7 +191,7 @@ function TeamView({ id }: { id: string }) {
           <span className="fr-who">
             <span className="tm-title">{t.name}</span>
             <span className="faint small">
-              {LT("{count} {unit} · εσύ: {role}", "{count} {unit} · you: {role}", { count: t.count, unit: t.count === 1 ? L('μέλος', 'member') : L('μέλη', 'members'), role: roleLabel(t.role) })}
+              {L(`${t.count} ${t.count === 1 ? 'μέλος' : 'μέλη'} · εσύ: ${roleLabel(t.role)}`, `${t.count} ${t.count === 1 ? 'member' : 'members'} · you: ${roleLabel(t.role)}`)}
             </span>
           </span>
           {lead && renaming === null && (

@@ -1,12 +1,13 @@
 /**
- * Κοινή ανάλυση: διάλεξε παρτίδα χωρίς PGN. Από μια βάση (αναζήτηση με όνομα παίκτη, οι πιο πρόσφατες πρώτα)
- * ή από αρχείο PGN του υπολογιστή (αν έχει πολλές παρτίδες, διαλέγεις μία).
+ * Shared analysis: pick a game without pasting PGN. From a database (search by player name, newest first)
+ * or from a local PGN file (if it has multiple games, pick one).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ChevronLeft, ChevronRight, Database, FileText, FileUp, Folder, HardDrive, Search, Star } from 'lucide-react';
 import { parseGames, writeGame } from '../../core/pgn.ts';
 import { api, type DbInfo, type GameRow, type JobInfo } from '../api.ts';
-import { LT, L, fmtBytes, fmtDate, fmtNum, resultText } from '../i18n.ts';
+import { L, fmtBytes, fmtDate, fmtNum, resultText } from '../i18n.ts';
+import { folderLabel } from '../libraryView.ts';
 import { reportError, useApp } from '../store.ts';
 
 const LIST = 150;
@@ -20,7 +21,7 @@ interface FileGame {
   pgn: string;
 }
 
-function rowText(white: string, black: string) {
+export function rowText(white: string, black: string) {
   return `${white || '?'} – ${black || '?'}`;
 }
 
@@ -32,8 +33,8 @@ interface FsEntry {
 }
 
 /**
- * Παρτίδα από βάση: αριστερά οι βάσεις του Ruru και οι φάκελοι του υπολογιστή (όπως στη Βιβλιοθήκη),
- * δεξιά οι παρτίδες της βάσης που διάλεξες. Ένα αρχείο από φάκελο (PGN, ChessBase…) μπαίνει στις βάσεις και ανοίγει.
+ * Game from database: Ruru databases and local folders on the left (as in Library),
+ * games from the selected database on the right. A file from a folder (PGN, ChessBase...) is imported into databases and opened.
  */
 export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
   const library = useApp((s) => s.library);
@@ -53,7 +54,7 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
   const [side, setSide] = useState<'dbs' | 'files'>('dbs');
   const [quick, setQuick] = useState<Array<{ name: string; path: string }>>([]);
   const [folder, setFolder] = useState<{ dir: string; parent: string | null; entries: FsEntry[] } | null>(null);
-  /** αρχείο που μπαίνει τώρα στις βάσεις: διαλέγεται μόλις τελειώσει */
+  /** file currently being imported into databases: selected as soon as it finishes */
   const [waiting, setWaiting] = useState<string | null>(null);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
     }
   };
 
-  // εισαγωγή αρχείου σε εξέλιξη: ανανέωση της λίστας μέχρι να είναι έτοιμη η βάση
+  // file import in progress: refresh the list until the database is ready
   useEffect(() => {
     if (!waiting) return;
     const entry = library.find((d) => d.id === waiting);
@@ -108,7 +109,7 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
       const o = r.opened[0];
       if (!o) return;
       if (o.job) {
-        toast(LT("Εισαγωγή «{name}»… θα εμφανιστεί μόλις τελειώσει.", "Importing “{name}”… it will appear when done.", { name: o.entry.name }), 'info');
+        toast(L(`Εισαγωγή «${o.entry.name}»… θα εμφανιστεί μόλις τελειώσει.`, `Importing “${o.entry.name}”… it will appear when done.`), 'info');
         setWaiting(o.entry.id);
       } else {
         setDbId(o.entry.id);
@@ -125,7 +126,7 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState<number | null>(null);
 
-  // λίγο μετά την πληκτρολόγηση
+  // shortly after typing
   useEffect(() => {
     const t = setTimeout(() => setQuery(player.trim()), 350);
     return () => clearTimeout(t);
@@ -162,7 +163,7 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
   };
 
   const current = library.find((d) => d.id === dbId);
-  const fileIcon = (n: string) => (/\.(7z|zip)$/i.test(n) ? <Archive size={14} /> : /\.(cbh|cbv|cbz|si4|si5|kbdb|skdb)$/i.test(n) ? <Database size={14} /> : <FileText size={14} />);
+  const fileIcon = (n: string) => (/\.(7z|zip)$/i.test(n) ? <Archive size={14} /> : /\.(cbh|cbv|cbz|si4|si5|hce|kbdb|skdb)$/i.test(n) ? <Database size={14} /> : <FileText size={14} />);
 
   return (
     <div className="gx">
@@ -212,7 +213,7 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
                 {folder.entries.map((e) => (
                   <button key={e.path} type="button" className={`gx-item${e.dir ? ' dir' : ''}`} onClick={() => (e.dir ? void browse(e.path) : void openFile(e))} title={e.dir ? '' : L('Άνοιγμα', 'Open')}>
                     {e.dir ? <Folder size={14} aria-hidden /> : fileIcon(e.name)}
-                    <span className="gx-name">{e.name}</span>
+                    <span className="gx-name">{e.dir ? folderLabel(e.name, folder.dir, settings?.databasesDir) : e.name}</span>
                     {e.dir ? <ChevronRight size={14} aria-hidden /> : <span className="gx-count faint">{fmtBytes(e.size)}</span>}
                   </button>
                 ))}
@@ -226,36 +227,40 @@ export function DbPicker({ onPick }: { onPick: (pgn: string) => void }) {
 
       <div className="gp">
       <div className="gx-title">{current ? current.name : L('Διάλεξε βάση', 'Choose a database')}</div>
-      <label className="gp-search">
-        <Search size={14} aria-hidden />
-        <input className="kb-input" value={player} placeholder={L('Όνομα παίκτη (π.χ. Carlsen)', 'Player name (e.g. Carlsen)')} onChange={(e) => setPlayer(e.target.value)} />
-      </label>
-      <div className="gp-list" role="listbox" aria-label={L('Παρτίδες', 'Games')} aria-busy={loading}>
-        {rows === null || (loading && !rows.length) ? (
-          <div className="faint small gp-empty">{L('Φόρτωση…', 'Loading…')}</div>
-        ) : !rows.length ? (
-          <div className="faint small gp-empty">{L('Δεν βρέθηκαν παρτίδες.', 'No games found.')}</div>
-        ) : (
-          rows.map((r) => (
-            <button key={r.id} type="button" role="option" aria-selected={opening === r.id} className="gp-row" disabled={opening !== null} onClick={() => void open(r.id)}>
-              <span className="gp-players">{rowText(r.white, r.black)}</span>
-              <b className="gp-res tnum">{resultText(r.result)}</b>
-              <span className="gp-meta">
-                {[fmtDate(r.date), r.event, r.eco].filter(Boolean).join(' · ')}
-              </span>
-            </button>
-          ))
-        )}
-      </div>
+      {dbId && (
+        <>
+          <label className="gp-search">
+            <Search size={14} aria-hidden />
+            <input className="kb-input" value={player} placeholder={L('Όνομα παίκτη (π.χ. Carlsen)', 'Player name (e.g. Carlsen)')} onChange={(e) => setPlayer(e.target.value)} />
+          </label>
+          <div className="gp-list" role="listbox" aria-label={L('Παρτίδες', 'Games')} aria-busy={loading}>
+            {rows === null || (loading && !rows.length) ? (
+              <div className="faint small gp-empty">{L('Φόρτωση…', 'Loading…')}</div>
+            ) : !rows.length ? (
+              <div className="faint small gp-empty">{L('Δεν βρέθηκαν παρτίδες.', 'No games found.')}</div>
+            ) : (
+              rows.map((r) => (
+                <button key={r.id} type="button" role="option" aria-selected={opening === r.id} className="gp-row" disabled={opening !== null} onClick={() => void open(r.id)}>
+                  <span className="gp-players">{rowText(r.white, r.black)}</span>
+                  <b className="gp-res tnum">{resultText(r.result)}</b>
+                  <span className="gp-meta">
+                    {[fmtDate(r.date), r.event, r.eco].filter(Boolean).join(' · ')}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </>
+      )}
       {count > LIST && (
-        <div className="gp-more">{LT("Οι {limit} πιο πρόσφατες από {count}· γράψε όνομα για να βρεις άλλη.", "The {limit} most recent of {count}; type a name to find another.", { limit: LIST, count: fmtNum(count) })}</div>
+        <div className="gp-more">{L(`Οι ${LIST} πιο πρόσφατες από ${fmtNum(count)}· γράψε όνομα για να βρεις άλλη.`, `The ${LIST} most recent of ${fmtNum(count)}; type a name to find another.`)}</div>
       )}
       </div>
     </div>
   );
 }
 
-/** Παρτίδα από αρχείο PGN του υπολογιστή. */
+/** Game from a local PGN file. */
 export function FilePicker({ onPick }: { onPick: (pgn: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [games, setGames] = useState<FileGame[] | null>(null);
@@ -279,7 +284,7 @@ export function FilePicker({ onPick }: { onPick: (pgn: string) => void }) {
       onPick(text);
       return;
     }
-    // πολλές παρτίδες: το κείμενο της καθεμιάς για να ανοίξει μόνη της
+    // multiple games: each game's text so it can be opened individually
     setName(f.name);
     setGames(
       parsed.slice(0, 500).map((p) => {
@@ -312,7 +317,7 @@ export function FilePicker({ onPick }: { onPick: (pgn: string) => void }) {
       {games && (
         <>
           <div className="gp-more">
-            {name}: {LT("{count} παρτίδες· διάλεξε μία", "{count} games; pick one", { count: fmtNum(list.length) })}
+            {name}: {L(`${fmtNum(list.length)} παρτίδες· διάλεξε μία`, `${fmtNum(list.length)} games; pick one`)}
           </div>
           <div className="gp-list" role="listbox">
             {list.map((g, i) => (

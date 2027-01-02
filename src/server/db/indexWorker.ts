@@ -1,6 +1,6 @@
 /**
- * Worker για τα βαριά βήματα μετά την εισαγωγή: ευρετήρια SQLite και συγχώνευση
- * του ευρετηρίου θέσεων. Έτσι ο server (και το περιβάλλον) δεν «παγώνει».
+ * Worker for heavy post-import steps: SQLite indexes and merging
+ * the position index, so the server (and UI) stays responsive.
  */
 import { parentPort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
@@ -22,14 +22,11 @@ parentPort!.on('message', (msg: Msg) => {
     if (msg.sqlIndexes) {
       parentPort!.postMessage({ type: 'progress', message: 'Ευρετήρια βάσης…' });
       const db = new DatabaseSync(msg.dbFile);
-      try {
-        // Match the writer's bounded cache and WAL durability policy. SQLite defaults to a
-        // much smaller cache on this independent connection; keep temporary sorting on disk.
-        db.exec('PRAGMA busy_timeout=60000; PRAGMA cache_size=-65536; PRAGMA synchronous=NORMAL;');
-        db.exec(INDEXES);
-        db.exec('ANALYZE;');
-      } finally { db.close(); }
-      // μετρήσεις και στατιστικά υπολογίζονται εδώ, όχι στον server
+      db.exec('PRAGMA busy_timeout = 60000;');
+      db.exec(INDEXES);
+      db.exec('ANALYZE;');
+      db.close();
+      // counts and statistics are computed here, not on the server
       parentPort!.postMessage({ type: 'progress', message: 'Στατιστικά βάσης…' });
       const g = new GameDatabase(msg.dbFile);
       g.count();
