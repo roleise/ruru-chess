@@ -648,6 +648,7 @@ async function main() {
   await check('Άλλα προγράμματα AI (MCP): κλειστά από την αρχή, και αλλαγή μόνο με άδεια στο παράθυρο', async () => {
     await page.getByRole('button', { name: 'Ρυθμίσεις', exact: true }).click();
     assert((await fetch(`${base}/api/mcp`, { method: 'POST' })).status === 403, 'η σύνδεση ήταν ήδη ανοιχτή');
+    await win().locator('summary').filter({ hasText: 'Άλλα προγράμματα AI' }).click();
     await win().getByRole('checkbox', { name: /MCP/ }).click();
     await win().getByRole('button', { name: 'Αντιγραφή κλειδιού' }).waitFor();
     const { key } = await ok('GET', '/api/assistant/mcp');
@@ -1084,13 +1085,16 @@ async function main() {
     await say('Nf3', 'Παίχτηκε: Nf3.');
     await shows(nf3);
     assert((await page.locator('.tab').count()) === tabs, 'άνοιξε άλλη σκακιέρα');
+    // The assistant panel covers the resign button on smaller boards.
+    await page.locator('.ra-head button').last().click();
     page.once('dialog', (d) => void d.accept());
     await win().getByRole('button', { name: 'Εγκατάλειψη', exact: true }).click();
     await win().getByText('Έχασες', { exact: true }).waitFor();
+    // Dismiss the database-copy prompt before returning to the assistant.
+    await page.getByRole('button', { name: 'Όχι', exact: true }).click();
+    await page.locator('.ra-launcher').click();
     await say('d4', 'Αυτή η παρτίδα τελείωσε.');
     // the game is left: the chat is about boards for analysis again
-    // The private port offers a separate database copy when a bot game ends.
-    await page.getByRole('button', { name: 'Όχι', exact: true }).click();
     await win().locator('.gl-bar .btn-ghost').click();
     await win().locator('.bots-start').waitFor();
     await say('d4', 'Παίχτηκε: d4.');
