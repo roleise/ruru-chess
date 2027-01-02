@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ dir: `/private/tmp/ruru-startup-catalog-${process.pid}`, relocation: false }));
+const fixture = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  return { dir: mkdtempSync(join(tmpdir(), 'ruru-startup-catalog-')), relocation: false };
+});
 vi.mock('../src/server/paths.ts', async (getOriginal) => {
   const original = await getOriginal<typeof import('../src/server/paths.ts')>();
   return {
@@ -13,7 +18,7 @@ vi.mock('../src/server/paths.ts', async (getOriginal) => {
     readPreset: () => ({}),
     relocateLegacy: <T>(value: T) => {
       if (!fixture.relocation || !Array.isArray(value)) return { value, changed: false };
-      return { value: value.map((e: { file: string }) => ({ ...e, file: e.file.replace('/legacy-root/', `${fixture.dir}/`) })) as T, changed: true };
+      return { value: value.map((e: { file: string }) => ({ ...e, file: path.join(fixture.dir, path.basename(e.file)) })) as T, changed: true };
     },
   };
 });

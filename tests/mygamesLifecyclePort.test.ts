@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const temp = vi.hoisted(() => `/private/tmp/ruru-mygames-lifecycle-${process.pid}`);
+const temp = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  return mkdtempSync(join(tmpdir(), 'ruru-mygames-lifecycle-'));
+});
 vi.mock('../src/server/paths.ts', async (getOriginal) => {
   const original = await getOriginal<typeof import('../src/server/paths.ts')>();
   return { ...original, APP_DIR: temp, defaultDatabasesDir: () => path.join(temp, 'db'), migrateAppDir: () => {}, readPreset: () => ({}), relocateLegacy: <T>(value: T) => ({ value, changed: false }) };
@@ -139,7 +144,9 @@ describe('My Games lifecycle', () => {
     expect(db.getGame(2)?.comments).toContain('MCP comment');
     expect(() => saveMcpCopy(other.id, annotated)).toThrow('Only My Games');
     expect(() => saveMcpCopy(target.id, original + '\n\n' + annotated)).toThrow('exactly one');
-    expect(lib.handle(other.id).db.count()).toBe(0);
+    const reference = lib.handle(other.id).db;
+    expect(reference.count()).toBe(0);
+    reference.close();
     expect(broadcast).toHaveBeenCalledWith('db', {id:target.id});
     lib.remove(target.id, false);
     const restarted = new Library();

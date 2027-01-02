@@ -4,7 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const temp = vi.hoisted(() => `/private/tmp/ruru-library-readonly-${process.pid}`);
+const temp = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  return mkdtempSync(join(tmpdir(), 'ruru-library-readonly-'));
+});
 vi.mock('../src/server/paths.ts', async (getOriginal) => {
   const original = await getOriginal<typeof import('../src/server/paths.ts')>();
   return { ...original, APP_DIR: temp, defaultDatabasesDir: () => path.join(temp, 'db'), migrateAppDir: () => {}, readPreset: () => ({}), relocateLegacy: <T>(value: T) => ({ value, changed: false }) };
